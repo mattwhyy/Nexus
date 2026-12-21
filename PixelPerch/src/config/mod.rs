@@ -112,6 +112,8 @@ pub struct General {
     pub start_with_windows: bool,
     /// Look for new versions on GitHub.
     pub updates: bool,
+    /// Opt in to Nexus's own source-based update at startup.
+    pub nexus_auto_update: bool,
     /// The tray (notification area) icon. Off: the commands it offers stay on
     /// the dock's right-click menu.
     pub show_tray_icon: bool,
@@ -130,7 +132,7 @@ pub struct General {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_with_windows: true, updates: true, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false, shared_appearance: false }
+        Self { start_with_windows: true, updates: true, nexus_auto_update: false, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false, shared_appearance: false }
     }
 }
 

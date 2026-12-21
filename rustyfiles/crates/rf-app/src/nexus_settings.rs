@@ -80,6 +80,22 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     let Some(page) = pages.get(index as usize) else { return out };
     let icon = crate::settings_nav::info(crate::settings_nav::Sub::NexusShell(index)).icon;
     let mut advanced = false;
+    if index == 0 {
+        out.push(card(p, L::Settings, "Nexus updates",
+            Some("Fetch and build the latest Nexus development commit. Close Nexus windows when the updater asks; settings are retained."),
+            button("nexus-update-now", p, "Update now", |_, cx| {
+                let result = (|| -> Result<(), String> {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    let script = exe.with_file_name("Update.ps1");
+                    if !script.is_file() { return Err("Update.ps1 is missing; rebuild Nexus first".into()); }
+                    let root = std::env::var_os("SystemRoot").ok_or("Windows directory not found")?;
+                    let ps = std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+                    std::process::Command::new(ps).args(["-NoProfile", "-File"]).arg(script).arg("-Interactive")
+                        .spawn().map(|_| ()).map_err(|e| e.to_string())
+                })();
+                report(result, cx);
+            })));
+    }
     if index == 4 {
         let on = native::explorer_pinned(&cfg);
         out.push(card(p, L::Folder, "Pin File Explorer",

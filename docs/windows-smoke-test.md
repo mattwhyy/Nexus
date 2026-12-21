@@ -70,3 +70,8 @@ This checklist describes expected results, not verified results. This branch has
 ## File Explorer pin
 
 - Open Island & taskbar > Taskbar, enable Pin File Explorer. Confirm a yellow folder icon appears even when all Explorer windows are closed. Left-click it: it must launch Nexus.exe --nexus-explorer, not Windows Explorer or the shell role. Open two browser windows; both should group under the same pin. Task Manager should not join it. Right-click the icon and verify pin/unpin, launch and close options. Drag it to reorder, restart, and verify persistence. Unpin and close all windows; the icon should disappear and remain unpinned after restart. Windows Explorer pins are preserved separately.
+
+## Updates
+
+- Build normally; check build-revision.txt matches HEAD. Run Update.ps1 with no changes and confirm it skips Cargo. Enable automatic updates and launch: verify once-per-day check, no extra permanent process, and shell startup afterwards. Test offline or Git authentication failure (old shell should start and log the error).
+- With a newer fast-forward commit, run Update now from settings. Verify staging completes before requesting normal quit; close all roles and press Enter. Check settings, pinned apps and notification identity survive; build revision advances. Introduce a compile failure in a disposable test checkout and verify the installed executable stays unchanged. Check a running elevated role prevents replacing Nexus. No source reset, process kill or elevation should be requested by the updater.

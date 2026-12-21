@@ -62,6 +62,8 @@ mod todo;
 mod tools;
 mod ui;
 mod update;
+#[cfg(feature = "nexus")]
+mod nexus_update;
 mod wallpaper;
 mod widgets;
 mod window;
@@ -126,6 +128,14 @@ fn run() -> Result<()> {
         // A run that ended without restoring Windows' taskbar left a marker.
         // With the dock on, it takes over the taskbar as it is, still hidden.
         let (cfg, cfg_err) = app::load_startup_config();
+        #[cfg(feature = "nexus")]
+        if args.len() == 1 && cfg.general.nexus_auto_update && cfg_err.is_none()
+            && nexus_update::start_if_due() {
+            // The updater waits for this process to exit and always launches
+            // the last available build with --nexus-skip-update afterwards.
+            let _ = windows::Win32::Foundation::CloseHandle(mutex);
+            return Ok(());
+        }
         if !taskbar::takes_over(&cfg.taskbar) {
             taskbar::explorer::recover_at_startup();
         }

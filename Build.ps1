@@ -1,4 +1,4 @@
-param([switch]$Locked)
+param([switch]$Locked, [string]$BundlePath)
 
 $ErrorActionPreference = 'Stop'
 # One Cargo graph: the existing GPUI workspace owns the lockfile and links
@@ -14,7 +14,7 @@ try {
     Pop-Location
 }
 
-$bundle = Join-Path $PSScriptRoot 'dist\Nexus'
+$bundle = if ($BundlePath) { [IO.Path]::GetFullPath($BundlePath) } else { Join-Path $PSScriptRoot 'dist\Nexus' }
 $data = Join-Path $bundle 'data'
 $config = Join-Path $data 'config.toml'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
@@ -30,6 +30,7 @@ if (-not (Test-Path -LiteralPath $config)) {
 [general]
 start_with_windows = false
 updates = false
+nexus_auto_update = false
 shared_appearance = true
 
 [taskbar]
@@ -72,4 +73,10 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Nexus.AppxManifest.xml'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\package\content\Assets') -Destination $identity -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Nexus-Identity.ps1') -Destination (Join-Path $bundle 'Nexus-Identity.ps1') -Force
 & (Join-Path $bundle 'Nexus-Identity.ps1') -EmbedOnly
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update.ps1') -Destination (Join-Path $bundle 'Update.ps1') -Force
+$revision = & git -C $PSScriptRoot rev-parse HEAD
+if ($LASTEXITCODE -eq 0 -and $revision -match '^[0-9a-f]{40}
+) {
+    Set-Content -LiteralPath (Join-Path $bundle 'build-revision.txt') -Value $revision -Encoding Ascii
+}
 Write-Output $bundle

@@ -12,7 +12,7 @@ enum Mode {
 // native watchdog must never initialize GPUI, even when Explorer is active.
 fn mode(first: Option<&str>) -> Mode {
     match first {
-        None | Some("--settings" | "--shell-settings" | "--watchdog") => Mode::Shell,
+        None | Some("--settings" | "--shell-settings" | "--watchdog" | "--nexus-skip-update") => Mode::Shell,
         Some("--nexus-task-manager") => Mode::TaskManager,
         Some("--dock" | "--shell" | "--shell-restart" | "--pixelperch-menus"
             | "--bar-preview" | "--desktop-preview" | "--switcher-preview"
@@ -46,7 +46,7 @@ mod tests {
 
     #[test]
     fn shell_and_watchdog_do_not_enter_gpui() {
-        for arg in [None, Some("--settings"), Some("--shell-settings"), Some("--watchdog")] {
+        for arg in [None, Some("--settings"), Some("--shell-settings"), Some("--watchdog"), Some("--nexus-skip-update")] {
             assert_eq!(mode(arg), Mode::Shell);
         }
     }
