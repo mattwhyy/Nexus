@@ -179,6 +179,16 @@ fn keep(shot: &Shot, dir: &Path) -> std::result::Result<Saved, String> {
     Ok(Saved { file, png, dib: dib_from_bgra(w, h, &shot.px) })
 }
 
+/// Copy only the explicitly selected crop to the clipboard. Unlike normal
+/// screenshots this does not create a file or contact a remote service.
+pub fn copy_for_chat(shot: &Shot, hwnd: HWND) -> Result<()> {
+    use crate::clipboard::watch::{Payload, write};
+    let (w, h) = (shot.at.width() as u32, shot.at.height() as u32);
+    let png = picture::factory().and_then(|wic| picture::encode(&wic, w, h, &shot.px, Format::Png))?;
+    let dib = dib_from_bgra(w, h, &shot.px);
+    write(hwnd, Payload::Image { png: &png, dib: &dib })
+}
+
 /// Keeps a screenshot in the background; `News::Shot` says how it went.
 pub fn save(shot: Shot, tx: EventSender) {
     net::spawn("screenshot", move || tx.send(AppEvent::Tool(News::Shot(keep(&shot, &folder())))));

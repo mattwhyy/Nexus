@@ -11,7 +11,7 @@ use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::Ime::{GCS_COMPSTR, GCS_RESULTSTR, IME_COMPOSITION_STRING, ISC_SHOWUICOMPOSITIONWINDOW, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_LWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_LWIN};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SW_HIDE, SW_SHOWNOACTIVATE,
@@ -228,6 +228,8 @@ pub struct App {
     picker: Option<Picker>,
     /// The screenshot waiting for the island to close is of the whole screen.
     shot_whole: bool,
+    shot_assistant: bool,
+    picker_assistant: bool,
     /// The wallpaper section a new picture comes from every day.
     daily_from: Option<crate::wallpaper::sources::Section>,
     /// The calendar was opened for want of music, not picked.
@@ -532,6 +534,8 @@ impl App {
             preview: None,
             picker: None,
             shot_whole: false,
+            shot_assistant: false,
+            picker_assistant: false,
             daily_from: None,
             stood_in: false,
             tray,
@@ -683,11 +687,13 @@ impl App {
     }
 
     /// The screenshot key, or the Tools tab once the island has closed.
-    fn take_shot(&mut self, whole: bool) {
+    fn take_shot(&mut self, whole: bool, assistant: bool) {
         // Pressed again: never mind.
         if self.picker.take().is_some() {
+            self.picker_assistant = false;
             return;
         }
+        self.picker_assistant = assistant;
         let at = if whole { self.monitor.rect } else { capture::whole() };
         let grabbed = capture::grab(at).and_then(|shot| {
             if whole {
@@ -698,6 +704,7 @@ impl App {
             Ok(())
         });
         if let Err(e) = grabbed {
+            self.picker_assistant = false;
             log::debug(&format!("screenshot failed: {e}"));
             self.note(tools::panel::GLYPH_TROUBLE, tr("No screenshot"), tr("Windows didn't allow it just now"));
         }
@@ -707,8 +714,19 @@ impl App {
         let Some(p) = &mut self.picker else { return };
         let Some(end) = p.on_signal(s, lparam, &self.dev, &self.text, self.cfg.current.active_theme()) else { return };
         self.picker = None;
+        let assistant = std::mem::take(&mut self.picker_assistant);
         if let Picked::Part(shot) = end {
-            capture::save(shot, self.tx.clone());
+            if assistant {
+                match capture::copy_for_chat(&shot, self.hwnd()) {
+                    Ok(()) => crate::ai::panel::open_compact_chat(),
+                    Err(e) => {
+                        log::debug(&format!("assistant capture failed: {e}"));
+                        self.note(tools::panel::GLYPH_TROUBLE, "Couldn't copy screenshot", "Try capturing the area again");
+                    }
+                }
+            } else {
+                capture::save(shot, self.tx.clone());
+            }
         }
     }
 
@@ -1462,6 +1480,16 @@ impl App {
         let Some(hit) = hit_test(&self.hits, x_px as f32 / s, y_px as f32 / s).cloned() else { return };
         let redraw = match &hit.action {
             Action::SelectTab(id) => {
+                if cfg!(feature = "nexus") && *id == PanelId::Ai {
+                    let capture = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                    self.collapse();
+                    if capture {
+                        self.tx.send(AppEvent::AssistantScreenshot);
+                    } else {
+                        crate::ai::panel::open_compact_chat();
+                    }
+                    return;
+                }
                 if self.open_rustyfiles_tab(*id) {
                     return;
                 }
@@ -1509,6 +1537,15 @@ impl App {
             AppEvent::Screenshot { whole } => {
                 self.collapse();
                 self.shot_whole = whole;
+                self.shot_assistant = false;
+                unsafe {
+                    SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
+                }
+            }
+            AppEvent::AssistantScreenshot => {
+                self.collapse();
+                self.shot_whole = false;
+                self.shot_assistant = true;
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
@@ -2259,7 +2296,7 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_SHOT);
                 }
-                self.take_shot(self.shot_whole);
+                self.take_shot(self.shot_whole, self.shot_assistant);
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_PREVIEW => {
@@ -2287,7 +2324,7 @@ impl App {
             WM_HOTKEY => {
                 match Job::from_id(wparam.0) {
                     Some(Job::Search) if self.picker.is_none() => self.toggle_search(),
-                    Some(Job::Screenshot) => self.take_shot(false),
+                    Some(Job::Screenshot) => self.take_shot(false, false),
                     _ => {}
                 }
                 Some(LRESULT(0))

@@ -43,57 +43,38 @@ fn tile(i: usize, n: usize, area: RectF) -> RectF {
     RectF { x: area.x + (i % cols) as f32 * (w + GAP), y: area.y + (i / cols) as f32 * (h + GAP), w, h }
 }
 
-// Nexus delegates conversation, account access and uploads to the official
-// ChatGPT client. No API keys, session tokens or private endpoints are used.
-fn open_chatgpt() {
-    std::thread::spawn(|| {
-        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-        let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-        let launched = if initialized {
-            let apps = crate::search::shell::app_list();
-            let found = apps.iter()
-                .filter(|(name, id)| {
-                    (name.eq_ignore_ascii_case("ChatGPT") || name.eq_ignore_ascii_case("ChatGPT Classic"))
-                        && id.to_ascii_lowercase().starts_with("openai.")
-                })
-                .min_by_key(|(name, _)| !name.eq_ignore_ascii_case("ChatGPT"));
-            let launched = found.is_some_and(|(_, id)| crate::taskbar::pins::launch_app(id));
-            unsafe { CoUninitialize(); }
-            launched
-        } else { false };
-        if !launched {
-            system::open("https://chatgpt.com/");
-        }
-    });
-}
+// The browser owns authentication and renders the official ChatGPT page.
+// Nexus neither injects scripts nor reads cookies, credentials or prompts.
+const CHAT_URL: &str = "https://chatgpt.com/?temporary-chat=true";
 
-/// A thin browser-owned wrapper: no private ChatGPT API, credential
-/// handling, DOM injection or automatic prompt submission. The browser
-/// owns authentication and renders the real ChatGPT website.
-fn open_compact_chat() {
-    for var in ["ProgramFiles(x86)", "ProgramFiles", "ProgramW6432", "LOCALAPPDATA"] {
-        let Some(root) = std::env::var_os(var) else { continue };
-        let exe = std::path::PathBuf::from(root).join(r"Microsoft\Edge\Application\msedge.exe");
-        if exe.is_file() && std::process::Command::new(exe)
-            .args(["--app=https://chatgpt.com/", "--new-window", "--window-size=540,720"])
-            .spawn().is_ok() {
-            return;
+/// Open a small standalone browser app window directly into a conversation.
+/// No launcher panel, API keys, model forcing, or automatic submissions.
+pub(crate) fn open_compact_chat() {
+    for browser in [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"] {
+        for var in ["ProgramFiles(x86)", "ProgramFiles", "ProgramW6432", "LOCALAPPDATA"] {
+            let Some(root) = std::env::var_os(var) else { continue };
+            let exe = std::path::PathBuf::from(root).join(browser);
+            if exe.is_file() && std::process::Command::new(exe)
+                .arg(format!("--app={CHAT_URL}"))
+                .args(["--new-window", "--window-size=540,720"])
+                .spawn().is_ok() {
+                return;
+            }
         }
     }
-    system::open("https://chatgpt.com/");
+    system::open(CHAT_URL);
 }
 
-const ASSISTANT_BUTTONS: [(&str, &str); 4] = [
-    ("Open ChatGPT", "Official desktop app"),
-    ("Quick Chat", "Win + Alt + P"),
-    ("Capture screen", "Select and mark up"),
-    ("Compact web chat", "Official site in a window"),
+// Only shown if the tab was reached by scrolling rather than a direct click.
+const ASSISTANT_BUTTONS: [(&str, &str); 2] = [
+    ("Open chat", "Temporary Chat"),
+    ("Capture & ask", "Select an area, then paste"),
 ];
 
 fn assistant_rect(i: usize, area: RectF) -> RectF {
     let gap = 7.0;
     let w = (area.w - 3.0 * gap) / 2.0;
-    let h = ((area.h - 53.0 - 3.0 * gap) / 2.0).max(0.0);
+    let h = (area.h - 67.0).max(0.0);
     RectF {
         x: area.x + gap + (i % 2) as f32 * (w + gap),
         y: area.y + 43.0 + (i / 2) as f32 * (h + gap),
@@ -107,7 +88,7 @@ fn draw_assistant(p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
     let label = TextStyle { size: 13.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
     let sub = TextStyle { size: 11.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
     p.text("Nexus Assistant", RectF { y: area.y + 1.0, h: 22.0, ..area }, &title);
-    p.text("Use Chat + Instant + Temporary Chat before sending", RectF { y: area.y + 24.0, h: 17.0, ..area }, &sub);
+    p.text("Click the AI tab to open chat directly", RectF { y: area.y + 24.0, h: 17.0, ..area }, &sub);
     for (i, (name, detail)) in ASSISTANT_BUTTONS.iter().enumerate() {
         let r = assistant_rect(i, area);
         let c = if i == 0 { theme.accent } else { theme.text };
@@ -117,7 +98,7 @@ fn draw_assistant(p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         p.text(detail, RectF { y: y + 18.0, h: 16.0, ..r }, &sub);
         hits.push(HitRegion { rect: r, action: Action::Ai(i), drag: false });
     }
-    p.text("Paste your snip in ChatGPT; nothing is sent by Nexus.", RectF { y: area.y + area.h - 17.0, h: 16.0, ..area }, &sub);
+    p.text("Shift-click the AI tab to capture; Ctrl+V attaches your selection.", RectF { y: area.y + area.h - 17.0, h: 16.0, ..area }, &sub);
 }
 
 impl Panel for AiPanel {
@@ -164,16 +145,12 @@ impl Panel for AiPanel {
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         if cfg!(feature = "nexus") {
             if let Action::Ai(i) = a {
-                ctx.tx.send(AppEvent::CloseIsland);
                 match *i {
-                    0 => open_chatgpt(),
-                    // Documented official Quick Chat shortcut. This only
-                    // opens the UI, never selects a model or submits a prompt.
-                    1 => system::send_keys(&[system::VK_LWIN, 0x12, b'P' as u16]),
-                    // Windows Snipping Tool: the user chooses the region,
-                    // reviews/marks up the image and copies it themselves.
-                    2 => system::send_keys(&[system::VK_LWIN, 0x10, b'S' as u16]),
-                    3 => open_compact_chat(),
+                    0 => {
+                        ctx.tx.send(AppEvent::CloseIsland);
+                        open_compact_chat();
+                    }
+                    1 => ctx.tx.send(AppEvent::AssistantScreenshot),
                     _ => {}
                 }
             }

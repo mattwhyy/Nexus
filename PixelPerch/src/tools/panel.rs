@@ -48,6 +48,7 @@ pub enum ToolAction {
     /// A screenshot of an area or window, or of the whole screen.
     Area,
     Screen,
+    AssistantArea,
     OpenShot(usize),
     /// The folder the screenshots are in.
     Folder,
@@ -203,9 +204,12 @@ impl ToolsPanel {
         p.text(&self.key, RectF { h: HEAD, w: inner.w - 28.0, ..inner }, &st);
         corner(p, r, GLYPH_FOLDER, 13.0, ToolAction::Folder, hits);
         let y = inner.y + HEAD + 8.0;
-        let w = (inner.w - GAP) / 2.0;
+        let w = if cfg!(feature = "nexus") { (inner.w - 2.0 * GAP) / 3.0 } else { (inner.w - GAP) / 2.0 };
         button(p, RectF { x: inner.x, y, w, h: BUTTON_H }, Some(GLYPH_AREA), tr("Area"), ToolAction::Area, hits);
         button(p, RectF { x: inner.x + w + GAP, y, w, h: BUTTON_H }, Some(GLYPH_SCREEN), tr("Screen"), ToolAction::Screen, hits);
+        if cfg!(feature = "nexus") {
+            button(p, RectF { x: inner.x + 2.0 * (w + GAP), y, w, h: BUTTON_H }, None, "Ask AI", ToolAction::AssistantArea, hits);
+        }
         let row = RectF { y: y + BUTTON_H + 10.0, h: inner.y + inner.h - y - BUTTON_H - 10.0, ..inner };
         if self.shots.is_empty() {
             let st = TextStyle { size: 12.0, align: Align::Center, ..st };
@@ -356,6 +360,7 @@ impl Panel for ToolsPanel {
         match a {
             ToolAction::Area => ctx.tx.send(AppEvent::Screenshot { whole: false }),
             ToolAction::Screen => ctx.tx.send(AppEvent::Screenshot { whole: true }),
+            ToolAction::AssistantArea => ctx.tx.send(AppEvent::AssistantScreenshot),
             ToolAction::OpenShot(i) => {
                 if let Some((file, ..)) = self.shots.get(*i) {
                     system::open(&file.to_string_lossy());
