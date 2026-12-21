@@ -1,14 +1,17 @@
 name: Publish Nexus Windows build
 
-# An explicit request only. Ordinary pushes consume no Actions quota.
+# Standard Windows hosted runners on this public repository.
+# Do not run or publish code from untrusted pull requests.
 on:
   workflow_dispatch:
   push:
+    branches:
+      - nexus
     tags:
       - 'nexus-build-request-*'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: nexus-publish
@@ -18,6 +21,8 @@ jobs:
   publish:
     runs-on: windows-2025
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,8 +33,19 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD origin/nexus
           if ($LASTEXITCODE -ne 0) { throw 'Only Nexus branch revisions can be published.' }
-      - name: Build and publish the prebuilt archive
+      - name: Cache downloaded Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: windows-nexus-cargo-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/Cargo.toml', 'PixelPerch/Cargo.toml') }}
+          restore-keys: windows-nexus-cargo-
+      - name: Build Nexus
+        shell: pwsh
+        run: ./Build.ps1
+      - name: Publish the prebuilt archive
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./Publish-Nexus.ps1 -Build
+        run: ./Publish-Nexus.ps1

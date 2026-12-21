@@ -71,22 +71,29 @@ try {
         return
     }
 
-    # A binary release is keyed to the exact fetched commit, never to an
-    # upstream project's latest release. gh handles private repository auth.
+    # Public releases require no login or GitHub CLI. Only download the
+    # archive for the exact fetched commit from the Nexus repository.
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     $prebuilt = $false
-    $gh = Get-Command gh.exe -ErrorAction SilentlyContinue
-    if ($gh -and -not $BuildFromSource) {
-        $env:GH_PROMPT_DISABLED = '1'
+    if (-not $BuildFromSource) {
         $tag = "nexus-build-$remote"
-        & $gh.Source release view $tag --repo mattwhyy/Nexus --json tagName --jq '.tagName' 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            $download = Join-Path $stage 'download'
-            New-Item -ItemType Directory -Path $download -Force | Out-Null
-            & $gh.Source release download $tag --repo mattwhyy/Nexus --pattern 'Nexus-windows-x64.zip' --pattern 'Nexus-windows-x64.sha256' --dir $download
-            if ($LASTEXITCODE -ne 0) { throw 'Prebuilt download failed. Existing Nexus is unchanged.' }
-            $zip = Join-Path $download 'Nexus-windows-x64.zip'
-            $expected = (Get-Content -LiteralPath (Join-Path $download 'Nexus-windows-x64.sha256') -Raw).Trim()
+        $release = "https://github.com/mattwhyy/Nexus/releases/download/$tag"
+        $download = Join-Path $stage 'download'
+        New-Item -ItemType Directory -Path $download -Force | Out-Null
+        $sum = Join-Path $download 'Nexus-windows-x64.sha256'
+        $zip = Join-Path $download 'Nexus-windows-x64.zip'
+        $available = $true
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri "$release/Nexus-windows-x64.sha256" -OutFile $sum -TimeoutSec 30 -ErrorAction Stop
+        } catch {
+            $response = $_.Exception.Response
+            if ($null -ne $response -and [int]$response.StatusCode -eq 404) {
+                $available = $false
+            } else { throw }
+        }
+        if ($available) {
+            Invoke-WebRequest -UseBasicParsing -Uri "$release/Nexus-windows-x64.zip" -OutFile $zip -TimeoutSec 600 -ErrorAction Stop
+            $expected = (Get-Content -LiteralPath $sum -Raw).Trim()
             if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $expected) {
                 throw 'Prebuilt archive checksum mismatch.'
             }
@@ -101,7 +108,7 @@ try {
             return
         }
         if ($Interactive -and -not $BuildFromSource) {
-            Write-Host 'No prebuilt release available (or GitHub CLI is not authenticated).'
+            Write-Host 'No prebuilt release available for this commit yet.'
             if ((Read-Host 'Build locally instead? [y/N]') -notmatch '^(y|yes)$') { return }
         }
         if ($local -ne $remote) { Invoke-NexusGit @('merge','--ff-only',$remote) | Out-Host }
