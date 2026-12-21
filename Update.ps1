@@ -88,7 +88,7 @@ try {
         New-Item -ItemType Directory -Path $download -Force | Out-Null
         $listing = Join-Path $download 'releases.json'
         Get-NexusDownload 'https://api.github.com/repos/mattwhyy/Nexus/releases?per_page=100' $listing
-        $releases = @(Get-Content -LiteralPath $listing -Raw | ConvertFrom-Json)
+        $releases = Get-Content -LiteralPath $listing -Raw | ConvertFrom-Json
         $available = @{}
         foreach ($r in $releases) {
             if (-not $r.draft -and $r.tag_name -match '^nexus-build-([0-9a-f]{40})$') {
