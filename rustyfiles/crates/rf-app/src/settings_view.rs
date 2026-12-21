@@ -1511,6 +1511,9 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                     .cursor_pointer()
                     .hover(|s| s.bg(p.pressed))
                     .on_click(move |_, window, cx| {
+                        // A search result can be one of the compact page's
+                        // hidden rows. Reveal advanced controls before marking it.
+                        if crate::is_nexus_explorer() { nav::set_advanced_options(true); }
                         open_place(Place::sub(sub), cx);
                         if let Some(k) = key {
                             ui(cx).open.insert(k);
