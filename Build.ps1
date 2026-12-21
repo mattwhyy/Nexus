@@ -75,8 +75,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Nexus-Identity.ps1') -D
 & (Join-Path $bundle 'Nexus-Identity.ps1') -EmbedOnly
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update.ps1') -Destination (Join-Path $bundle 'Update.ps1') -Force
 $revision = & git -C $PSScriptRoot rev-parse HEAD
-if ($LASTEXITCODE -eq 0 -and $revision -match '^[0-9a-f]{40}
-) {
+if ($LASTEXITCODE -eq 0 -and $revision -match '^[0-9a-f]{40}$') {
     Set-Content -LiteralPath (Join-Path $bundle 'build-revision.txt') -Value $revision -Encoding Ascii
 }
 Write-Output $bundle
