@@ -348,6 +348,14 @@ fn manager() -> Option<UpdateManager> {
 /// "0.1.0 · b241ace · 2026.11.08 02:40": the version, the commit and when it was built. The year stands first so the day and the
 /// month cannot be swapped when the stamp is read (issue 1943).
 pub fn version_full() -> String {
+    if cfg!(feature = "nexus") {
+        let revision = std::env::current_exe().ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("build-revision.txt")))
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+        return revision.map_or_else(version, |rev| format!("{} · {}", version(), &rev[..7]));
+    }
     let built = env!("RUSTYFILES_BUILT").parse::<i64>().ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0));
     let when = built.map(|t| build_stamp(&t.with_timezone(&chrono::Local))).unwrap_or_default();
     format!("{} · {} · {when}", version(), env!("RUSTYFILES_COMMIT"))

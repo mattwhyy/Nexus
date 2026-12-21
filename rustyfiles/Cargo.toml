@@ -224,6 +224,21 @@ lto = false
 codegen-units = 16
 incremental = true
 
+# Preserve optimization for file-processing and graphics engine crates.
+# Use more codegen units and less expensive optimization in the large UI
+# crates for faster iteration; release remains unchanged.
+[profile.fast.package.rf-app]
+opt-level = 2
+codegen-units = 64
+
+[profile.fast.package.pixelperch]
+opt-level = 2
+codegen-units = 64
+
+[profile.fast.package.nexus-task]
+opt-level = 2
+codegen-units = 64
+
 [patch.crates-io]
 # rf-gpui: our fork of the official GPUI (github.com/gelenmedya/rf-gpui, branch `rf`; what it carries is in its FORK.md).
 # Every gpui crate comes from it, and gpui-component 1.0 with the one line the newer GPUI needs (its `compat` folder).

@@ -1,9 +1,15 @@
-param([switch]$Locked, [string]$BundlePath)
+param([switch]$Locked, [string]$BundlePath, [switch]$FastLinker)
 
 $ErrorActionPreference = 'Stop'
 # One Cargo graph: the existing GPUI workspace owns the lockfile and links
 # PixelPerch as a Rust library. The first merged build must resolve the new
 # dependency graph; use -Locked once the updated Cargo.lock is committed.
+$previousLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+if ($FastLinker) {
+    $lld = Get-Command lld-link.exe -ErrorAction SilentlyContinue
+    if (-not $lld) { throw 'FastLinker requires LLVM lld-link.exe on PATH.' }
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $lld.Source
+}
 Push-Location (Join-Path $PSScriptRoot 'rustyfiles')
 try {
     $cargoArgs = @('build', '--profile', 'fast', '-p', 'rf-app', '--features', 'nexus', '--bin', 'nexus', '--target-dir', 'target')
@@ -13,6 +19,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unified Nexus build failed.' }
 } finally {
     Pop-Location
+    if ($FastLinker) {
+        $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $previousLinker
+    }
 }
 
 $bundle = if ($BundlePath) { [IO.Path]::GetFullPath($BundlePath) } else { Join-Path $PSScriptRoot 'dist\Nexus' }

@@ -4,6 +4,15 @@ name: Publish Nexus Windows build
 # Do not run or publish code from untrusted pull requests.
 on:
   workflow_dispatch:
+    inputs:
+      compiler_cache:
+        description: "Experiment with sccache instead of incremental compilation"
+        type: boolean
+        default: false
+      fast_linker:
+        description: "Experiment with LLVM lld-link (if installed)"
+        type: boolean
+        default: false
   push:
     branches:
       - nexus
@@ -49,6 +58,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot identify Rust toolchain.' }
           $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($version))).Replace('-', '').ToLowerInvariant()
           "hash=$hash" >> $env:GITHUB_OUTPUT
+      - name: Set up experimental compiler cache
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compiler_cache }}
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
       - name: Restore compiled Rust artifacts
         id: compiled
         uses: actions/cache/restore@v4
@@ -58,9 +70,10 @@ jobs:
             rustyfiles/target/fast/build
             rustyfiles/target/fast/deps
             rustyfiles/target/fast/incremental
-          key: windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-${{ github.sha }}
+          key: windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-${{ github.sha }}${{ inputs.compiler_cache && '-sccache' || '' }}${{ inputs.fast_linker && '-lld' || '' }}
           restore-keys: |
             windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-
+            windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-
       - name: Restore unchanged source timestamps
         shell: pwsh
         run: |
@@ -95,8 +108,19 @@ jobs:
       - name: Build Nexus
         id: build
         shell: pwsh
-        run: ./Build.ps1
+        env:
+          NEXUS_SCCACHE: ${{ inputs.compiler_cache && '1' || '0' }}
+          NEXUS_LLD: ${{ inputs.fast_linker && '1' || '0' }}
+        run: |
+          if ($env:NEXUS_SCCACHE -eq '1') {
+            $env:RUSTC_WRAPPER = 'sccache'
+            $env:SCCACHE_GHA_ENABLED = 'true'
+            $env:CARGO_INCREMENTAL = '0'
+          }
+          ./Build.ps1 -FastLinker:($env:NEXUS_LLD -eq '1')
+          if ($env:NEXUS_SCCACHE -eq '1') { sccache --show-stats }
       - name: Publish the prebuilt archive
+        if: ${{ !inputs.compiler_cache && !inputs.fast_linker }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,7 +128,7 @@ jobs:
       # Publish first so a potentially large cache upload cannot delay the release.
       # Cargo validates fingerprints and recompiles changed crates on the next run.
       - name: Save compiled Rust artifacts
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' && !inputs.compiler_cache && !inputs.fast_linker }}
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
@@ -123,3 +147,11 @@ jobs:
           name: nexus-cargo-timings
           path: rustyfiles/target/cargo-timings/cargo-timing.html
           if-no-files-found: warn
+
+      - name: Upload experimental build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && (inputs.compiler_cache || inputs.fast_linker) }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-experimental
+          path: dist/Nexus
+          if-no-files-found: error

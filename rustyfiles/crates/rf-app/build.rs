@@ -5,6 +5,14 @@
 /// Git runs with --no-optional-locks: a plain `git status` rewrites .git/index, and anything
 /// watching it (as this script used to) then rebuilt rf-app on every build.
 fn build_info() {
+    // Nexus packages its exact Git revision next to the executable. Do not
+    // embed a changing commit/time into the large Explorer library on every
+    // shell-only commit. Standalone upstream builds retain their old stamp.
+    if std::env::var_os("CARGO_FEATURE_NEXUS").is_some() {
+        println!("cargo:rustc-env=RUSTYFILES_COMMIT=nexus");
+        println!("cargo:rustc-env=RUSTYFILES_BUILT=0");
+        return;
+    }
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .arg("--no-optional-locks")

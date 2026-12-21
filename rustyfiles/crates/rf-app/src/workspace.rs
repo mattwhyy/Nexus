@@ -1452,14 +1452,22 @@ fn browser_start_place(loc: Location, nexus: bool) -> Location {
     if nexus && matches!(loc, Location::Settings) { Location::Home } else { loc }
 }
 
-#[test]
-fn nexus_legacy_settings_tab_restores_as_home() {
-    let old = parse_launch("rustyfiles:settings").0;
-    assert_eq!(old, Location::Settings);
-    assert_eq!(browser_start_place(old.clone(), true), Location::Home);
-    assert_eq!(browser_start_place(old, false), Location::Settings);
-    let folder = Location::Path(PathBuf::from(r"C:\Users"));
-    assert_eq!(browser_start_place(folder.clone(), true), folder);
+#[cfg(test)]
+mod nexus_browser_start_tests {
+    // Do not import GPUI's test attribute macro through the parent glob.
+    use super::{browser_start_place, parse_launch};
+    use rf_core::Location;
+    use std::path::PathBuf;
+
+    #[test]
+    fn legacy_settings_tab_restores_as_home() {
+        let old = parse_launch("rustyfiles:settings").0;
+        assert_eq!(old, Location::Settings);
+        assert_eq!(browser_start_place(old.clone(), true), Location::Home);
+        assert_eq!(browser_start_place(old, false), Location::Settings);
+        let folder = Location::Path(PathBuf::from(r"C:\Users"));
+        assert_eq!(browser_start_place(folder.clone(), true), folder);
+    }
 }
 
 /// Where a place written by [`session_text`] leads back to.
