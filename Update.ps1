@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Auto, [switch]$Interactive, [int]$ParentPid = 0)
+param([switch]$Auto, [switch]$Interactive, [int]$ParentPid = 0, [switch]$BuildFromSource)
 
 $ErrorActionPreference = 'Stop'
 # Supports both repo-root and bundled copies. The clone is never replaced.
@@ -71,18 +71,52 @@ try {
         return
     }
 
-    if ($local -ne $remote) { Invoke-NexusGit @('merge','--ff-only',$remote) | Out-Host }
-    Write-Host "Building Nexus $($remote.Substring(0,7))..."
-    # Stage beside the live bundle, using the existing Cargo target cache.
-    # A compiler error never overwrites the installed executable or data.
+    # A binary release is keyed to the exact fetched commit, never to an
+    # upstream project's latest release. gh handles private repository auth.
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-    & (Join-Path $root 'Build.ps1') -BundlePath $stage
+    $prebuilt = $false
+    $gh = Get-Command gh.exe -ErrorAction SilentlyContinue
+    if ($gh -and -not $BuildFromSource) {
+        $env:GH_PROMPT_DISABLED = '1'
+        $tag = "nexus-build-$remote"
+        & $gh.Source release view $tag --repo mattwhyy/Nexus --json tagName --jq '.tagName' 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $download = Join-Path $stage 'download'
+            New-Item -ItemType Directory -Path $download -Force | Out-Null
+            & $gh.Source release download $tag --repo mattwhyy/Nexus --pattern 'Nexus-windows-x64.zip' --pattern 'Nexus-windows-x64.sha256' --dir $download
+            if ($LASTEXITCODE -ne 0) { throw 'Prebuilt download failed. Existing Nexus is unchanged.' }
+            $zip = Join-Path $download 'Nexus-windows-x64.zip'
+            $expected = (Get-Content -LiteralPath (Join-Path $download 'Nexus-windows-x64.sha256') -Raw).Trim()
+            if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $expected) {
+                throw 'Prebuilt archive checksum mismatch.'
+            }
+            Expand-Archive -LiteralPath $zip -DestinationPath $stage
+            Remove-Item -LiteralPath $download -Recurse -Force
+            $prebuilt = $true
+        }
+    }
+    if (-not $prebuilt) {
+        if ($Auto) {
+            Write-Host 'No prebuilt release available for this revision. Skipping compilation at startup.'
+            return
+        }
+        if ($Interactive -and -not $BuildFromSource) {
+            Write-Host 'No prebuilt release available (or GitHub CLI is not authenticated).'
+            if ((Read-Host 'Build locally instead? [y/N]') -notmatch '^(y|yes)$') { return }
+        }
+        if ($local -ne $remote) { Invoke-NexusGit @('merge','--ff-only',$remote) | Out-Host }
+        Write-Host "Building Nexus $($remote.Substring(0,7))..."
+        & (Join-Path $root 'Build.ps1') -BundlePath $stage
+    } else {
+        Write-Host 'Prebuilt Nexus downloaded and checksum verified; no Cargo build required.'
+        if ($local -ne $remote) { Invoke-NexusGit @('merge','--ff-only',$remote) | Out-Host }
+    }
     $newExe = Join-Path $stage 'Nexus.exe'
     if (-not (Test-Path -LiteralPath $newExe)) { throw 'Build did not produce Nexus.exe.' }
     if ((Get-Content -LiteralPath (Join-Path $stage 'build-revision.txt') -Raw).Trim() -ne $remote) { throw 'Built revision does not match the fetched commit.' }
 
     if ($Interactive) {
-        Write-Host 'Build succeeded. Close all Nexus Explorer, Task Manager and Settings windows and quit Nexus normally.'
+        Write-Host 'Update ready. Close all Nexus Explorer, Task Manager and Settings windows and quit Nexus normally.'
         [void](Read-Host 'Press Enter to install and restart, or Ctrl+C to cancel')
     }
     Assert-Stopped

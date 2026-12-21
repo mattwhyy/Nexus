@@ -63,3 +63,7 @@ Notification setup now uses an interactive console and writes data/notification-
 ## Simplified Settings
 
 The standalone window now uses ten Nexus categories. General contains startup and updates; Taskbar, Task Manager and Notifications have dedicated pages. Use Show advanced options for secondary pages and fine tuning; search still finds non-retired options. The unused upstream dock, desktop, add-on marketplace, seasonal effects, Ferry, Organizer, HyperMouse and developer/benchmark pages are omitted from Nexus Settings. About contains the Nexus build revision and license notices rather than upstream social links and donation/update prompts. Source and existing preference data are not deleted.
+
+## Prebuilt updates (optional)
+
+Automatic updates now skip compilation entirely. When the current nexus branch commit has a matching private GitHub release, the updater uses authenticated GitHub CLI (`gh auth login`) to download its zip, checks SHA-256 and the embedded build revision, then uses the existing staged installation and rollback path. Update now offers local compilation only with consent if no binary is available. You can still build explicitly with `./Build.ps1` or `./Update.ps1 -BuildFromSource`. `Publish-Nexus.ps1` packages a successfully built clean revision and publishes it as an immutable-by-convention prerelease with a commit-specific tag; it excludes all personal data and certificate material. Do not publish from an untrusted build. No workflow has been started by this change.

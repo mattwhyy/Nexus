@@ -86,7 +86,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     let mut advanced = false;
     if index == 0 {
         out.push(card(p, L::Settings, "Nexus updates",
-            Some("Fetch and build the latest Nexus development commit. Close Nexus windows when the updater asks; settings are retained."),
+            Some("Download a prebuilt update when available. Local compilation is optional. Your settings are retained."),
             button("nexus-update-now", p, "Update now", |_, cx| {
                 let result = (|| -> Result<(), String> {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

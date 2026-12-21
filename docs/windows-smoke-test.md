@@ -83,3 +83,5 @@ This checklist describes expected results, not verified results. This branch has
 - In Settings > Island & taskbar > Notifications, click Set up. Check that the console remains visible, including errors, and data/notification-setup.log exists. Verify Get-AppxPackage -Name Nexus.Personal, restart the shell and grant access. If denied, allow access in Windows privacy settings and use Try again in the island. Test notification mirroring before turning off individual Windows banners.
 
 - Verify ten top-level Settings categories, General > Startup & updates, and separate Taskbar, Task Manager and Notifications. Toggle Show advanced options, check search and legacy deep links. Confirm About has no upstream Reddit/Discord/donation/update links and still exposes the license folder.
+
+- Test prebuilt updates with an authenticated gh CLI and a matching private release; verify checksum rejection, no Cargo invocation and preserved data. With no release or no gh login, auto-update must launch the old shell without compiling; Update now must offer optional local compilation.
