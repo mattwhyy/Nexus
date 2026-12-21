@@ -94,7 +94,11 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                     if !script.is_file() { return Err("Update.ps1 is missing; rebuild Nexus first".into()); }
                     let root = std::env::var_os("SystemRoot").ok_or("Windows directory not found")?;
                     let ps = std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-                    std::process::Command::new(ps).args(["-NoProfile", "-File"]).arg(script).arg("-Interactive")
+                    use std::os::windows::process::CommandExt;
+                    // Keep even startup, parsing and execution-policy errors visible.
+                    // Do not change the user's PowerShell execution policy.
+                    std::process::Command::new(ps).args(["-NoProfile", "-NoExit", "-File"]).arg(script).arg("-Interactive")
+                        .creation_flags(0x00000010) // CREATE_NEW_CONSOLE
                         .spawn().map(|_| ()).map_err(|e| e.to_string())
                 })();
                 report(result, cx);

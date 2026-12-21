@@ -172,7 +172,9 @@ try {
     $message = $_.Exception.Message
     Write-Host "Nexus update stopped: $message" -ForegroundColor Yellow
     if (Test-Path -LiteralPath $data) {
-        Add-Content -LiteralPath (Join-Path $data 'update-log.txt') -Value "$(Get-Date -Format o) $message" -ErrorAction SilentlyContinue
+        $details = ($_ | Format-List * -Force | Out-String)
+        Add-Content -LiteralPath (Join-Path $data 'update-log.txt') -Value "$(Get-Date -Format o) $details" -ErrorAction SilentlyContinue
+        Write-Host "Diagnostic log: $(Join-Path $data 'update-log.txt')"
     }
     if ($Interactive) { [void](Read-Host 'Press Enter to close') }
 } finally {
