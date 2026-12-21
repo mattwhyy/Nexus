@@ -1269,8 +1269,10 @@ impl Host {
             WM_TIMER if wp.0 == tuck::TIMER_EDGE => self.on_edge_timer(i),
             WM_TIMER if wp.0 == tuck::TIMER_AWAY => self.on_away_timer(i),
             WM_MOUSEMOVE if self.bars[i].hiding.place() != Place::Out => self.on_edge_touch(i),
-            // Clicks on the edge aren't clicks on the tucked dock's buttons.
-            WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MBUTTONUP | WM_RBUTTONUP if self.bars[i].hiding.place() != Place::Out => {}
+            // The collapsed capsule is a reveal affordance, not hidden app buttons.
+            WM_LBUTTONDOWN if self.bars[i].hiding.place() != Place::Out => {}
+            WM_LBUTTONUP if self.bars[i].hiding.place() == Place::Tucked => self.call_out(i),
+            WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL if self.bars[i].hiding.place() != Place::Out => {}
             WM_LBUTTONDOWN => {
                 let (x, y) = point(lp);
                 self.quick_was_open = matches!(self.bars[i].hit(x, y), Some(BarHit::Battery | BarHit::Quick | BarHit::Sound)) && quick::is_open();

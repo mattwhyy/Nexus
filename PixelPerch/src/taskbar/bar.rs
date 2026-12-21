@@ -51,6 +51,25 @@ const SHOULDER: f32 = 10.0;
 
 /// How much of a tucked dock's window stays on the screen's edge (px).
 const STRIP_PX: i32 = 2;
+/// Nexus bottom auto-hide: a centered capsule, in DIPs.
+const COLLAPSED_WIDTH: f32 = 220.0;
+const COLLAPSED_HEIGHT: f32 = 12.0;
+const COLLAPSED_FADE_MS: i64 = 120;
+
+fn collapsed_rect(dock: RectI, scale: f32) -> RectI {
+    let w = ((COLLAPSED_WIDTH * scale).round() as i32).clamp(1, dock.width().max(1));
+    let h = ((COLLAPSED_HEIGHT * scale).round() as i32).clamp(1, dock.height().max(1));
+    let left = dock.left + (dock.width() - w) / 2;
+    RectI { left, right: left + w, top: dock.bottom - h, bottom: dock.bottom }
+}
+
+#[test]
+fn collapsed_pill_is_centered_and_dpi_aware() {
+    let dock = RectI { left: 100, top: 1000, right: 900, bottom: 1068 };
+    assert_eq!(collapsed_rect(dock, 1.0), RectI { left: 390, top: 1056, right: 610, bottom: 1068 });
+    assert_eq!(collapsed_rect(dock, 1.5), RectI { left: 335, top: 1050, right: 665, bottom: 1068 });
+    assert_eq!(collapsed_rect(RectI { right: 200, ..dock }, 2.0).width(), 100);
+}
 
 /// `dip` moved to the nearest whole number of pixels at `scale`: two glass
 /// pieces that meet there share no half-covered row (a dark seam).
@@ -279,6 +298,8 @@ pub struct Bar {
     pub hiding: Hiding,
     /// Sliding into its edge; the window becomes a strip when it ends.
     tucking: bool,
+    /// The bottom capsule is active; fullscreen may temporarily hide it.
+    pill_active: bool,
     /// The pointer is pushing against its edge; `TIMER_EDGE` runs.
     pub edge_touched: bool,
     pub side: Side,
@@ -442,6 +463,7 @@ impl Bar {
             clipped: None,
             hiding: Hiding::default(),
             tucking: false,
+            pill_active: false,
             edge_touched: false,
             side,
             thick,
@@ -511,11 +533,39 @@ impl Bar {
         if self.side.is_vertical() { (0.0, self.shoulder()) } else { (self.shoulder(), 0.0) }
     }
 
+    fn uses_pill(&self) -> bool {
+        cfg!(feature = "nexus") && self.side == Side::Bottom
+    }
+
+    fn pill(&self, dock: RectI) -> RectI {
+        collapsed_rect(dock, self.monitor.scale)
+    }
+
+    /// Keep a stable composition origin through the morph. Once settled,
+    /// only the pill takes input; the rest of the window is click-through.
+    fn show_pill(&mut self, dock: RectI, animate: bool) -> Result<()> {
+        let pill = self.pill(dock);
+        self.pill_active = true;
+        self.shrinking = false;
+        self.tucking = animate;
+        if animate {
+            self.clip(None);
+            self.visual.fade_content(0.0, COLLAPSED_FADE_MS, 0)?;
+        } else {
+            self.visual.set_content_opacity(0.0)?;
+        }
+        self.visual.set_shape(size_of_rect(pill), offset_in(pill, self.rect), pill.height() as f32 / 2.0, None, 0.0, animate)?;
+        if !animate {
+            self.clip(Some(pill));
+        }
+        Ok(())
+    }
+
     /// Moves the window to the dock's place `r`: a strip along the screen's
     /// edge while the dock is tucked away, and unseen while it is gone.
     fn set_window(&mut self, r: RectI) -> Result<()> {
         let place = self.hiding.place();
-        let r = if place == Place::Tucked { hide::strip_rect(r, self.monitor.rect, STRIP_PX, self.side) } else { r };
+        let r = if place == Place::Tucked && !self.uses_pill() { hide::strip_rect(r, self.monitor.rect, STRIP_PX, self.side) } else { r };
         self.rect = r;
         let show = if place == Place::Gone { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW };
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show)? };
@@ -571,7 +621,8 @@ impl Bar {
 
     /// Where the pointer calls a tucked dock.
     pub fn strip(&self) -> RectI {
-        hide::strip_rect(self.dock.unwrap_or(self.rect), self.monitor.rect, STRIP_PX, self.side)
+        let dock = self.dock.unwrap_or(self.rect);
+        if self.uses_pill() { self.pill(dock) } else { hide::strip_rect(dock, self.monitor.rect, STRIP_PX, self.side) }
     }
 
     /// From its place to just past its edge (px).
@@ -589,6 +640,16 @@ impl Bar {
     /// it, then `slide_in`.
     pub fn open_up(&mut self) -> Result<()> {
         self.tucking = false;
+        if self.pill_active && let Some(dock) = self.dock {
+            self.pill_active = false;
+            self.shrinking = false;
+            let outer = if contains(self.rect, dock) { self.rect } else { dock };
+            self.set_window(outer)?;
+            let (r, sh) = (self.radius_px(), self.shoulder_px());
+            self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, self.hang, sh, true)?;
+            self.visual.fade_content(1.0, 150, 65)?;
+            return Ok(());
+        }
         self.dock.map_or(Ok(()), |d| self.jump_to(d))
     }
 
@@ -599,6 +660,15 @@ impl Bar {
     /// Off to where `hiding` says, coming from `was`.
     pub fn put_away(&mut self, was: Place) -> Result<()> {
         self.lens = Lens::default();
+        if self.uses_pill() && self.hiding.place() == Place::Tucked
+            && let Some(dock) = self.dock
+        {
+            if was != Place::Out {
+                self.set_window(dock)?;
+                self.visual.slide(ZERO, 1.0, false)?;
+            }
+            return self.show_pill(dock, was == Place::Out);
+        }
         if let Some(rest) = self.rest.filter(|r| self.dock.is_some_and(|d| d != *r)) {
             self.jump_to(rest)?;
         }
@@ -616,6 +686,9 @@ impl Bar {
         self.dock = Some(dock);
         self.shrinking = false;
         self.set_window(dock)?;
+        if self.uses_pill() && self.hiding.place() == Place::Tucked {
+            return self.show_pill(dock, false);
+        }
         let (r, sh) = (self.radius_px(), self.shoulder_px());
         self.visual.set_shape(size_of_rect(dock), ZERO, r, self.hang, sh, false)
     }
@@ -646,6 +719,13 @@ impl Bar {
     pub fn finish_shrink(&mut self) -> Result<bool> {
         if std::mem::take(&mut self.tucking) {
             self.shrinking = false;
+            if self.pill_active && self.hiding.place() == Place::Tucked {
+                if let Some(dock) = self.dock {
+                    let pill = self.pill(dock);
+                    self.clip(Some(pill));
+                }
+                return Ok(false);
+            }
             return self.dock.map_or(Ok(false), |d| self.jump_to(d).map(|_| false));
         }
         if !std::mem::take(&mut self.shrinking) {

@@ -1446,9 +1446,26 @@ fn session_record(tabs: &[(Location, Option<(Location, bool)>)]) -> (Vec<String>
     (left, panes)
 }
 
+/// Legacy Settings tabs must remain browser tabs during session restoration:
+/// Nexus Settings is a separate window, so restore those slots as Home.
+fn browser_start_place(loc: Location, nexus: bool) -> Location {
+    if nexus && matches!(loc, Location::Settings) { Location::Home } else { loc }
+}
+
+#[test]
+fn nexus_legacy_settings_tab_restores_as_home() {
+    let old = parse_launch("rustyfiles:settings").0;
+    assert_eq!(old, Location::Settings);
+    assert_eq!(browser_start_place(old.clone(), true), Location::Home);
+    assert_eq!(browser_start_place(old, false), Location::Settings);
+    let folder = Location::Path(PathBuf::from(r"C:\Users"));
+    assert_eq!(browser_start_place(folder.clone(), true), folder);
+}
+
 /// Where a place written by [`session_text`] leads back to.
 fn session_place(text: &str) -> Location {
-    if text.is_empty() { Location::Home } else { parse_launch(text).0 }
+    let loc = if text.is_empty() { Location::Home } else { parse_launch(text).0 };
+    browser_start_place(loc, crate::is_nexus_explorer())
 }
 
 /// The second panes to open again when `tabs` tabs came back: for each tab that exists the first pane the record names for it (a
@@ -2824,7 +2841,7 @@ impl Workspace {
         match start {
             Some(loc) => {
                 let select = START_SELECT.lock().unwrap().take();
-                this.open_tab_selecting(loc, select, window, cx)
+                this.open_tab_selecting(browser_start_place(loc, crate::is_nexus_explorer()), select, window, cx)
             }
             // a saved session asked for by name (`open_named_session`): its tabs, its split panes, its active tab
             None if PENDING_NAMED.lock().unwrap().is_some() => {
@@ -2840,6 +2857,9 @@ impl Workspace {
             }
             None if prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty() => {
                 this.append_session_tabs(&prefs.session_tabs, &prefs.session_panes, window, cx);
+                if this.tabs.is_empty() {
+                    this.open_tab(Location::Home, window, cx);
+                }
                 this.apply_marks(0, &prefs.session_tab_marks);
                 let a = prefs.session_active.min(this.tabs.len() - 1);
                 this.activate(a, window, cx);
@@ -2847,11 +2867,15 @@ impl Workspace {
             None if prefs.startup == crate::settings::StartupPref::Pages && !prefs.startup_pages.is_empty() => {
                 for t in &prefs.startup_pages {
                     let loc = parse_location(t).unwrap_or(Location::Home);
-                    this.open_tab(loc, window, cx);
+                    this.open_tab(browser_start_place(loc, crate::is_nexus_explorer()), window, cx);
                 }
                 this.activate(0, window, cx);
             }
             None => this.open_tab(startup_folder(&prefs).map(Location::Path).unwrap_or(Location::Home), window, cx),
+        }
+        // A browser workspace must always have at least one real tab.
+        if this.tabs.is_empty() {
+            this.open_tab(Location::Home, window, cx);
         }
         if let Some(loc) = extra_tab {
             // The place Win+E asks for may be one of the restored tabs already (the session saved when the window last closed has the

@@ -61,6 +61,59 @@ jobs:
           key: windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-${{ github.sha }}
           restore-keys: |
             windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-
+      - name: Restore unchanged source timestamps
+        shell: pwsh
+        run: |
+          # Record only tracked source bytes. Never backdate a changed Git blob.
+          # The manifest is stored with the matching compiled fingerprints.
+          $manifest = Join-Path $env:GITHUB_WORKSPACE 'rustyfiles/target/fast/.fingerprint/nexus-source-mtimes.json'
+          $old = @{}
+          if (Test-Path -LiteralPath $manifest) {
+            try { $old = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable }
+            catch { Write-Warning 'Ignoring unreadable source timestamp manifest.' }
+          }
+          $next = @{}
+          $restored = 0
+          foreach ($line in (git -c core.quotepath=false ls-files --stage)) {
+            if ($line -notmatch '^100(?:644|755) ([0-9a-f]{40,64}) 0\t(.+)
+        shell: pwsh
+        run: ./Build.ps1
+      - name: Publish the prebuilt archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./Publish-Nexus.ps1
+      # Publish first so a potentially large cache upload cannot delay the release.
+      # Cargo validates fingerprints and recompiles changed crates on the next run.
+      - name: Save compiled Rust artifacts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            rustyfiles/target/fast/.fingerprint
+            rustyfiles/target/fast/build
+            rustyfiles/target/fast/deps
+            rustyfiles/target/fast/incremental
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
+) { continue }
+            $blob = $Matches[1]
+            $rel = $Matches[2]
+            if ($rel -notmatch '^(rustyfiles|PixelPerch)/') { continue }
+            $path = Join-Path $env:GITHUB_WORKSPACE $rel
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+            if ($old.Contains($rel) -and $old[$rel].blob -eq $blob) {
+              try {
+                $stamp = [DateTime]::new([long]$old[$rel].ticks, [DateTimeKind]::Utc)
+                [IO.File]::SetLastWriteTimeUtc($path, $stamp)
+                $restored++
+              } catch { Write-Warning "Could not restore timestamp for $rel" }
+            }
+            $next[$rel] = @{ blob = $blob; ticks = [string]([IO.File]::GetLastWriteTimeUtc($path).Ticks) }
+          }
+          New-Item -ItemType Directory -Force -Path (Split-Path $manifest) | Out-Null
+          $next | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $manifest -Encoding utf8
+          Write-Host "Restored timestamps for $restored unchanged files out of $($next.Count) tracked sources."
       - name: Build Nexus
         id: build
         shell: pwsh
@@ -83,3 +136,12 @@ jobs:
             rustyfiles/target/fast/deps
             rustyfiles/target/fast/incremental
           key: ${{ steps.compiled.outputs.cache-primary-key }}
+
+      - name: Upload compilation timings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: nexus-cargo-timings
+          path: rustyfiles/target/cargo-timings/cargo-timing.html
+          if-no-files-found: warn

@@ -8,6 +8,7 @@ Push-Location (Join-Path $PSScriptRoot 'rustyfiles')
 try {
     $cargoArgs = @('build', '--profile', 'fast', '-p', 'rf-app', '--features', 'nexus', '--bin', 'nexus', '--target-dir', 'target')
     if ($Locked) { $cargoArgs += '--locked' }
+    if ($env:GITHUB_ACTIONS -eq 'true') { $cargoArgs += '--timings' }
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw 'Unified Nexus build failed.' }
 } finally {
