@@ -1877,6 +1877,11 @@ impl App {
                     self.open_settings();
                 }
             }
+            TrayCommand::IslandSettings => {
+                if !cfg!(feature = "nexus") || !crate::controls::rustyfiles::open(&["--settings=island"]) {
+                    self.open_settings();
+                }
+            }
             TrayCommand::TogglePause => self.set_paused(!self.paused),
             TrayCommand::Restart => unsafe {
                 // Release the single-instance mutex so the new copy can start.
@@ -1939,6 +1944,15 @@ impl App {
 
     /// The tray icon's menu, at the cursor.
     fn show_app_menu(&mut self, island: bool) {
+        if cfg!(feature = "nexus") && island {
+            let mut pt = POINT::default();
+            if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                let anchor = RectI { left: pt.x, top: pt.y, right: pt.x + 1, bottom: pt.y + 1 };
+                if taskbar::show_island_menu(&self.monitor.id, anchor) {
+                    return;
+                }
+            }
+        }
         if let Some(cmd) = self.tray.show_menu(self.paused, taskbar::enabled(), matches!(update::status(), Status::Ready(_)), crate::window::tray::wants_dark_menu(self.cfg.current.active_theme()), island) {
             if cfg!(feature = "nexus") && island && matches!(cmd, TrayCommand::OpenSettings)
                 && crate::controls::rustyfiles::open(&["--settings=island"]) {

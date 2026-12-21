@@ -16,6 +16,7 @@ use crate::events::WM_APP_TRAY;
 pub enum TrayCommand {
     OpenSettings,
     TaskbarSettings,
+    IslandSettings,
     TogglePause,
     Restart,
     Quit,

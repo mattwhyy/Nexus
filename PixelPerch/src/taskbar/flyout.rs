@@ -70,6 +70,8 @@ pub enum MenuOf {
     More,
     /// Right click on the dock itself.
     Dock,
+    /// The island's context menu uses the same native popup renderer.
+    Island,
     /// Right click on a tray icon whose app can't be reached.
     Tray(TrayId),
     /// The keyboard languages.

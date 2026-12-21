@@ -704,6 +704,19 @@ impl Host {
         self.toggle_menu(i, MenuOf::Dock, items, Some(anchor), flyout::MENU_W);
     }
 
+    /// Right-clicking the island has only island and Nexus lifecycle actions.
+    pub(super) fn island_menu(&mut self, i: usize, anchor: RectI) {
+        let paused = super::paused();
+        let items = vec![
+            MenuItem::item("Island settings".into(), Some(GLYPH_SETTINGS), None, false, MenuCmd::Run(TrayCommand::IslandSettings)),
+            MenuItem::item(if paused { "Show island".into() } else { "Pause island".into() }, Some(if paused { GLYPH_PLAY } else { GLYPH_PAUSE }), None, false, MenuCmd::Run(TrayCommand::TogglePause)),
+            MenuItem::separator(),
+            MenuItem::item("Restart Nexus".into(), Some(GLYPH_REFRESH), None, false, MenuCmd::Run(TrayCommand::Restart)),
+            MenuItem::item("Quit Nexus".into(), Some(GLYPH_CLOSE), None, false, MenuCmd::Run(TrayCommand::Quit)),
+        ];
+        self.toggle_menu(i, MenuOf::Island, items, Some(anchor), flyout::MENU_W);
+    }
+
     /// Right click on a tray icon whose app can't be reached for its own menu.
     pub(super) fn silent_menu(&mut self, i: usize, icon: &Icon, anchor: Option<RectI>) {
         let open = MenuItem::item(tr("Open").into(), Some(GLYPH_OPEN), None, false, MenuCmd::Start(icon.exe.clone()));
@@ -728,7 +741,8 @@ impl Host {
         }
         let kinds: Vec<MenuRowKind> = items.iter().map(|it| it.kind).collect();
         let (_, size) = flyout::menu_layout(&kinds, width);
-        match Flyout::open(&self.dev, &self.theme, kind, anchor, &self.bars[i].monitor, self.side, size) {
+        let side = if matches!(&kind, FlyoutKind::Menu(MenuOf::Island)) { geometry::Side::Top } else { self.side };
+        match Flyout::open(&self.dev, &self.theme, kind, anchor, &self.bars[i].monitor, side, size) {
             Ok(f) => {
                 let open = OpenFlyout { flyout: f, bar: i, anchor, rows: Vec::new(), items, menu_width: width, hover: None, tracking: false, tray: Vec::new() };
                 self.draw_menu(&open);

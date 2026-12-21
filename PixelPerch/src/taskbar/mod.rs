@@ -465,6 +465,17 @@ pub(super) fn paused() -> bool {
     PAUSED.with(|p| p.get())
 }
 
+/// Reuse the taskbar popup host for the island's context menu. A monitor
+/// without an active Nexus bar retains the native system-menu fallback.
+pub fn show_island_menu(monitor_id: &str, anchor: RectI) -> bool {
+    enter(|slot| {
+        let Some(host) = slot.as_mut() else { return false; };
+        let Some(i) = host.bars.iter().position(|b| b.monitor.id == monitor_id) else { return false; };
+        host.island_menu(i, anchor);
+        true
+    }).unwrap_or(false)
+}
+
 /// Window procedure hook for every taskbar window.
 pub fn route(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if BUSY.get() {

@@ -1796,6 +1796,8 @@ fn list_height(max_h: f32, notes: f32, titles: usize) -> f32 {
 
 /// Small rustyfiles mark shown in the HyperSearch box so users know which app owns the Alt+Space overlay (issue 2295).
 fn hypersearch_logo() -> Option<AnyElement> {
+    // Nexus search needs no upstream branding or replacement logo.
+    if crate::is_nexus_explorer() { return None; }
     static LOGO: std::sync::OnceLock<Option<Arc<RenderImage>>> = std::sync::OnceLock::new();
     let img = LOGO.get_or_init(|| crate::brand::small_logo_image(40)).clone()?;
     Some(
