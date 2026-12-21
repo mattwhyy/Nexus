@@ -1,17 +1,15 @@
+param([switch]$Locked)
+
 $ErrorActionPreference = 'Stop'
-
-Push-Location (Join-Path $PSScriptRoot 'PixelPerch')
-try {
-    cargo build --release --locked --target-dir target
-    if ($LASTEXITCODE -ne 0) { throw 'PixelPerch build failed.' }
-} finally {
-    Pop-Location
-}
-
+# One Cargo graph: the existing GPUI workspace owns the lockfile and links
+# PixelPerch as a Rust library. The first merged build must resolve the new
+# dependency graph; use -Locked once the updated Cargo.lock is committed.
 Push-Location (Join-Path $PSScriptRoot 'rustyfiles')
 try {
-    cargo build --profile fast --locked -p rf-app --bin rustyfiles --target-dir target
-    if ($LASTEXITCODE -ne 0) { throw 'Nexus Explorer build failed.' }
+    $cargoArgs = @('build', '--profile', 'fast', '-p', 'rf-app', '--features', 'nexus', '--bin', 'nexus', '--target-dir', 'target')
+    if ($Locked) { $cargoArgs += '--locked' }
+    & cargo @cargoArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Unified Nexus build failed.' }
 } finally {
     Pop-Location
 }
@@ -20,8 +18,10 @@ $bundle = Join-Path $PSScriptRoot 'dist\Nexus'
 $data = Join-Path $bundle 'data'
 $config = Join-Path $data 'config.toml'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\target\release\pixelperch.exe') -Destination (Join-Path $bundle 'Nexus.exe')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\target\fast\rustyfiles.exe') -Destination (Join-Path $bundle 'NexusExplorer.exe')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\target\fast\nexus.exe') -Destination (Join-Path $bundle 'Nexus.exe')
+# Only the old executable is obsolete. All settings and add-ons are retained.
+$legacy = Join-Path $bundle 'NexusExplorer.exe'
+if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\LICENSE') -Destination (Join-Path $bundle 'LICENSE-PixelPerch')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\LICENSE') -Destination (Join-Path $bundle 'LICENSE-rustyfiles')
 

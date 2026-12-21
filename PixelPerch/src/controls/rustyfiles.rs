@@ -8,7 +8,15 @@ use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow
 
 pub fn open(args: &[&str]) -> bool {
     std::env::current_exe().ok().is_some_and(|exe| {
-        start(&exe.with_file_name("NexusExplorer.exe"), args)
+        if cfg!(feature = "nexus") {
+            if args.is_empty() {
+                start(&exe, &["--nexus-explorer"])
+            } else {
+                start(&exe, args)
+            }
+        } else {
+            start(&exe.with_file_name("NexusExplorer.exe"), args)
+        }
     })
 }
 

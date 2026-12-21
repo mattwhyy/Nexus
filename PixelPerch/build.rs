@@ -1,6 +1,11 @@
 // Embeds res/app.rc (Windows manifest: per-monitor DPI v2, long paths; the
 // app icon).
 fn main() {
+    // When linked as a library, Nexus embeds the sole application manifest,
+    // icon and VERSIONINFO. Avoid a second set of resource IDs at link time.
+    if std::env::var_os("CARGO_FEATURE_NEXUS").is_some() {
+        return;
+    }
     println!("cargo:rerun-if-changed=res/app.rc");
     println!("cargo:rerun-if-changed=res/app.manifest");
     println!("cargo:rerun-if-changed=res/pixelperch.ico");

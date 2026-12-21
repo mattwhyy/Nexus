@@ -21,6 +21,8 @@ chrono-tz = "0.10"
 rrule = "0.14.0"
 
 [features]
+# In the unified executable the top-level Nexus build owns Windows resources.
+nexus = []
 # The copy for the Microsoft Store (src/store.rs, scripts/store.ps1).
 store = []
 

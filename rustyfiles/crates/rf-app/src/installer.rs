@@ -20,8 +20,8 @@ pub const APP_ID: &str = "velopack.rustyfiles";
 /// copy's pinned button nor start the installed copy from it (discussion 1208). Notifications keep [`APP_ID`], which is the one
 /// a shortcut is registered for.
 pub fn window_app_id() -> &'static str {
-    if std::env::current_exe().ok().and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|n| n.eq_ignore_ascii_case("NexusExplorer.exe")) {
-        "Nexus.Personal.Explorer"
+    if crate::is_nexus_explorer() {
+        "Nexus.Personal"
     } else if rf_win::portable::data_dir().is_some() { "velopack.rustyfiles.portable" } else { APP_ID }
 }
 
@@ -334,6 +334,9 @@ pub fn is_beta(version: &str) -> bool {
 }
 
 fn manager() -> Option<UpdateManager> {
+    // Even a manual Check for updates must never replace Nexus with an
+    // upstream rustyfiles release.
+    if crate::is_nexus_explorer() { return None; }
     // a beta or nightly copy follows at least its own channel (`UpdateChannel::effective`); pre-releases are asked for
     // whenever the channel is not Stable, and the feed is then narrowed to the channel's own releases
     let channel = update_channel().effective(env!("CARGO_PKG_VERSION"));

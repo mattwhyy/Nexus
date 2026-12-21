@@ -52,6 +52,9 @@ fn build_info() {
 fn debug_stack() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") && std::env::var("OPT_LEVEL").as_deref() == Ok("0") {
         println!("cargo:rustc-link-arg-bin=rustyfiles=/STACK:8388608");
+        if std::env::var_os("CARGO_FEATURE_NEXUS").is_some() {
+            println!("cargo:rustc-link-arg-bin=nexus=/STACK:8388608");
+        }
     }
 }
 
@@ -72,10 +75,66 @@ fn delay_load() {
         "dwmapi", "dcomp", "dxgi", "d3d11", "dwrite", "pdh", "iphlpapi", "dxva2", "psapi", "wlanapi", "mpr", "powrprof", "d3dcompiler_47", "propsys",
         "oleacc", "mfplat", "setupapi", "cfgmgr32", "mf", "mfreadwrite", "wininet", "crypt32", "wintrust", "winhttp", "rstrtmgr", "secur32",
     ];
-    println!("cargo:rustc-link-arg-bin=rustyfiles=delayimp.lib");
-    for dll in LIBRARIES {
-        println!("cargo:rustc-link-arg-bin=rustyfiles=/DELAYLOAD:{dll}.dll");
+    let nexus = std::env::var_os("CARGO_FEATURE_NEXUS").is_some();
+    for bin in ["rustyfiles", "nexus"] {
+        if bin == "nexus" && !nexus { continue; }
+        println!("cargo:rustc-link-arg-bin={bin}=delayimp.lib");
+        for dll in LIBRARIES {
+            println!("cargo:rustc-link-arg-bin={bin}=/DELAYLOAD:{dll}.dll");
+        }
     }
+}
+
+#[cfg(windows)]
+fn nexus_resources(out: &std::path::Path, dir: &std::path::Path) {
+    // Exactly one PE manifest, primary icon, and version resource. GPUI's
+    // DirectLook mode still needs resource 2 for its distinct tray icon.
+    let native = dir.join("../../../PixelPerch/res");
+    let manifest = native.join("app.manifest");
+    let icon = native.join("pixelperch.ico");
+    let directlook = dir.join("assets/directlook.ico");
+    for file in [&manifest, &icon, &directlook] {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    let text = std::fs::read_to_string(&manifest).expect("read native manifest");
+    let manifest_text = text.lines()
+        .filter(|line| !line.trim_start().starts_with("<msix "))
+        .collect::<Vec<_>>().join("\n")
+        .replace("PixelPerch.Personal", "Nexus.Personal");
+    let manifest_out = out.join("nexus.manifest");
+    std::fs::write(&manifest_out, manifest_text).expect("write Nexus manifest");
+    let resource_path = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
+    let rc = format!(r#"1 24 "{}"
+1 ICON "{}"
+2 ICON "{}"
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Nexus"
+      VALUE "ProductName", "Nexus"
+      VALUE "OriginalFilename", "Nexus.exe"
+      VALUE "InternalName", "Nexus"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "ProductVersion", "0.1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END
+"#, resource_path(&manifest_out), resource_path(&icon), resource_path(&directlook));
+    let rc_path = out.join("nexus.rc");
+    std::fs::write(&rc_path, rc).expect("write Nexus resource script");
+    embed_resource::compile_for(&rc_path, ["nexus"], embed_resource::NONE)
+        .manifest_required().expect("embed Nexus resources");
 }
 
 fn main() {
@@ -93,6 +152,9 @@ fn main() {
     {
         let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
         let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+        if std::env::var_os("CARGO_FEATURE_NEXUS").is_some() {
+            nexus_resources(&out, &dir);
+        }
         let ver = std::env::var("CARGO_PKG_VERSION").unwrap();
         let nums: Vec<u32> = ver.split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
         let commas = format!("{},{},{},0", nums.first().unwrap_or(&0), nums.get(1).unwrap_or(&0), nums.get(2).unwrap_or(&0));

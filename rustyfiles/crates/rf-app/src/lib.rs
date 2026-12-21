@@ -815,7 +815,11 @@ pub(crate) fn restart(cx: &mut App) {
         dock::control::stop_for_update();
         // (no folder: the new process opens the last session; its working directory is never the installation folder)
         let dir = std::env::temp_dir();
-        if let Err(e) = std::process::Command::new(&me).env(AFTER_EXIT_ENV, &pid).current_dir(dir).spawn() {
+        let mut command = std::process::Command::new(&me);
+        if is_nexus_explorer() {
+            command.arg("--nexus-explorer");
+        }
+        if let Err(e) = command.env(AFTER_EXIT_ENV, &pid).current_dir(dir).spawn() {
             log::warn!("restart: the new rustyfiles did not start: {e}");
         }
     });
@@ -1139,13 +1143,40 @@ pub(crate) fn start_mark(step: &str) {
     }
 }
 
+// The executable's dispatcher selects this mode before creating either UI.
+// It is independent of the filename, so renaming Nexus cannot change roles.
+static NEXUS_EXPLORER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The private Nexus executable must not start upstream services or change
-/// its file manager's dock settings. The stock executable is still buildable.
+/// its file manager's dock settings. The legacy split build is also supported.
 pub(crate) fn is_nexus_explorer() -> bool {
-    static NEXUS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *NEXUS.get_or_init(|| std::env::current_exe().ok()
+    if NEXUS_EXPLORER.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    static LEGACY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LEGACY.get_or_init(|| std::env::current_exe().ok()
         .and_then(|exe| exe.file_name().map(|name| name.to_string_lossy().into_owned()))
         .is_some_and(|name| name.eq_ignore_ascii_case("NexusExplorer.exe")))
+}
+
+/// Unified executable's Explorer entry point. This must be called on the
+/// main thread before any worker or UI engine is started.
+#[cfg(windows)]
+pub fn run_nexus_explorer() {
+    let exe = std::env::current_exe().expect("Nexus executable path");
+    let profile = exe.with_file_name("data").join("explorer");
+    if let Err(e) = std::fs::create_dir_all(&profile) {
+        eprintln!("Cannot create Nexus Explorer profile: {e}");
+        std::process::exit(1);
+    }
+    // SAFETY: this is called directly from the executable's main function,
+    // before either engine has started any threads or read its settings.
+    unsafe {
+        std::env::set_var("RUSTYFILES_CONFIG_DIR", profile);
+        std::env::set_var("RUSTYFILES_NO_DOCK", "1");
+    }
+    NEXUS_EXPLORER.store(true, std::sync::atomic::Ordering::Relaxed);
+    main();
 }
 
 pub fn main() {
@@ -1348,7 +1379,8 @@ pub fn main() {
         shell::note_host_start(&std::env::args().skip(1).collect::<Vec<_>>());
     }
     let arg = std::env::args().nth(1).map(|a| a.trim().trim_matches('"').to_string()).filter(|a| !a.is_empty());
-    let arg = arg.filter(|_| !open_look_settings && pick.is_none() && !bar_preview && !quick_search && !dock && !no_window && !background_start && !snip_only);
+    let explicit_nexus_explorer = is_nexus_explorer() && arg.as_deref() == Some("--nexus-explorer");
+    let arg = arg.filter(|_| !explicit_nexus_explorer && !open_look_settings && pick.is_none() && !bar_preview && !quick_search && !dock && !no_window && !background_start && !snip_only);
     // jump list task "New window"
     let new_window = arg.as_deref() == Some(rf_win::jumplist::NEW_WINDOW_ARG);
     // `--downloads`: HyperDownload's window (a running rustyfiles opens it; a first start opens it beside its own window)

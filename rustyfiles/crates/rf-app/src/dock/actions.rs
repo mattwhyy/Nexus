@@ -26,7 +26,11 @@ pub(crate) fn run_rustyfiles(args: Vec<String>) {
                 return;
             }
         };
-        if let Err(e) = std::process::Command::new(exe).args(&args).spawn() {
+        let mut command = std::process::Command::new(exe);
+        if crate::is_nexus_explorer() && args.is_empty() {
+            command.arg("--nexus-explorer");
+        }
+        if let Err(e) = command.args(&args).spawn() {
             log::warn!("dock: cannot start rustyfiles {args:?}: {e}");
         }
     });

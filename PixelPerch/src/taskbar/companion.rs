@@ -14,7 +14,8 @@ pub(super) struct Bridge {
 
 impl Bridge {
     pub(super) fn open() -> Option<Self> {
-        let exe = std::env::current_exe().ok()?.with_file_name("NexusExplorer.exe");
+        let current = std::env::current_exe().ok()?;
+        let exe = if cfg!(feature = "nexus") { current } else { current.with_file_name("NexusExplorer.exe") };
         if !exe.is_file() {
             return None;
         }
