@@ -44,7 +44,7 @@ pub fn apply_font(rf: &rf_settings::RfLook, window: &mut Window, cx: &mut App) {
     });
     let rem = rf.rem();
     let font = rf.ui_font(*SEGOE_VARIABLE);
-    // rustyfiles' built-in Inal Sans: the same files are in HyperTask's exe, loaded only when it is the chosen font
+    // rustyfiles' built-in Inal Sans: shared with Nexus Explorer, loaded only when it is the chosen font
     if font.as_deref().is_some_and(|f| f.trim().eq_ignore_ascii_case(INAL_SANS)) {
         register_inal_sans(cx);
     }
@@ -67,10 +67,10 @@ fn register_inal_sans(cx: &mut App) {
         return;
     }
     static FONTS: &[&[u8]] = &[
-        include_bytes!("../../assets/fonts/InalSans-Regular.ttf"),
-        include_bytes!("../../assets/fonts/InalSans-Medium.ttf"),
-        include_bytes!("../../assets/fonts/InalSans-SemiBold.ttf"),
-        include_bytes!("../../assets/fonts/InalSans-Bold.ttf"),
+        include_bytes!("../../../rf-app/assets/fonts/InalSans-Regular.ttf"),
+        include_bytes!("../../../rf-app/assets/fonts/InalSans-Medium.ttf"),
+        include_bytes!("../../../rf-app/assets/fonts/InalSans-SemiBold.ttf"),
+        include_bytes!("../../../rf-app/assets/fonts/InalSans-Bold.ttf"),
     ];
     let fonts = FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) {

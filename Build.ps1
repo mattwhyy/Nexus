@@ -62,4 +62,5 @@ catch_explorer_windows = false
 # Preserve any existing data rather than deleting the user's old add-on.
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\nexus-task\LICENSE') -Destination (Join-Path $bundle 'LICENSE-HyperTask')
 New-Item -ItemType Directory -Path (Join-Path $data 'task-manager') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\rf-app\assets\fonts\InalSans-OFL.txt') -Destination (Join-Path $bundle 'LICENSE-InalSans.txt')
 Write-Output $bundle

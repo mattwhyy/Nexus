@@ -12,6 +12,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use gpui_kit::gpui_base::Disableable as _;
 
 use crate::chart::flow::{ChartMode, Drawing, Flow, Frame};
 use crate::chart::sparkline::PathCache;
