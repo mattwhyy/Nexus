@@ -67,11 +67,27 @@ fn open_chatgpt() {
     });
 }
 
+/// A thin browser-owned wrapper: no private ChatGPT API, credential
+/// handling, DOM injection or automatic prompt submission. The browser
+/// owns authentication and renders the real ChatGPT website.
+fn open_compact_chat() {
+    for var in ["ProgramFiles(x86)", "ProgramFiles", "ProgramW6432", "LOCALAPPDATA"] {
+        let Some(root) = std::env::var_os(var) else { continue };
+        let exe = std::path::PathBuf::from(root).join(r"Microsoft\Edge\Application\msedge.exe");
+        if exe.is_file() && std::process::Command::new(exe)
+            .args(["--app=https://chatgpt.com/", "--new-window", "--window-size=540,720"])
+            .spawn().is_ok() {
+            return;
+        }
+    }
+    system::open("https://chatgpt.com/");
+}
+
 const ASSISTANT_BUTTONS: [(&str, &str); 4] = [
     ("Open ChatGPT", "Official desktop app"),
     ("Quick Chat", "Win + Alt + P"),
     ("Capture screen", "Select and mark up"),
-    ("ChatGPT on web", "Use your account"),
+    ("Compact web chat", "Official site in a window"),
 ];
 
 fn assistant_rect(i: usize, area: RectF) -> RectF {
@@ -157,7 +173,7 @@ impl Panel for AiPanel {
                     // Windows Snipping Tool: the user chooses the region,
                     // reviews/marks up the image and copies it themselves.
                     2 => system::send_keys(&[system::VK_LWIN, 0x10, b'S' as u16]),
-                    3 => system::open("https://chatgpt.com/"),
+                    3 => open_compact_chat(),
                     _ => {}
                 }
             }

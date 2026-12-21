@@ -222,6 +222,7 @@ pub struct App {
     brightness_primed: bool,
     caps_registered: bool,
     hotkeys: Hotkeys,
+    nexus_shortcuts: Option<crate::window::keyhook::KeyHook>,
     refused: Refused,
     preview: Option<Preview>,
     picker: Option<Picker>,
@@ -526,6 +527,7 @@ impl App {
             brightness_primed: false,
             caps_registered: false,
             hotkeys: Hotkeys::default(),
+            nexus_shortcuts: None,
             refused: Refused::default(),
             preview: None,
             picker: None,
@@ -628,10 +630,20 @@ impl App {
     /// Asks Windows for the keys in the settings.
     fn update_hotkeys(&mut self) {
         let hwnd = self.hwnd();
+        let wanted = cfg!(feature = "nexus") && self.cfg.current.general.nexus_shortcuts;
+        if wanted && self.nexus_shortcuts.is_none() {
+            self.nexus_shortcuts = crate::window::nexus_shortcuts::start(hwnd)
+                .inspect_err(|e| log::debug(&format!("Nexus keyboard shortcuts: {e}"))).ok();
+        } else if !wanted {
+            self.nexus_shortcuts = None;
+        }
         let mut refused = Vec::new();
         for job in JOBS {
             let has = |id| self.panels.iter().any(|p| p.id() == id);
             let key = match job {
+                // The session hook already handles Win+S; don't register
+                // the same chord or the injected Windows fallback will loop.
+                Job::Search if cfg!(feature = "nexus") && self.cfg.current.search.key.is("win+s") => Default::default(),
                 Job::Search if self.cfg.current.taskbar.rustyfiles || has(PanelId::Search) => self.cfg.current.search.key,
                 Job::Screenshot if has(PanelId::Tools) => self.cfg.current.screenshots.key,
                 _ => Default::default(),
@@ -1882,6 +1894,12 @@ impl App {
                     self.open_settings();
                 }
             }
+            TrayCommand::TestNotification => {
+                self.collapse();
+                self.push_popup(PopupKind::Notification {
+                    app: "Nexus".into(), title: "Test banner (local only)".into(), aumid: String::new(),
+                });
+            }
             TrayCommand::TogglePause => self.set_paused(!self.paused),
             TrayCommand::Restart => unsafe {
                 // Release the single-instance mutex so the new copy can start.
@@ -2247,6 +2265,22 @@ impl App {
             WM_TIMER if wparam.0 == TIMER_PREVIEW => {
                 if let Some(p) = &mut self.preview {
                     p.on_timer();
+                }
+                Some(LRESULT(0))
+            }
+            crate::events::WM_APP_NEXUS_SHORTCUT if cfg!(feature = "nexus") => {
+                match wparam.0 {
+                    crate::window::nexus_shortcuts::SEARCH => {
+                        if !crate::controls::rustyfiles::search() {
+                            crate::controls::system::send_keys(&[crate::controls::system::VK_LWIN, b'S' as u16]);
+                        }
+                    }
+                    crate::window::nexus_shortcuts::TASK_MANAGER => {
+                        if !crate::controls::rustyfiles::task_manager() {
+                            crate::controls::system::open("taskmgr.exe");
+                        }
+                    }
+                    _ => {}
                 }
                 Some(LRESULT(0))
             }

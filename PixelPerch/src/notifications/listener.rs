@@ -20,6 +20,19 @@ use crate::log;
 
 /// Fallback poll period when Windows won't send change events to this app.
 const POLL_MS: u64 = 3000;
+/// WinRT's desktop change event can subscribe successfully and still miss
+/// notifications. Keep a slower watchdog poll even with events registered.
+const NEXUS_WATCHDOG_MS: u64 = 3000;
+
+/// Persist only status and counts, never notification text or app names.
+pub(super) fn status(message: &str) {
+    if cfg!(feature = "nexus") {
+        let path = crate::config::data_dir().join("notification-status.txt");
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(message) {
+            let _ = std::fs::write(path, message);
+        }
+    }
+}
 /// 100 ns ticks between 1601-01-01 and 1970-01-01.
 const EPOCH_DIFF_TICKS: i64 = 116_444_736_000_000_000;
 
@@ -64,13 +77,16 @@ impl Listener {
         let refresh = cmd.clone();
         // Windows requires RequestAccessAsync on the UI thread. Start the
         // operation here, then wait for its result on the worker.
+        status("Requesting Windows notification access");
         let access = UserNotificationListener::Current().and_then(|l| l.RequestAccessAsync());
         let spawned = std::thread::Builder::new().name("notifications".into()).spawn(move || {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
             if let Err(e) = access.and_then(|a| a.join()).and_then(|status| run(&tx, &rx, refresh, status)) {
-                log::debug(&format!("notifications listener stopped: {e}"));
+                let message = format!("Notification listener failed: {e}");
+                log::debug(&message);
+                status(&message);
                 tx.send(AppEvent::NotificationAccess(false));
             }
         });
@@ -82,6 +98,10 @@ impl Listener {
 
     pub fn set_active(&self, on: bool) {
         let _ = self.cmd.send(Cmd::Active(on));
+    }
+
+    pub fn refresh(&self) {
+        let _ = self.cmd.send(Cmd::Refresh);
     }
 
     pub fn dismiss(&self, id: u32) {
@@ -102,6 +122,7 @@ impl Drop for Listener {
 fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>, status: UserNotificationListenerAccessStatus) -> windows::core::Result<()> {
     let l = UserNotificationListener::Current()?;
     if status != UserNotificationListenerAccessStatus::Allowed {
+        super::listener::status("Windows did not grant notification access. Check Privacy & security > Notifications.");
         tx.send(AppEvent::NotificationAccess(false));
         return Ok(());
     }
@@ -125,18 +146,49 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
     log::debug(&format!("notifications: change events {}", if events { "on" } else { "off, polling" }));
     let mut active = true;
     let mut last = 0u64;
-    let mut send = |l: &UserNotificationListener| match read_all(l) {
-        Ok(items) => {
-            let h = digest(&items);
-            if h != last {
-                last = h;
-                tx.send(AppEvent::Notifications(items));
+    let mut access_ok = true;
+    let mut send = |l: &UserNotificationListener| {
+        if let Ok(access) = l.GetAccessStatus() {
+            if access != UserNotificationListenerAccessStatus::Allowed {
+                if access_ok {
+                    access_ok = false;
+                    tx.send(AppEvent::NotificationAccess(false));
+                }
+                status("Windows notification access is not allowed. Check privacy settings.");
+                last = 0;
+                return;
             }
         }
-        Err(e) => log::debug(&format!("notifications read failed: {e}")),
+        match read_all(l) {
+            Ok(items) => {
+                if !access_ok {
+                    access_ok = true;
+                    tx.send(AppEvent::NotificationAccess(true));
+                }
+                status(&format!("Allowed. Windows currently reports {} notification(s). Change events: {}. Watchdog polling: {}.",
+                    items.len(), if events { "registered" } else { "unavailable" },
+                    if cfg!(feature = "nexus") { "on" } else { "normal" }));
+                let h = digest(&items);
+                if h != last {
+                    last = h;
+                    tx.send(AppEvent::Notifications(items));
+                }
+            }
+            Err(e) => {
+                let message = format!("Windows notification read failed: {e}");
+                status(&message);
+                log::debug(&message);
+            }
+        }
     };
     send(l);
-    while let Some(cmd) = next(rx, (active && !events).then_some(Duration::from_millis(POLL_MS))) {
+    loop {
+        let wait = if cfg!(feature = "nexus") {
+            Some(Duration::from_millis(NEXUS_WATCHDOG_MS))
+        } else {
+            (active && !events).then_some(Duration::from_millis(POLL_MS))
+        };
+        let Some(cmd) = next(rx, wait) else { break; };
         match cmd {
             Cmd::Active(on) => {
                 active = on;

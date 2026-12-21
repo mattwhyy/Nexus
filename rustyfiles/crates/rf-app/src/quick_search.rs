@@ -2028,7 +2028,21 @@ impl Render for QuickSearch {
                                 })
                                 .child(Icon::new(L::Search).size(px(20.)).text_color(p.text_secondary))
                                 .child(div().flex_1().text_lg().child(crate::text_menu::input(&self.input).appearance(false)))
-                                .children(hypersearch_logo()),
+                                .children(hypersearch_logo())
+                                .when(crate::is_nexus_explorer(), |d| d.child(
+                                    div().id("qs-windows-search").flex_shrink_0().px_2().py_1()
+                                        .rounded_md().text_xs().text_color(p.text_secondary)
+                                        .cursor_pointer().hover(|d| d.bg(p.hover))
+                                        .child("Windows Search")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.defer(|cx| {
+                                                close(cx);
+                                                #[cfg(all(windows, feature = "nexus"))]
+                                                pixelperch::nexus_settings::open_windows_search();
+                                            });
+                                        }))
+                                )),
                         )
                         .when(n > 0 || self.index_building, |d| d.child(div().h(px(1.)).w_full().bg(p.divider)))
                         .when(self.index_building, |d| {

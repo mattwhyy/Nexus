@@ -114,6 +114,8 @@ pub struct General {
     pub updates: bool,
     /// Opt in to Nexus's own source-based update at startup.
     pub nexus_auto_update: bool,
+    /// Replace Win+S and Ctrl+Shift+Esc while the Nexus shell runs.
+    pub nexus_shortcuts: bool,
     /// The tray (notification area) icon. Off: the commands it offers stay on
     /// the dock's right-click menu.
     pub show_tray_icon: bool,
@@ -132,7 +134,7 @@ pub struct General {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_with_windows: true, updates: true, nexus_auto_update: false, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false, shared_appearance: false }
+        Self { start_with_windows: true, updates: true, nexus_auto_update: false, nexus_shortcuts: cfg!(feature = "nexus"), show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false, shared_appearance: false }
     }
 }
 
@@ -424,7 +426,7 @@ pub struct NotificationsCfg {
 
 impl Default for NotificationsCfg {
     fn default() -> Self {
-        Self { enabled: true, muted_apps: Vec::new(), without_banners: false }
+        Self { enabled: true, muted_apps: Vec::new(), without_banners: cfg!(feature = "nexus") }
     }
 }
 

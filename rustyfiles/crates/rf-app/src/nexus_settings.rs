@@ -131,6 +131,16 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
         return out;
     }
     if index == 10 {
+        out.push(card(p, L::Settings, "Notification status",
+            Some("Open the listener's diagnostics to check Windows permission and the number of notifications returned. The island's Notifications tab has a local Test banner and a Windows notifications button."),
+            button("nexus-notification-status", p, "Open status", |_, cx| {
+                let result = (|| -> Result<(), String> {
+                    let file = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("data").join("notification-status.txt");
+                    if !file.is_file() { return Err("No listener status yet. Open the island's Notifications tab and restart Nexus if needed.".into()); }
+                    std::process::Command::new("notepad.exe").arg(file).spawn().map(|_| ()).map_err(|e| e.to_string())
+                })();
+                report(result, cx);
+            })));
         out.push(card(p, L::Settings, "Set up notifications",
             Some("Register Nexus's local identity. If PowerShell says the downloaded script is not signed, review Nexus-Identity.ps1, then unblock only that file in Windows Properties if you trust it. Keep your execution policy unchanged. Setup logs to data/notification-setup.log."),
             button("nexus-setup-notifications", p, "Set up", |_, cx| {

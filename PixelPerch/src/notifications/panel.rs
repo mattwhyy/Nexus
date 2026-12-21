@@ -43,6 +43,9 @@ pub enum NotifAction {
     Mute(u32),
     /// Get the identity Windows asks for.
     SetUp,
+    Refresh,
+    WindowsCenter,
+    TestBanner,
 }
 
 /// Where the panel stands with Windows.
@@ -135,6 +138,7 @@ pub struct NotifPanel {
 impl NotifPanel {
     pub fn new(ctx_tx: &crate::events::EventSender) -> Self {
         let identity = has_package_identity();
+        if !identity { super::listener::status("No package identity. Run notification setup and restart Nexus."); }
         if identity {
             crate::ui::app_icons::start(ctx_tx.clone());
         }
@@ -270,6 +274,7 @@ impl Panel for NotifPanel {
     fn on_open(&mut self, _ctx: &mut Ctx) {
         self.is_open = true;
         self.unread = 0;
+        if let Some(l) = &self.listener { l.refresh(); }
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
@@ -281,6 +286,22 @@ impl Panel for NotifPanel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         // Only what this drawing shows can be pressed.
         self.cards.clear();
+        // Keep access to Windows' original notification center even during
+        // registration or failure. The banner test is deliberately local.
+        let area = if cfg!(feature = "nexus") {
+            let theme = p.theme.clone();
+            let st = TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+            let buttons = [("Windows notifications", NotifAction::WindowsCenter),
+                ("Refresh", NotifAction::Refresh), ("Test banner", NotifAction::TestBanner)];
+            let w = (area.w - 12.0) / 3.0;
+            for (i, (label, action)) in buttons.into_iter().enumerate() {
+                let r = RectF { x: area.x + i as f32 * (w + 6.0), y: area.y + area.h - 26.0, w, h: 26.0 };
+                p.round_rect(r, 8.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
+                p.text(label, r, &st);
+                hits.push(HitRegion { rect: r, action: Action::Notif(action), drag: false });
+            }
+            RectF { h: (area.h - 34.0).max(0.0), ..area }
+        } else { area };
         match self.access {
             Access::NoIdentity => {
                 self.draw_message(p, RectF { h: area.h - 40.0, ..area }, tr("Notifications need your permission"), if cfg!(feature = "nexus") { "Windows asks once; Nexus then restarts" } else { tr("Windows asks once; PixelPerch then restarts") });
@@ -307,7 +328,10 @@ impl Panel for NotifPanel {
                 hits.push(HitRegion { rect: b, action: Action::Notif(NotifAction::SetUp), drag: false });
                 return;
             }
-            Access::Waiting | Access::Allowed => {}
+            Access::Waiting => {
+                return self.draw_message(p, area, "Checking notification access", "Grant Windows permission if asked. Use Refresh to check again.");
+            }
+            Access::Allowed => {}
         }
         let groups = self.store.grouped();
         self.draw_head(p, RectF { h: HEAD_H, ..area }, self.store.items.len(), hits);
@@ -344,6 +368,27 @@ impl Panel for NotifPanel {
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Notif(a) = a else { return false };
         match *a {
+            NotifAction::WindowsCenter => {
+                ctx.tx.send(AppEvent::CloseIsland);
+                crate::controls::system::send_keys(&[crate::controls::system::VK_LWIN, b'N' as u16]);
+            }
+            NotifAction::TestBanner => {
+                ctx.tx.send(AppEvent::Run(crate::window::tray::TrayCommand::TestNotification));
+            }
+            NotifAction::Refresh => {
+                if let Some(l) = &self.listener {
+                    if self.access == Access::Allowed || self.access == Access::Waiting {
+                        l.refresh();
+                    } else if has_package_identity() {
+                        self.listener = None;
+                        self.access = Access::Waiting;
+                        self.listener = Some(Listener::start(ctx.tx.clone()));
+                    }
+                } else if has_package_identity() {
+                    self.access = Access::Waiting;
+                    self.listener = Some(Listener::start(ctx.tx.clone()));
+                }
+            }
             NotifAction::Open(id) => self.open(id),
             NotifAction::Dismiss(id) => self.dismiss(id),
             NotifAction::Mute(id) => {

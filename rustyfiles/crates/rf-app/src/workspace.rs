@@ -4919,6 +4919,13 @@ impl Workspace {
                 items.push(Item::action(label, MenuIcon::Lucide(icon), move |_, cx| preview_dock::set_preview_position(cx, pos)).checked(preview_pos == pos));
             }
         }
+        #[cfg(windows)]
+        if crate::is_nexus_explorer() && self.picker.is_none() {
+            items.push(Item::Separator);
+            items.push(Item::action("Open Windows File Explorer", MenuIcon::Lucide(L::Folder), |_, _| {
+                let _ = std::process::Command::new("explorer.exe").spawn();
+            }));
+        }
         let pos = point(px(6.), theme::titlebar_h());
         crate::fluent_menu::show_context(
             Menu {

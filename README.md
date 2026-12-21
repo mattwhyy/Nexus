@@ -62,3 +62,7 @@ For implementation details, testing and known limitations, see [development note
 ### Assistant
 
 The island's Assistant tab is a privacy-conscious launcher for the official ChatGPT desktop app, Quick Chat and Windows Snipping Tool. It does not call an AI API, read ChatGPT credentials, or send messages or screenshots automatically. Use your existing account, choose Chat and Instant and enable Temporary Chat when desired. Quick Chat depends on the desktop app's configured shortcut and current mode; Nexus cannot enforce the model, mode, or temporary-chat setting. Capture a screen region, mark it up in Snipping Tool, and paste or attach it in ChatGPT yourself. The web option is a fallback if the app is unavailable or opens in a different mode.
+
+The Assistant also offers Compact web chat: the official ChatGPT website in an Edge app-mode window, falling back to the default browser. It may require sign-in in that browser. ChatGPT's own interface handles Chat, Instant, Temporary Chat, screenshots and attachments; Nexus cannot enforce those settings and never reads browser session tokens.
+
+Windows shortcut replacement is session-only and can be turned off in General. Win+S and Ctrl+Shift+Esc route to Nexus Search and Task Manager, with explicit Windows fallback controls. The notification panel has a native Windows center fallback, refresh and a local banner test.

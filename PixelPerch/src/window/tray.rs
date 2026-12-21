@@ -17,6 +17,7 @@ pub enum TrayCommand {
     OpenSettings,
     TaskbarSettings,
     IslandSettings,
+    TestNotification,
     TogglePause,
     Restart,
     Quit,

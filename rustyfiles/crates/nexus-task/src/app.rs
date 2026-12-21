@@ -1169,57 +1169,11 @@ impl TaskManager {
             // the name as rustyfiles writes its own: lower case, bold
             .child(div().text_sm().font_weight(FontWeight::BOLD).child(text::app_wordmark()));
 
-        let this = cx.entity().downgrade();
-        let replacement = self.replacement.clone();
-        let task_manager = Button::new("task-manager-menu")
-            .icon(Icon::new(IconName::Info).path("icons/app-window.svg"))
-            .ghost()
-            .small()
-            .tooltip(text::open_windows_task_manager())
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                use crate::win::replace::Replacement;
-                let replace_item = match &replacement {
-                    Some(Replacement::Ours { .. }) => Some(
-                        PopupMenuItem::new(text::restore_task_manager())
-                            .icon(Icon::new(IconName::Check))
-                            .on_click({
-                                let this = this.clone();
-                                move |_, window, cx| {
-                                    let _ = this.update(cx, |t, cx| t.toggle_task_manager_replacement(window, cx));
-                                }
-                            }),
-                    ),
-                    Some(Replacement::Windows) => Some(
-                        PopupMenuItem::new(text::replace_task_manager())
-                            .icon(Icon::new(IconName::Info).path("icons/shield.svg"))
-                            .on_click({
-                                let this = this.clone();
-                                move |_, window, cx| {
-                                    let _ = this.update(cx, |t, cx| t.toggle_task_manager_replacement(window, cx));
-                                }
-                            }),
-                    ),
-                    // another program owns the replacement: said, not changed
-                    Some(Replacement::Other { value }) => {
-                        Some(PopupMenuItem::new(text::replacement_other(value)).disabled(true))
-                    }
-                    // not read yet: nothing to offer rather than a guess
-                    None => None,
-                };
-                let open_real = PopupMenuItem::new(text::open_windows_task_manager())
-                    .icon(Icon::new(IconName::Info).path("icons/external-link.svg"))
-                    .on_click({
-                        let this = this.clone();
-                        move |_, window, cx| {
-                            let _ = this.update(cx, |t, cx| t.open_windows_task_manager(window, cx));
-                        }
-                    });
-                let menu = match replace_item {
-                    Some(item) => menu.item(item),
-                    None => menu,
-                };
-                menu.item(open_real)
-            });
+        let task_manager = Button::new("windows-task-manager")
+            .icon(Icon::new(IconName::Info).path("icons/external-link.svg"))
+            .ghost().small()
+            .tooltip("Open Windows Task Manager")
+            .on_click(cx.listener(|this, _, window, cx| this.open_windows_task_manager(window, cx)));
         let elevate = (!self.elevated).then(|| {
             Button::new("elevate")
                 .icon(Icon::new(IconName::Info).path("icons/shield.svg"))

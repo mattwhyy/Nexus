@@ -28,6 +28,10 @@ pub mod nexus_settings {
     pub use crate::config::{Config, parse_live};
     pub use crate::settings::edit::{save_key, save_keys, toml_array, toml_string};
     pub use crate::settings::model::{Control, Page, pages, slider_toml, toggle_panel, languages};
+    /// Called only on the explicit original-Windows search button.
+    pub fn open_windows_search() {
+        crate::controls::system::send_keys(&[crate::controls::system::VK_LWIN, b'S' as u16]);
+    }
     pub fn explorer_pinned(cfg: &Config) -> bool {
         cfg.taskbar.pinned.as_ref().is_none_or(|list| list.iter().any(|e| crate::taskbar::pins::is_explorer_pin(e)))
     }

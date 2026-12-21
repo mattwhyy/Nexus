@@ -592,6 +592,7 @@ pub fn pages() -> Vec<Page> {
         }
         pages[0].rows.retain(|r| !matches!(r.control, Control::Toggle { table: "general", key: "updates", .. }));
         pages[0].rows.insert(1, row("Automatic updates", "Check for prebuilt Nexus updates once a day at startup; never compile automatically", toggle("general", "nexus_auto_update", |c| c.general.nexus_auto_update)));
+        pages[0].rows.insert(2, row("Use Nexus keyboard shortcuts", "Win+S opens Nexus Search; Ctrl+Shift+Esc opens Nexus Task Manager. Turn off to restore Windows shortcuts.", toggle("general", "nexus_shortcuts", |c| c.general.nexus_shortcuts)));
         if let Some(page) = pages.iter_mut().find(|p| p.title == k!("Taskbar")) {
             page.subtitle = "Nexus taskbar";
         }
