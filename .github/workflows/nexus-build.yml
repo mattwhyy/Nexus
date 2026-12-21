@@ -1,0 +1,35 @@
+name: Publish Nexus Windows build
+
+# An explicit request only. Ordinary pushes consume no Actions quota.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'nexus-build-request-*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nexus-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm requested commit belongs to Nexus development branch
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor HEAD origin/nexus
+          if ($LASTEXITCODE -ne 0) { throw 'Only Nexus branch revisions can be published.' }
+      - name: Build and publish the prebuilt archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./Publish-Nexus.ps1 -Build
