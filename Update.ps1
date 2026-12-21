@@ -18,6 +18,13 @@ function Invoke-NexusGit([string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "Git $($Arguments -join ' ') failed ($LASTEXITCODE)." }
     return $out
 }
+# Use the Windows HTTPS client rather than the legacy PowerShell 5.1
+# web stack. Normal certificate validation is retained.
+function Get-NexusDownload([string]$Uri, [string]$Path, [int]$Timeout = 120) {
+    $curl = Get-Command curl.exe -ErrorAction Stop
+    & $curl.Source --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time $Timeout --proto '=https' --proto-redir '=https' --output $Path $Uri
+    if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE): $Uri" }
+}
 function Running-Nexus {
     # Conservative: an inaccessible Nexus process might be elevated. Never
     # force-close it or replace an executable while a role may be using it.
@@ -65,34 +72,55 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The local nexus branch is ahead of or diverged from origin. Automatic updates will not reset it.' }
     $revisionFile = Join-Path $bundle 'build-revision.txt'
     $installed = if (Test-Path -LiteralPath $revisionFile) { (Get-Content -LiteralPath $revisionFile -Raw).Trim() } else { '' }
-    if ($installed -eq $remote -and $local -eq $remote) {
+    if ($installed -eq $remote) {
         Write-Host 'Nexus is up to date.'
         if (-not $Interactive) { $startAfter = $true }
         return
     }
 
-    # Public releases require no login or GitHub CLI. Only download the
-    # archive for the exact fetched commit from the Nexus repository.
+    # The branch may have a newer, unfinished build. Choose the newest
+    # published revision on its first-parent history, not an unbuilt HEAD.
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     $prebuilt = $false
+    $target = $remote
     if (-not $BuildFromSource) {
-        $tag = "nexus-build-$remote"
-        $release = "https://github.com/mattwhyy/Nexus/releases/download/$tag"
         $download = Join-Path $stage 'download'
         New-Item -ItemType Directory -Path $download -Force | Out-Null
-        $sum = Join-Path $download 'Nexus-windows-x64.sha256'
-        $zip = Join-Path $download 'Nexus-windows-x64.zip'
-        $available = $true
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "$release/Nexus-windows-x64.sha256" -OutFile $sum -TimeoutSec 30 -ErrorAction Stop
-        } catch {
-            $response = $_.Exception.Response
-            if ($null -ne $response -and [int]$response.StatusCode -eq 404) {
-                $available = $false
-            } else { throw }
+        $listing = Join-Path $download 'releases.json'
+        Get-NexusDownload 'https://api.github.com/repos/mattwhyy/Nexus/releases?per_page=100' $listing
+        $releases = @(Get-Content -LiteralPath $listing -Raw | ConvertFrom-Json)
+        $available = @{}
+        foreach ($r in $releases) {
+            if (-not $r.draft -and $r.tag_name -match '^nexus-build-([0-9a-f]{40})$') {
+                $rev = $Matches[1]
+                $names = @($r.assets | ForEach-Object { $_.name })
+                if ($names -contains 'Nexus-windows-x64.zip' -and $names -contains 'Nexus-windows-x64.sha256') {
+                    $available[$rev] = $true
+                }
+            }
         }
-        if ($available) {
-            Invoke-WebRequest -UseBasicParsing -Uri "$release/Nexus-windows-x64.zip" -OutFile $zip -TimeoutSec 600 -ErrorAction Stop
+        $history = @(Invoke-NexusGit @('rev-list','--first-parent',$remote))
+        $candidate = $history | Where-Object { $available.ContainsKey($_) } | Select-Object -First 1
+        if ($candidate) {
+            $target = $candidate
+            if ($installed -eq $target) {
+                Write-Host 'Nexus already has the newest published build. A newer source commit may still be compiling.'
+                return
+            }
+            if ($installed -match '^[0-9a-f]{40}$') {
+                $known = [array]::IndexOf($history, $installed)
+                $next = [array]::IndexOf($history, $target)
+                if ($known -lt 0 -or $next -ge $known) {
+                    Write-Host 'No newer compatible published build is available. Keeping the installed version.'
+                    return
+                }
+            }
+            $release = "https://github.com/mattwhyy/Nexus/releases/download/nexus-build-$target"
+            $sum = Join-Path $download 'Nexus-windows-x64.sha256'
+            $zip = Join-Path $download 'Nexus-windows-x64.zip'
+            Write-Host "Downloading published Nexus $($target.Substring(0,7))..."
+            Get-NexusDownload "$release/Nexus-windows-x64.sha256" $sum
+            Get-NexusDownload "$release/Nexus-windows-x64.zip" $zip 600
             $expected = (Get-Content -LiteralPath $sum -Raw).Trim()
             if ($expected -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $expected) {
                 throw 'Prebuilt archive checksum mismatch.'
@@ -112,15 +140,16 @@ try {
             if ((Read-Host 'Build locally instead? [y/N]') -notmatch '^(y|yes)$') { return }
         }
         if ($local -ne $remote) { Invoke-NexusGit @('merge','--ff-only',$remote) | Out-Host }
+        $target = $remote
         Write-Host "Building Nexus $($remote.Substring(0,7))..."
         & (Join-Path $root 'Build.ps1') -BundlePath $stage
     } else {
         Write-Host 'Prebuilt Nexus downloaded and checksum verified; no Cargo build required.'
-        if ($local -ne $remote) { Invoke-NexusGit @('merge','--ff-only',$remote) | Out-Host }
+        # Binary installs never modify the source checkout.
     }
     $newExe = Join-Path $stage 'Nexus.exe'
     if (-not (Test-Path -LiteralPath $newExe)) { throw 'Build did not produce Nexus.exe.' }
-    if ((Get-Content -LiteralPath (Join-Path $stage 'build-revision.txt') -Raw).Trim() -ne $remote) { throw 'Built revision does not match the fetched commit.' }
+    if ((Get-Content -LiteralPath (Join-Path $stage 'build-revision.txt') -Raw).Trim() -ne $target) { throw 'Built revision does not match the selected release.' }
 
     if ($Interactive) {
         Write-Host 'Update ready. Close all Nexus Explorer, Task Manager and Settings windows and quit Nexus normally.'
@@ -152,7 +181,7 @@ try {
             $changed.Add($relative)
             if ($relative -eq 'Nexus.exe') {
                 # Atomic replace of the executable on the same volume.
-                [IO.File]::Replace($file.FullName, $dest, $null)
+                [IO.File]::Replace($file.FullName, $dest, ($old + '.replace'))
             } else {
                 Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
             }
