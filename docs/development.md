@@ -73,3 +73,7 @@ The optional Windows workflow is triggered only by a manually requested build ta
 ## Current public release workflow
 
 The repository is now public. This supersedes older private-repository workflow and CLI-authentication notes above. Trusted pushes to `nexus` trigger a Windows x64 build and publish a commit-specific prerelease only if compilation and packaging succeed. Pull requests do not trigger publication. The updater downloads public HTTPS release assets without GitHub CLI or a token; SHA-256 and the embedded build revision are checked. If the matching commit is still building or failed, automatic checks leave the installed version intact. A source checkout is still required by the current updater. No local settings or signing certificates are included in release archives.
+
+## Compiled build cache
+
+Public Windows builds now restore Cargo's compiled dependencies, build-script outputs, fingerprints and incremental artifacts from the fast profile. The cache is keyed by runner architecture, Rust toolchain, dependency manifests and commit. A later source-only commit can restore the most recent compatible cache, while Cargo still decides what actually needs recompiling. A successful build publishes its release before uploading the compiled cache. New pushes cancel obsolete runs in the same workflow concurrency group. A cache miss or eviction still requires a cold build; cache upload is best-effort and does not invalidate an otherwise published release.

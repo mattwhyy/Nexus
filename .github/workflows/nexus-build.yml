@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: nexus-publish
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   publish:
@@ -41,7 +41,28 @@ jobs:
             ~/.cargo/git
           key: windows-nexus-cargo-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/Cargo.toml', 'PixelPerch/Cargo.toml') }}
           restore-keys: windows-nexus-cargo-
+      - name: Identify Rust toolchain
+        id: rust
+        shell: pwsh
+        run: |
+          $version = rustc -Vv | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify Rust toolchain.' }
+          $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($version))).Replace('-', '').ToLowerInvariant()
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+      - name: Restore compiled Rust artifacts
+        id: compiled
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            rustyfiles/target/fast/.fingerprint
+            rustyfiles/target/fast/build
+            rustyfiles/target/fast/deps
+            rustyfiles/target/fast/incremental
+          key: windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-${{ github.sha }}
+          restore-keys: |
+            windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-
       - name: Build Nexus
+        id: build
         shell: pwsh
         run: ./Build.ps1
       - name: Publish the prebuilt archive
@@ -49,3 +70,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./Publish-Nexus.ps1
+      # Publish first so a potentially large cache upload cannot delay the release.
+      # Cargo validates fingerprints and recompiles changed crates on the next run.
+      - name: Save compiled Rust artifacts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            rustyfiles/target/fast/.fingerprint
+            rustyfiles/target/fast/build
+            rustyfiles/target/fast/deps
+            rustyfiles/target/fast/incremental
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
