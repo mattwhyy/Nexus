@@ -9,7 +9,7 @@ use windows::Win32::System::Registry::{
 use windows::core::{PCWSTR, w};
 
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-const VALUE: PCWSTR = w!("PixelPerchRustyfiles");
+const VALUE: PCWSTR = if cfg!(feature = "nexus") { w!("Nexus") } else { w!("PixelPerchRustyfiles") };
 
 /// The Run value for `exe`: the quoted path (spaces are fine).
 pub fn run_command(exe: &Path) -> String {

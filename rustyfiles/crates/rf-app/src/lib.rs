@@ -642,7 +642,9 @@ pub(crate) fn activate_main_services(cx: &mut App) {
     organizer::init(cx);
     // Ferry (off until the user turns it on): only the main process listens
     ferry::init(cx);
-    cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
+    if !is_nexus_explorer() {
+        cx.background_spawn(async { crate::admin_helper::check_version() }).detach();
+    }
 }
 
 fn open_main_window_handle(
@@ -1169,6 +1171,7 @@ pub fn run_nexus_explorer() {
         eprintln!("Cannot create Nexus Explorer profile: {e}");
         std::process::exit(1);
     }
+    rf_win::single_instance::set_nexus_instance(&profile);
     // SAFETY: this is called directly from the executable's main function,
     // before either engine has started any threads or read its settings.
     unsafe {
@@ -1176,6 +1179,9 @@ pub fn run_nexus_explorer() {
         std::env::set_var("RUSTYFILES_NO_DOCK", "1");
     }
     NEXUS_EXPLORER.store(true, std::sync::atomic::Ordering::Relaxed);
+    // The native shell owns the global search shortcut. Explorer can still
+    // open HyperSearch on demand from IPC or a command line.
+    quick_search::disable_hotkey();
     main();
 }
 
@@ -1318,7 +1324,7 @@ pub fn main() {
     // The start at sign-in: the dock first, before anything of the app's own is prepared (see `dock::control::start_early`). One
     // line in the log says how long after Explorer this process came, so that a slow sign-in can be read from the log afterwards.
     // Not for a test copy that runs beside the real app.
-    if std::env::args().nth(1).as_deref() == Some(background::START_ARG) && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() {
+    if !is_nexus_explorer() && std::env::args().nth(1).as_deref() == Some(background::START_ARG) && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() {
         let age = rf_win::process_age_ms();
         let started = dock::control::start_early(&settings::Settings::load());
         let after_explorer = rf_win::explorer_age_ms().map(|e| e.saturating_sub(rf_win::process_age_ms()));
@@ -1885,7 +1891,7 @@ pub fn main() {
         }
         background::allow_main_services_promotion(promotable_primary);
         // Leave picker startup alone until a main window opens or the last picker closes (#1955).
-        if background::should_activate_main_services_at_start(pick.is_some(), quick_search) {
+        if nexus_menu.is_none() && background::should_activate_main_services_at_start(pick.is_some(), quick_search) {
             activate_main_services(cx);
         }
         // Test copies (`multi == true`) explicitly asking for the state pipe still get it when not a picker / quick search.
@@ -1899,7 +1905,7 @@ pub fn main() {
             installer::spawn_checks(cx, |cx| cx.refresh_windows());
         }
         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
-        if !bar_preview {
+        if !is_nexus_explorer() && !bar_preview {
             addons_page::start_checks(cx);
         }
         // The add-ons move out of rustyfiles' own folder, where an update ended them (see `addons::root`); HyperDownload's browser
@@ -1917,7 +1923,7 @@ pub fn main() {
             });
         }
         // DirectLook ayrı süreç: önceden başlatılır ki ilk Boşluk beklemesin (testlerde değil)
-        if cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview && !elevated_one_shot {
+        if !is_nexus_explorer() && cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview && !elevated_one_shot {
             look::ipc::send(look::ipc::Msg::Wake, true);
         }
         // "Safely remove" / eject: let go of a drive when Windows asks (see rf_win::removal)
@@ -1975,7 +1981,7 @@ pub fn main() {
         if !elevated_one_shot {
             background::init(cx);
         }
-        last_window::start_gpu_log();
+        if !is_nexus_explorer() { last_window::start_gpu_log(); }
         quick_search::init(cx);
         usb_hotkey::init(cx);
         // GPUI would quit by itself when the last window closes (QuitMode::Default on Windows):

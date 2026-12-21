@@ -163,6 +163,7 @@ fn look(ready: &Option<Offer>) -> Result<Status, String> {
 /// Starts the fetched setup; it waits for this program to end, takes its
 /// place and starts it again.
 pub fn install() -> Result<(), String> {
+    if NEXUS_LOCAL_BUILD { return Err("Nexus is built locally".into()); }
     let Status::Ready(offer) = status() else { return Err(tr("There is no update").into()) };
     // Once more: it has been lying there.
     let Some(file) = fetched(&offer) else {

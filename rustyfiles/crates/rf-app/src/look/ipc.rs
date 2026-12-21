@@ -10,6 +10,9 @@ pub const APP: &str = "directlook";
 /// The single-instance name. `RUSTYFILES_LOOK_INSTANCE=<x>` gives a test copy its own
 /// ("directlook-<x>"), so it never talks to the user's running DirectLook.
 pub fn app_name() -> String {
+    if crate::is_nexus_explorer() {
+        return format!("{}-preview", rf_win::single_instance::instance_name());
+    }
     match std::env::var("RUSTYFILES_LOOK_INSTANCE") {
         Ok(x) if !x.is_empty() => format!("{APP}-{x}"),
         _ => APP.to_string(),
@@ -134,6 +137,7 @@ impl ToApp {
 /// rf-launcher's directlook.exe stub, so a preview waits for no extra process. (On Linux the program is plain "rustyfiles", issue 2.)
 pub fn exe() -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
+    if crate::is_nexus_explorer() { return Some(me); }
     let p = me.with_file_name(format!("rustyfiles{}", std::env::consts::EXE_SUFFIX));
     Some(if p.exists() { p } else { me })
 }
@@ -143,6 +147,9 @@ pub fn exe() -> Option<PathBuf> {
 /// else the program itself with `--directlook` (Linux, a build without the stub).
 pub fn start_with_windows_command() -> Option<(PathBuf, Vec<&'static str>)> {
     let me = std::env::current_exe().ok()?;
+    if crate::is_nexus_explorer() {
+        return Some((me, vec![super::app::DISPATCH_ARG, "--background"]));
+    }
     let stub = me.with_file_name(format!("directlook{}", std::env::consts::EXE_SUFFIX));
     if cfg!(windows) && stub.exists() {
         return Some((stub, vec!["--background"]));

@@ -1224,8 +1224,11 @@ pub fn parse_live(text: &str) -> Result<Config, ConfigError> {
     #[allow(unused_mut)]
     let mut cfg = parse(text)?;
     #[cfg(feature = "nexus")]
-    if cfg.general.shared_appearance {
-        nexus_appearance::apply(&mut cfg);
+    {
+        cfg.general.updates = false;
+        if cfg.general.shared_appearance {
+            nexus_appearance::apply(&mut cfg);
+        }
     }
     Ok(cfg)
 }

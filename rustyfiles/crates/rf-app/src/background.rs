@@ -33,7 +33,7 @@ pub fn quitting() -> bool {
 
 fn labels() -> rf_win::tray::Labels {
     rf_win::tray::Labels {
-        tooltip: "rustyfiles".into(),
+        tooltip: if crate::is_nexus_explorer() { "Nexus Explorer".into() } else { "rustyfiles".into() },
         open: t!("rustyfiles'ı aç").into(),
         new_window: t!("Yeni pencere").into(),
         settings: t!("Ayarlar").into(),

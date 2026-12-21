@@ -39,3 +39,15 @@ This checklist describes expected results, not verified results. This branch has
 - Open Nexus Settings > General, use Explorer settings, Appearance and Task Manager buttons. Change Explorer's theme and accent while the shell and Task Manager are open. Check light/dark/black, system appearance, solid versus glass and accent; the shell maps the colours rather than copying all GPUI theme tokens.
 - Existing profiles can enable Shared appearance on the native Appearance page; new profiles enable it automatically. Select a local island swatch to opt out. Confirm the original local custom themes are retained and Explorer's settings are not written by the shell.
 - Temporarily damage Explorer settings.toml while the shell is open; the shell should keep the last valid shared appearance until a valid file is saved.
+
+
+## Idle and isolation regression
+
+- Disable the old PixelPerch startup entry before testing; Nexus uses its own entry and will not delete the original.
+- After starting Nexus without opening any other module, run `./Inspect-Nexus.ps1`. Record the roles, working sets and CPU sample; the shell and crash-recovery watchdog are expected.
+- Open Start and close it; wait 35 seconds. Open and close Explorer, Search and Task Manager, and repeat the sample. With fresh settings (background mode off), no permanent standalone menu host, old dock, prewarmed DirectLook or external HyperTask should remain.
+- Check file preview (Space) opens on demand and search shortcut opens the built-in HyperSearch. Test file-name search with the optional index off, then enable it if required and verify indexed search separately.
+- Start a standalone rustyfiles file-manager window (not its dock), then launch Nexus Explorer and change folders. Neither should receive the other's launch requests. Close Nexus Explorer; the original window must remain open. Repeat for DirectLook if installed.
+- Restart Nexus Task Manager as administrator and open Nexus Explorer as a normal user. An elevated task-manager role must not be mistaken for an elevated Explorer.
+- Verify Nexus still restores Windows' taskbar on normal exit; preserve the watchdog. Do not run both taskbar replacements simultaneously.
+- Compare repeat samples under similar workloads. No memory or CPU savings are claimed until measured on Windows.

@@ -24,12 +24,20 @@ fn constrain_nexus(s: &mut Settings) {
         s.dock_own_start = true;
         s.dock_start_grow = false;
         s.dock_hypertask = true;
+        // The native shell owns the notification-area identity and desktop.
+        s.catch_explorer_windows = false;
+        s.dock_bar_app_theme = true;
     }
 }
 
 impl SettingsExt for Settings {
     fn load() -> Self {
+        let new_profile = crate::is_nexus_explorer() && path().is_some_and(|p| !p.exists());
         let mut s = Settings::load_raw();
+        if new_profile {
+            s.run_in_background = false;
+            s.name_index = false;
+        }
         constrain_nexus(&mut s);
         s.apply_side_effects();
         s

@@ -151,6 +151,11 @@ pub fn runs_elevated_elsewhere(app: &str) -> bool {
 /// Another `rustyfiles.exe` of this very program, in this session, runs elevated while this process does not. A scan of the process
 /// list: asked only when the hand-over found nobody to talk to.
 pub fn elevated_copy_runs() -> bool {
+    if NEXUS_INSTANCE.get().is_some() {
+        // An elevated Nexus.exe may be Task Manager, not Explorer.
+        // Only the Explorer role's mutex can identify the latter.
+        return runs_elevated_elsewhere(&instance_name());
+    }
     !elevation_of(None).unwrap_or(false) && same_program_runs_elevated()
 }
 
@@ -343,7 +348,21 @@ pub fn acquire(message: &str) -> Role {
 /// "rustyfiles", or "rustyfiles-NAME" with `RUSTYFILES_INSTANCE=NAME`: a copy that is a single
 /// instance of its own (the speed test's "already running" copy) and never forwards to, or
 /// receives from, the user's.
+// Nexus has several independent roles using the same executable. A private
+// instance group avoids talking to a separately installed rustyfiles.
+static NEXUS_INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn set_nexus_instance(profile: &std::path::Path) {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    profile.to_string_lossy().to_lowercase().hash(&mut hash);
+    let _ = NEXUS_INSTANCE.set(format!("nexus-explorer-{:016x}", hash.finish()));
+}
+
 pub fn instance_name() -> String {
+    if let Some(name) = NEXUS_INSTANCE.get() {
+        return name.clone();
+    }
     match std::env::var("RUSTYFILES_INSTANCE") {
         Ok(n) if !n.is_empty() => format!("rustyfiles-{n}"),
         _ => "rustyfiles".to_string(),

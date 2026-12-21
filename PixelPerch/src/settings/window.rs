@@ -728,7 +728,7 @@ impl View {
             self.draw_nav(p, r, page, i == self.page);
             hits.push((r, Hit::Nav(i)));
         }
-        if let Some(r) = support_spot(h, self.pages.len()) {
+        if !cfg!(feature = "nexus") && let Some(r) = support_spot(h, self.pages.len()) {
             self.draw_support(p, r);
             hits.push((r, Hit::Support));
         }

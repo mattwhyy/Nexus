@@ -42,6 +42,22 @@ enabled = false
     [IO.File]::WriteAllText($config, $initial + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 }
 
+# Fresh profiles default to on-demand Explorer and no full-drive name index.
+# Never overwrite an existing profile or its explicit choices.
+$explorer = Join-Path $data 'explorer'
+New-Item -ItemType Directory -Path $explorer -Force | Out-Null
+$settings = Join-Path $explorer 'settings.toml'
+if (-not (Test-Path -LiteralPath $settings)) {
+    $initialExplorer = @'
+run_in_background = false
+name_index = false
+dock_enabled = false
+dock_bar_app_theme = true
+catch_explorer_windows = false
+'@
+    [IO.File]::WriteAllText($settings, $initialExplorer + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+}
+
 # Task Manager is part of Nexus.exe. Never import or launch a legacy add-on.
 # Preserve any existing data rather than deleting the user's old add-on.
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\nexus-task\LICENSE') -Destination (Join-Path $bundle 'LICENSE-HyperTask')
