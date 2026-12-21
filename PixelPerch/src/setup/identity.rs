@@ -193,14 +193,24 @@ pub fn register(dir: &Path, ask: bool) -> Outcome {
         let Some(powershell) = std::env::var_os("SystemRoot").map(|p| std::path::PathBuf::from(p).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")) else {
             return Outcome::Failed("Windows PowerShell was not found".into());
         };
+        use std::os::windows::process::CommandExt;
+        // An interactive console displays SDK/deployment errors rather than
+        // flashing a hidden terminal. It also writes the full transcript.
         return match std::process::Command::new(powershell)
-            .args(["-NoProfile", "-File"]).arg(&script).output() {
-            Ok(out) if out.status.success() => Outcome::Done,
-            Ok(out) => {
-                let err = String::from_utf8_lossy(&out.stderr);
-                log::debug(&format!("Nexus notification setup: {err}"));
-                Outcome::Failed(format!("Nexus identity setup failed. Run Nexus-Identity.ps1 in PowerShell for details. {err}"))
+            .args(["-NoProfile", "-NoExit", "-File"]).arg(&script).arg("-Interactive")
+            .creation_flags(0x00000010) // CREATE_NEW_CONSOLE
+            .status() {
+            Ok(status) if status.success() => {
+                let found = PackageManager::new().and_then(|m| m.FindPackagesByUserSecurityIdNamePublisher(
+                    &HSTRING::new(), &HSTRING::from("Nexus.Personal"), &HSTRING::from("CN=Nexus Local Development")));
+                if found.is_ok_and(|all| all.into_iter().any(|p| p.EffectiveExternalPath().is_ok_and(|at|
+                    same_folder(&at.to_string_lossy(), &dir.to_string_lossy())))) {
+                    Outcome::Done
+                } else {
+                    Outcome::Failed("Nexus identity is not registered at this path. See data/notification-setup.log".into())
+                }
             }
+            Ok(status) => Outcome::Failed(format!("Notification setup failed ({status}). See data/notification-setup.log")),
             Err(e) => Outcome::Failed(e.to_string()),
         };
     }

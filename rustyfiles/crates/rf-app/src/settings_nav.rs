@@ -281,6 +281,7 @@ pub fn place_from_arg(name: &str) -> Place {
         "speed" => Place::sub(Sub::Speed),
         "general" => Place::cat(Cat::General),
         "appearance" => Place::cat(Cat::Appearance),
+        "dock" if crate::is_nexus_explorer() => Place::sub(Sub::NexusShell(4)),
         "dock" => Place::sub(Sub::DockGeneral),
         "filetypes" => Place::sub(Sub::FileTypes),
         "hypersearch" => Place::sub(Sub::HyperSearch),

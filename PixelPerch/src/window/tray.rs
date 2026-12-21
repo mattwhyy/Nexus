@@ -15,6 +15,7 @@ use crate::events::WM_APP_TRAY;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrayCommand {
     OpenSettings,
+    TaskbarSettings,
     TogglePause,
     Restart,
     Quit,

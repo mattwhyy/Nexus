@@ -1105,6 +1105,7 @@ const JUMP_LIST_SETTLE: std::time::Duration = std::time::Duration::from_millis(4
 /// that has Settings open comes forward on that tab; otherwise a Settings tab is opened in an existing window (issue 3376), and
 /// a new window is opened only when none is open. Says whether the request is taken care of (see `route_ipc_shown`).
 pub fn show_settings(cx: &mut App) -> bool {
+    if crate::is_nexus_explorer() { return crate::settings_view::show_nexus_settings(cx); }
     let list = cx.try_global::<OpenWorkspaces>().map(|g| g.0.clone()).unwrap_or_default();
     let mut fallback: Option<(AnyWindowHandle, Entity<Workspace>)> = None;
     for (handle, ws) in list.into_iter().rev() {
@@ -3479,6 +3480,10 @@ impl Workspace {
     /// middle click or Ctrl+click: in front or behind as Settings › General › "Always switch to a folder opened in a new tab" says, the
     /// same as from the list; `shift` turns it round for this one click, as in browsers.
     pub(crate) fn open_tab_as_set(&mut self, loc: Location, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::is_nexus_explorer() && matches!(loc, Location::Settings) {
+            self.navigate(loc, window, cx);
+            return;
+        }
         let front = cx.global::<crate::settings::Settings>().focus_new_tab != shift;
         self.open_tab_beside(loc, None, front, window, cx);
     }
@@ -3506,6 +3511,10 @@ impl Workspace {
     }
 
     pub fn open_tab(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::is_nexus_explorer() && matches!(loc, Location::Settings) {
+            self.navigate(loc, window, cx);
+            return;
+        }
         // Settings, the Recycle Bin and HyperDownload's page are one tab per window: a second request goes to the tab that is there
         // (issues 281, 300, 1412). Home is not in this rule: a new tab IS a Home tab.
         let reuse = should_reuse_tab(&loc, cx.global::<crate::settings::Settings>().reuse_existing_tab);
@@ -4759,6 +4768,11 @@ impl Workspace {
     }
 
     fn navigate(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::is_nexus_explorer() && matches!(loc, Location::Settings) {
+            crate::settings_view::open_place(crate::settings_nav::Place::cat(crate::settings_nav::Cat::Files), cx);
+            cx.defer(|cx| { show_settings(cx); });
+            return;
+        }
         if matches!(loc, Location::Settings) && let Some(ix) = self.settings_tab_elsewhere(cx) {
             self.activate(ix, window, cx);
             return;

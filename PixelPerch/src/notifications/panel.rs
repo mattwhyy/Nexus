@@ -299,7 +299,13 @@ impl Panel for NotifPanel {
                 return self.draw_message(p, area, tr("Setting up"), tr("Say Yes when Windows asks"));
             }
             Access::Denied => {
-                return self.draw_message(p, area, tr("Notification access is off"), tr("Allow it in Windows Settings › Privacy & security › Notifications"));
+                self.draw_message(p, RectF { h: area.h - 40.0, ..area }, tr("Notification access is off"), tr("Allow it in Windows Settings › Privacy & security › Notifications"));
+                let b = RectF { x: area.x + (area.w - 110.0) / 2.0, y: area.y + area.h / 2.0 + 24.0, w: 110.0, h: 30.0 };
+                p.round_rect(b, 15.0, p.theme.accent);
+                let st = TextStyle { size: 12.5, weight: 700, color: Rgba(0x10, 0x10, 0x12, 0xFF), align: Align::Center, ..TextStyle::default() };
+                p.text("Try again", b, &st);
+                hits.push(HitRegion { rect: b, action: Action::Notif(NotifAction::SetUp), drag: false });
+                return;
             }
             Access::Waiting | Access::Allowed => {}
         }
@@ -348,6 +354,12 @@ impl Panel for NotifPanel {
                 }
             }
             NotifAction::SetUp => {
+                if has_package_identity() {
+                    self.listener = None;
+                    self.access = Access::Waiting;
+                    self.listener = Some(Listener::start(ctx.tx.clone()));
+                    return true;
+                }
                 self.access = Access::SettingUp;
                 let tx = ctx.tx.clone();
                 crate::net::spawn("identity", move || {

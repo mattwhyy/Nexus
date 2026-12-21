@@ -67,7 +67,7 @@ pub(crate) fn settle(cx: &mut App, switcher_preview: bool) {
         // windows are gone. Do not remove its cached windows on every close.
         return;
     }
-    let main = crate::workspace::any_main_window(cx);
+    let main = crate::workspace::any_main_window(cx) || crate::settings_view::nexus_settings_open(cx);
     let desktop = crate::shell::desktop::window_open(cx);
     let background = cx.global::<crate::settings::Settings>().run_in_background;
     let what = next(main, desktop, background, crate::background::quitting(), switcher_preview || crate::background::one_shot());
@@ -94,7 +94,7 @@ pub(crate) fn settle(cx: &mut App, switcher_preview: bool) {
             // DirectLook's issue 440). With no window opened again for a while they go back; the 20 s is DirectLook's.
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
-                let still_idle = cx.update(|cx| !crate::workspace::any_main_window(cx) && !crate::shell::desktop::window_open(cx));
+                let still_idle = cx.update(|cx| !crate::workspace::any_main_window(cx) && !crate::settings_view::nexus_settings_open(cx) && !crate::shell::desktop::window_open(cx));
                 if still_idle {
                     log_gpu("gpu: 20 s in the tray, before the working set trim");
                     cx.background_executor().spawn(async { rf_win::memory::trim_working_set() }).await;

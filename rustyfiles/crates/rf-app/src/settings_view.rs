@@ -630,6 +630,74 @@ pub fn page_from_arg(name: &str) -> Page {
     }
 }
 
+/// Dedicated settings window; reuses the same settings model, not Explorer tabs.
+struct NexusSettingsWindow {
+    scroll: ScrollHandle,
+    glass: crate::glass_watch::WindowGlass,
+}
+impl Render for NexusSettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        self.glass.sync(crate::theme::window_glass(), p.dark,
+            crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+            window, cx, |w: &mut Self| &mut w.glass);
+        let body = render(&p, window, cx, false, &self.scroll);
+        v_flex().relative().size_full().bg(p.window_bg).text_color(p.text)
+            .child(gpui_kit::component::TitleBar::new()
+                .h(theme::TITLEBAR_H).bg(p.titlebar_bg)
+                .border_color(gpui_kit::transparent_black())
+                .child(h_flex().gap_2().items_center().text_sm().child("Nexus Settings")))
+            .child(div().flex_1().min_h_0().child(body))
+            .children(crate::prompt::current(window, cx))
+    }
+}
+struct NexusSettingsHandle(AnyWindowHandle);
+impl Global for NexusSettingsHandle {}
+
+pub fn nexus_settings_open(cx: &App) -> bool {
+    cx.try_global::<NexusSettingsHandle>().is_some_and(|h|
+        cx.windows().iter().any(|w| w.window_id() == h.0.window_id()))
+}
+
+pub fn show_nexus_settings(cx: &mut App) -> bool {
+    if let Some(h) = cx.try_global::<NexusSettingsHandle>().map(|h| h.0) {
+        if h.update(cx, |_, window, cx| {
+            if let Some(search) = ui(cx).search.clone() {
+                search.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+            ui(cx).result_for = None;
+            window.activate_window();
+            window.refresh();
+        }).is_ok() { return true; }
+    }
+    ui(cx).search = None;
+    ui(cx).result_for = None;
+    ui(cx).pane_w = 0.0;
+    ui(cx).hg_focus.clear();
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1050.), px(720.)), cx)),
+        window_min_size: Some(size(px(560.), px(380.))),
+        window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
+        ..gpui_kit::component::TitleBar::window_options()
+    };
+    match crate::look::window::open_root_window_now(options, cx, |window, cx| {
+        window.set_window_title("Nexus Settings");
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::{HANDLE, HWND};
+            use windows::Win32::UI::WindowsAndMessaging::SetPropW;
+            let hwnd = crate::look::window::hwnd_of(window);
+            if hwnd != 0 {
+                unsafe { let _ = SetPropW(HWND(hwnd as *mut _), windows::core::w!("Nexus.SettingsWindow"), Some(HANDLE(1usize as *mut _))); }
+            }
+        }
+        cx.new(|_| NexusSettingsWindow { scroll: ScrollHandle::new(), glass: Default::default() })
+    }) {
+        Ok((h, _)) => { cx.set_global(NexusSettingsHandle(h)); true }
+        Err(e) => { log::error!("Nexus Settings: {e:#}"); false }
+    }
+}
+
 pub fn open_page(page: Page, cx: &mut App) {
     open_place(nav::from_old(page), cx);
 }

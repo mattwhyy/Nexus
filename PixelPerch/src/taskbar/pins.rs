@@ -305,6 +305,9 @@ pub fn is_explorer_id(id: &str) -> bool {
 }
 
 pub fn keys_for(entry: &str) -> PinKeys {
+    if cfg!(feature = "nexus") && entry.eq_ignore_ascii_case("nexus:settings") {
+        return PinKeys { aumid: Some("Nexus.Settings".into()), exe: None };
+    }
     if is_explorer_pin(entry) {
         return PinKeys { aumid: Some(EXPLORER_ID.into()), exe: None };
     }
@@ -404,6 +407,9 @@ fn current_path(p: &str) -> String {
 /// Opens a pin (or a new window of an app). False when it couldn't.
 pub fn launch(entry: &str) -> bool {
     if is_explorer_pin(entry) { return crate::controls::rustyfiles::open(&[]); }
+    if cfg!(feature = "nexus") && entry.eq_ignore_ascii_case("nexus:settings") {
+        return crate::controls::rustyfiles::open(&["--settings=appearance/theme"]);
+    }
     let ok = match pin_target(entry) {
         PinTarget::App(id) => launch_app(&id),
         PinTarget::Path(p) => !p.chars().any(char::is_control) && invoke_item(&current_path(&p)),

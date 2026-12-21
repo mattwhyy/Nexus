@@ -1872,6 +1872,11 @@ impl App {
     fn run_tray(&mut self, cmd: TrayCommand) {
         match cmd {
             TrayCommand::OpenSettings => self.open_settings(),
+            TrayCommand::TaskbarSettings => {
+                if !cfg!(feature = "nexus") || !crate::controls::rustyfiles::open(&["--settings=shell/nexus-taskbar"]) {
+                    self.open_settings();
+                }
+            }
             TrayCommand::TogglePause => self.set_paused(!self.paused),
             TrayCommand::Restart => unsafe {
                 // Release the single-instance mutex so the new copy can start.

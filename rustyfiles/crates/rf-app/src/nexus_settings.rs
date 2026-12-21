@@ -50,19 +50,23 @@ fn error_row(p: &Palette) -> Option<AnyElement> {
 }
 
 pub(super) fn shared_card(p: &Palette) -> AnyElement {
-    let on = read().is_ok_and(|c| c.general.shared_appearance);
-    card(p, L::Palette, "Shared appearance",
-        Some("Explorer, Settings, Start and Task Manager use the same theme. The island and taskbar can follow it with native frosted glass."),
-        h_flex().gap_2()
-            .child(button("nexus-frost-preset", p, "Use frosted glass", |_, cx| {
-                let r = native::save_key("general", "shared_appearance", "true");
-                if r.is_ok() {
-                    crate::settings::update(cx, |s| s.backdrop = crate::settings::BackdropPref::Glass);
+    card(p, L::Palette, "Nexus appearance",
+        Some("One theme, accent and material for the island, taskbar, Start, Explorer, Settings and Task Manager. Changes here apply to the entire app."),
+        button("nexus-black-preset", p, "Black + purple", |_, cx| {
+            crate::settings::update(cx, |s| {
+                s.theme = crate::settings::ThemePref::Black;
+                s.backdrop = crate::settings::BackdropPref::Solid;
+                s.menu_material = crate::settings::MenuMaterial::Solid;
+                if s.accent_color.is_empty() || !s.accent_color.eq_ignore_ascii_case("#8B4DFF") {
+                    s.accent_color = "#8B4DFF".into();
                 }
-                report(r.map(|_| ()), cx);
-            }))
-            .child(switch("nexus-shared-appearance", p, on, move |_, cx| write("general", "shared_appearance", if on { "false" } else { "true" }, cx)))
-            .into_any_element())
+                s.theme_folder.clear();
+                s.tint = None;
+                s.background_image = None;
+                s.windows_file_explorer_theme = false;
+            });
+            report(Ok(()), cx);
+        }))
 }
 
 pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
@@ -96,6 +100,11 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                 report(result, cx);
             })));
     }
+    if index == 1 {
+        out.push(card(p, L::Palette, "Universal appearance",
+            Some("The island no longer has a separate theme or opacity. Change the app-wide appearance here."),
+            button("nexus-global-appearance", p, "Appearance", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::AppearanceTheme), cx))));
+    }
     if index == 4 {
         let on = native::explorer_pinned(&cfg);
         out.push(card(p, L::Folder, "Pin File Explorer",
@@ -103,6 +112,18 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
             switch("nexus-pin-explorer", p, on, move |_, cx| report(native::set_explorer_pinned(!on), cx))));
     }
     if index == 10 {
+        out.push(card(p, L::Settings, "Set up notifications",
+            Some("Register Nexus's local identity. The setup console stays open and records the full result in data/notification-setup.log. Restart Nexus after successful registration."),
+            button("nexus-setup-notifications", p, "Set up", |_, cx| {
+                let result = (|| -> Result<(), String> {
+                    use std::os::windows::process::CommandExt;
+                    let script = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("Nexus-Identity.ps1");
+                    if !script.is_file() { return Err("Missing notification setup script. Rebuild Nexus first.".into()); }
+                    let ps = std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows directory not found")?).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+                    std::process::Command::new(ps).args(["-NoProfile", "-NoExit", "-File"]).arg(script).arg("-Interactive").creation_flags(0x00000010).spawn().map(|_| ()).map_err(|e| e.to_string())
+                })();
+                report(result, cx);
+            })));
         out.push(card(p, L::Settings, "Notification access",
             Some("Open the island's Notifications tab and select Set up. Windows must grant access to the locally signed Nexus identity. Restart Nexus after registration."),
             button("nexus-notification-privacy", p, "Windows privacy", |_, cx| {
@@ -123,7 +144,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
             Control::Toggle { table, key, get } => {
                 let (table, key, on) = (*table, *key, get(&cfg));
                 // The shared accent is controlled in Appearance rather than independently.
-                if cfg.general.shared_appearance && table == "general" && key == "windows_accent" { continue; }
+                if table == "general" && matches!(key, "windows_accent" | "shared_appearance") { continue; }
                 switch(SharedString::from(id), p, on, move |_, cx| write(table, key, if on { "false" } else { "true" }, cx))
             }
             Control::Choice { table, key, options, get } => {
@@ -157,23 +178,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                     report(result, cx);
                 })
             }
-            Control::Themes => {
-                let current = cfg.theme.clone();
-                let names: Vec<_> = cfg.themes.keys().filter(|n| n.as_str() != "nexus-shared").cloned().collect();
-                let shown = if cfg.general.shared_appearance { "Shared appearance".to_string() } else { current.clone() };
-                select_box(id, p, shown, move |_| {
-                    let mut choices = vec![Choice::new("Follow shared appearance", current == "nexus-shared", |_, cx| write("general", "shared_appearance", "true", cx))];
-                    choices.extend(names.iter().map(|name| {
-                        let value = name.clone();
-                        Choice::new(name.clone(), name == &current, move |_, cx| {
-                            let result = native::save_key("", "theme", &native::toml_string(&value))
-                                .and_then(|_| native::save_key("general", "shared_appearance", "false")).map(|_| ());
-                            report(result, cx);
-                        })
-                    }));
-                    choices
-                })
-            }
+            Control::Themes => continue,
             Control::Language => {
                 let current = cfg.general.language.clone();
                 let options = native::languages();

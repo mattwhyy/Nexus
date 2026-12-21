@@ -1228,7 +1228,15 @@ impl TaskManager {
                 .tooltip(text::run_as_admin())
                 .on_click(cx.listener(|this, _, window, cx| this.relaunch_elevated(window, cx)))
         });
-        let right = h_flex().gap_1().mr_2().child(task_manager).children(elevate);
+        let settings = Button::new("nexus-settings")
+            .icon(Icon::new(IconName::Info).path("icons/settings.svg"))
+            .ghost().small().tooltip("Nexus Settings")
+            .on_click(|_, _, _| {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg("--settings=general/task-manager").spawn();
+                }
+            });
+        let right = h_flex().gap_1().mr_2().child(settings).child(task_manager).children(elevate);
         h_flex().w_full().pr_1().justify_between().child(left).child(right).into_any_element()
     }
 }

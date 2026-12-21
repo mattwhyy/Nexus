@@ -154,7 +154,7 @@ impl DockLine {
         match self {
             DockLine::Update => MenuCmd::Run(TrayCommand::Update),
             DockLine::TaskManager => MenuCmd::TaskManager,
-            DockLine::Settings => MenuCmd::Run(TrayCommand::OpenSettings),
+            DockLine::Settings => MenuCmd::Run(TrayCommand::TaskbarSettings),
             DockLine::Pause(_) => MenuCmd::Run(TrayCommand::TogglePause),
             DockLine::Autohide(on) => MenuCmd::SetAutohide(on),
             DockLine::WindowsTaskbar => MenuCmd::Run(TrayCommand::ShowWindowsTaskbar),
@@ -261,6 +261,7 @@ fn uses_window_icon(program_has_icon: bool, named: bool, custom: bool) -> bool {
 /// (#54) by its id, else its program.
 fn window_launch(w: &TaskWindow) -> Option<String> {
     if w.aumid.as_deref().is_some_and(pins::is_explorer_id) { return Some(pins::EXPLORER_PIN.into()); }
+    if cfg!(feature = "nexus") && w.aumid.as_deref() == Some("Nexus.Settings") { return Some("nexus:settings".into()); }
     match w.aumid.as_deref() {
         Some(id) if id.contains('!') || tasks::is_web_app(id) => Some(pins::entry_for_window(w)),
         _ if !w.exe.is_empty() => Some(w.exe.clone()),
@@ -461,6 +462,7 @@ impl Host {
     /// Where an app's icon can come from, best first.
     fn icon_sources(&self, g: &Group) -> Vec<String> {
         if pins::is_explorer_id(&g.key) { return vec![pins::EXPLORER_PIN.into()]; }
+        if g.key.eq_ignore_ascii_case("Nexus.Settings") { return vec!["nexus:settings".into()]; }
         let own = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         match self.first_window(g) {
             Some(w) => {
@@ -488,6 +490,7 @@ impl Host {
     /// program's.
     fn group_name(&self, g: &Group) -> String {
         if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
+        if g.key.eq_ignore_ascii_case("Nexus.Settings") { return "Nexus Settings".into(); }
         let shell = self
             .pin_entry(g)
             .into_iter()
@@ -505,6 +508,7 @@ impl Host {
     /// document or channel window title).
     fn app_menu_name(&self, g: &Group) -> String {
         if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
+        if g.key.eq_ignore_ascii_case("Nexus.Settings") { return "Nexus Settings".into(); }
         let shell = self
             .pin_entry(g)
             .into_iter()

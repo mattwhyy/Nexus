@@ -131,7 +131,7 @@ pub fn open_task_manager_using(hypertask: bool) {
         let addon = if hypertask && crate::is_nexus_explorer() && cfg!(feature = "nexus") {
             std::env::current_exe().ok().map(|path| Launch::Exe {
                 path,
-                args: format!("--nexus-task-manager --lang {lang} --theme {}", theme.code()),
+                args: format!("--nexus-task-manager --lang {lang}"),
             })
         } else if hypertask {
             crate::addons::program(HYPERTASK_ADDON).map(|path| addon_launch(path, lang, theme))

@@ -595,7 +595,9 @@ pub fn pages() -> Vec<Page> {
         if let Some(page) = pages.iter_mut().find(|p| p.title == k!("Taskbar")) {
             page.subtitle = "Nexus taskbar";
         }
-        pages[1].rows.insert(0, row("Shared appearance", "Follow Explorer's light/dark/black mode and accent", toggle("general", "shared_appearance", |c| c.general.shared_appearance)));
+        pages[1].rows.retain(|r| !matches!(r.control, Control::Themes
+            | Control::Toggle { table: "general", key: "windows_accent" | "shared_appearance", .. }
+            | Control::Slider { table: "island", key: "opacity", .. }));
         if let Some(last) = pages.last_mut() {
             last.rows.retain(|r| !matches!(r.control, Control::Updates));
         }

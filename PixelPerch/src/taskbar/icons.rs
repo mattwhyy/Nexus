@@ -221,7 +221,7 @@ pub fn icon_pixels(source: &str, px: i32) -> Result<(u32, u32, Vec<u8>)> {
     let side = px.max(1) as u32;
     let wic: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
     let (w, h, buf) = if super::pins::is_explorer_pin(source) { resource_icon(&wic, px, 3)? }
-        else if own { resource_icon(&wic, px, 1)? }
+        else if own || (cfg!(feature = "nexus") && source.eq_ignore_ascii_case("nexus:settings")) { resource_icon(&wic, px, 1)? }
         else { shell_pixels(&wic, source, px, SIIGBF_ICONONLY)? };
     resized(&wic, (w, h, buf), side)
 }

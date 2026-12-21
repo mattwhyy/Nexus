@@ -127,6 +127,10 @@ fn run() -> Result<()> {
 
         // A run that ended without restoring Windows' taskbar left a marker.
         // With the dock on, it takes over the taskbar as it is, still hidden.
+        #[cfg(feature = "nexus")]
+        if let Err(e) = config::nexus_appearance::prepare() {
+            log::debug(&format!("shared appearance migration: {e}"));
+        }
         let (cfg, cfg_err) = app::load_startup_config();
         #[cfg(feature = "nexus")]
         if args.len() == 1 && cfg.general.nexus_auto_update && cfg_err.is_none()

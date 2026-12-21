@@ -1220,7 +1220,7 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
 // The Explorer settings file is the single writer for shared appearance.
 // The shell reads it only; its own custom theme is preserved in config.toml.
 #[cfg(feature = "nexus")]
-mod nexus_appearance;
+pub(crate) mod nexus_appearance;
 
 pub fn parse_live(text: &str) -> Result<Config, ConfigError> {
     #[allow(unused_mut)]
@@ -1228,9 +1228,10 @@ pub fn parse_live(text: &str) -> Result<Config, ConfigError> {
     #[cfg(feature = "nexus")]
     {
         cfg.general.updates = false;
-        if cfg.general.shared_appearance {
-            nexus_appearance::apply(&mut cfg);
-        }
+        // One theme is authoritative for every Nexus role. Old local theme
+        // choices stay in the file for compatibility, but are not rendered.
+        cfg.general.shared_appearance = true;
+        nexus_appearance::apply(&mut cfg);
     }
     Ok(cfg)
 }

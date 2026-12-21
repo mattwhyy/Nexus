@@ -1857,6 +1857,13 @@ pub fn main() {
                     cx.update(|cx| { dock::companion::route_shared(&message, cx); });
                 }).detach();
             }
+            None if is_nexus_explorer() && open_look_settings => {
+                cx.spawn(async move |cx| {
+                    let _ = cx.update(|cx| {
+                        if !settings_view::show_nexus_settings(cx) { cx.quit(); }
+                    });
+                }).detach();
+            }
             None if no_window => search_pipe::watch_idle(cx),
             // the start at sign-in: everything but the window
             None if background_start => {

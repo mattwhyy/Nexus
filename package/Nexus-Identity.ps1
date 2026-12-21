@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$EmbedOnly, [switch]$Remove)
+param([switch]$EmbedOnly, [switch]$Remove, [switch]$Interactive)
 
 $ErrorActionPreference = 'Stop'
 # Appx and the certificate provider are built into Windows PowerShell.
@@ -8,6 +8,7 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
     $argsForWindows = @('-NoProfile', '-File', $PSCommandPath)
     if ($EmbedOnly) { $argsForWindows += '-EmbedOnly' }
     if ($Remove) { $argsForWindows += '-Remove' }
+    if ($Interactive) { $argsForWindows += '-Interactive' }
     & $winps @argsForWindows
     if ($LASTEXITCODE -ne 0) { throw 'Nexus identity setup failed; see the error above.' }
     return
@@ -90,49 +91,92 @@ if ($Remove) {
     return
 }
 
-if (-not (Test-Path -LiteralPath $exe)) { throw "Build Nexus first: $exe" }
-$manifest = Join-Path $source 'AppxManifest.xml'
-if (-not (Test-Path -LiteralPath $manifest)) { throw 'Missing Nexus identity manifest. Re-run Build.ps1.' }
-$existing = @(Get-AppxPackage -Name $name | Where-Object Publisher -eq $publisher)
-if ($existing.Count -gt 0) {
-    Write-Host 'Nexus identity is already registered. Restart Nexus to obtain notification permission.'
-    Write-Host 'If Nexus was moved, exit it, run this script with -Remove and register again.'
-    return
-}
-
-$makeappx = Find-SdkTool 'makeappx.exe'
-$signtool = Find-SdkTool 'signtool.exe'
-New-Item -ItemType Directory -Path $private -Force | Out-Null
-$thumbFile = Join-Path $private 'certificate-thumbprint.txt'
-$cert = $null
-if (Test-Path -LiteralPath $thumbFile) {
-    $thumb = (Get-Content -LiteralPath $thumbFile -Raw).Trim()
-    if ($thumb -match '^[A-Fa-f0-9]{40}$') {
-        $cert = Get-Item "Cert:\CurrentUser\My\$thumb" -ErrorAction SilentlyContinue
-        if ($cert -and ($cert.Subject -ne $publisher -or -not $cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date))) { $cert = $null }
+# Keep a complete diagnostic on disk even when the console host closes.
+$logDir = Join-Path $bundle 'data'
+New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+$setupLog = Join-Path $logDir 'notification-setup.log'
+$transcript = $false
+$failure = $null
+function Register-NexusIdentity {
+    if (-not (Test-Path -LiteralPath $exe)) { throw "Build Nexus first: $exe" }
+    $manifest = Join-Path $source 'AppxManifest.xml'
+    if (-not (Test-Path -LiteralPath $manifest)) { throw 'Missing Nexus identity manifest. Re-run Build.ps1.' }
+    $existing = @(Get-AppxPackage -Name $name | Where-Object Publisher -eq $publisher)
+    if ($existing.Count -gt 0) {
+        Write-Host 'Nexus identity is already registered. Restart Nexus to obtain notification permission.'
+        Write-Host 'If Nexus was moved, exit it, run this script with -Remove and register again.'
+        return
     }
+    
+    $makeappx = Find-SdkTool 'makeappx.exe'
+    $signtool = Find-SdkTool 'signtool.exe'
+    New-Item -ItemType Directory -Path $private -Force | Out-Null
+    $thumbFile = Join-Path $private 'certificate-thumbprint.txt'
+    $cert = $null
+    if (Test-Path -LiteralPath $thumbFile) {
+        $thumb = (Get-Content -LiteralPath $thumbFile -Raw).Trim()
+        if ($thumb -match '^[A-Fa-f0-9]{40}$') {
+            $cert = Get-Item "Cert:\CurrentUser\My\$thumb" -ErrorAction SilentlyContinue
+            if ($cert -and ($cert.Subject -ne $publisher -or -not $cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date))) { $cert = $null }
+        }
+    }
+    if (-not $cert) {
+        # Generate a dedicated local code-signing key. Never reuse the upstream
+        # PixelPerch certificate, export the private key, or trust a root CA.
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+        Set-Content -LiteralPath $thumbFile -Value $cert.Thumbprint -Encoding Ascii
+    }
+    $cer = Join-Path $private 'Nexus-public.cer'
+    Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
+    $package = Join-Path $private 'Nexus.msix'
+    Write-Host 'Packing Nexus notification identity...'
+    Invoke-Sdk $makeappx @('pack', '/o', '/nv', '/d', $source, '/p', $package)
+    Write-Host 'Signing the local identity package...'
+    Invoke-Sdk $signtool @('sign', '/fd', 'SHA256', '/s', 'My', '/sha1', $cert.Thumbprint, $package)
+    
+    # Try the per-user Trusted People store first; only elevate if the deployment
+    # service specifically reports an untrusted certificate. Never trust a root CA.
+    $thumbprint = $cert.Thumbprint
+    if (-not (Test-Path "Cert:\CurrentUser\TrustedPeople\$thumbprint")) {
+        Write-Host "Trusting the public Nexus leaf certificate for this user ($thumbprint)."
+        Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' | Out-Null
+    }
+    Write-Host 'Registering Nexus for the current Windows user...'
+    try {
+        Add-AppxPackage -Path $package -ExternalLocation $bundle -ErrorAction Stop
+    } catch {
+        $deploymentError = $_ | Out-String
+        if ($deploymentError -notmatch '800B0109|CERT_E_UNTRUSTEDROOT') { throw }
+        if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$thumbprint")) {
+            Write-Host "Deployment requires machine Trusted People. Approve only the locally generated Nexus public certificate ($thumbprint)."
+            $certutil = Join-Path $env:SystemRoot 'System32\certutil.exe'
+            $quoted = '-addstore TrustedPeople "' + $cer + '"'
+            $result = Start-Process -FilePath $certutil -ArgumentList $quoted -Verb RunAs -Wait -PassThru
+            if ($result.ExitCode -ne 0 -or -not (Test-Path "Cert:\LocalMachine\TrustedPeople\$thumbprint")) { throw 'The Nexus certificate was not trusted.' }
+        }
+        Add-AppxPackage -Path $package -ExternalLocation $bundle -ErrorAction Stop
+    }
+    if (-not (Get-AppxPackage -Name $name | Where-Object Publisher -eq $publisher)) { throw 'Nexus identity registration could not be verified.' }
+    Write-Host 'Nexus notification identity registered. Restart Nexus and allow Windows notification access.'
+    
 }
-if (-not $cert) {
-    # Generate a dedicated local code-signing key. Never reuse the upstream
-    # PixelPerch certificate, export the private key, or trust a root CA.
-    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $publisher -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
-    Set-Content -LiteralPath $thumbFile -Value $cert.Thumbprint -Encoding Ascii
+try {
+    try { Start-Transcript -Path $setupLog -Force | Out-Null; $transcript = $true } catch {}
+    Write-Host "Nexus notification setup ($bundle)"
+    Register-NexusIdentity
+    Write-Host 'Close and reopen Nexus, then open the Notifications tab to grant notification access.'
+} catch {
+    $failure = $_
+    $details = ($_ | Out-String)
+    Write-Host $details -ForegroundColor Red
+    if (-not $transcript) { Set-Content -LiteralPath $setupLog -Value $details }
+    Write-Host "Diagnostic log: $setupLog"
+} finally {
+    if ($transcript) { Stop-Transcript | Out-Null }
 }
-$cer = Join-Path $private 'Nexus-public.cer'
-Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
-$package = Join-Path $private 'Nexus.msix'
-Invoke-Sdk $makeappx @('pack', '/o', '/nv', '/d', $source, '/p', $package)
-Invoke-Sdk $signtool @('sign', '/fd', 'SHA256', '/s', 'My', '/sha1', $cert.Thumbprint, $package)
-
-# MSIX on some Windows builds requires the exact public leaf certificate in
-# LocalMachine\TrustedPeople. This is NOT a root trust or a signature bypass.
-if (-not (Test-Path "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)")) {
-    Write-Host "Windows must trust the locally generated Nexus signing certificate ($($cert.Thumbprint))."
-    Write-Host 'Approve the administrator prompt to add only this public certificate to Trusted People.'
-    $certutil = Join-Path $env:SystemRoot 'System32\certutil.exe'
-    $result = Start-Process -FilePath $certutil -ArgumentList "-addstore TrustedPeople `"$cer`"" -Verb RunAs -Wait -PassThru
-    if ($result.ExitCode -ne 0 -or -not (Test-Path "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)")) { throw 'The Nexus certificate was not trusted.' }
+if ($Interactive) {
+    [void](Read-Host 'Press Enter to close setup')
+    if ($failure) { exit 1 }
+    exit 0
 }
-Add-AppxPackage -Path $package -ExternalLocation $bundle
-if (-not (Get-AppxPackage -Name $name | Where-Object Publisher -eq $publisher)) { throw 'Nexus identity registration could not be verified.' }
-Write-Host 'Nexus notification identity registered. Restart Nexus and allow Windows notification access.'
+if ($failure) { throw $failure }

@@ -50,6 +50,51 @@ fn project(look: &Appearance, light_system: bool) -> Theme {
     }
 }
 
+/// Set the requested Black/OLED + purple look once when upgrading an existing
+/// profile. The settings file is shared by the GPUI roles; future edits to
+/// Appearance are never overwritten by the shell. Preserve the old TOML.
+pub(crate) fn prepare() -> Result<(), String> {
+    let dir = super::data_dir();
+    let marker = dir.join("unified-appearance-v1");
+    if marker.is_file() { return Ok(()); }
+    let folder = dir.join("explorer");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join("settings.toml");
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(s) => Some(s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut table: toml::Table = match &existing {
+        Some(text) => toml::from_str(text).map_err(|e| format!("Explorer settings not changed: {e}"))?,
+        None => {
+            toml::from_str("run_in_background = false\nname_index = false\ndock_enabled = false\ndock_bar_app_theme = true\ncatch_explorer_windows = false").map_err(|e| format!("{e}"))?
+        }
+    };
+    // Capture the user's current purple Windows/island accent when available.
+    // Fall back to the same purple family, not a random Windows default.
+    let purple = |c: &Rgba| c.2 > c.1 && c.0 > c.1 && c.2 > c.0;
+    let accent = super::accent::read().filter(purple)
+        .or_else(|| std::fs::read_to_string(super::config_path()).ok()
+            .and_then(|s| super::parse(&s).ok()).map(|c| c.active_theme().accent).filter(purple))
+        .unwrap_or(Rgba(0x8B, 0x4D, 0xFF, 255));
+    let hex = format!("#{:02X}{:02X}{:02X}", accent.0, accent.1, accent.2);
+    for (key, value) in [("theme", "black"), ("backdrop", "solid"), ("menu_material", "solid"), ("theme_folder", ""), ("accent_color", hex.as_str())] {
+        table.insert(key.into(), toml::Value::String(value.into()));
+    }
+    table.insert("windows_file_explorer_theme".into(), toml::Value::Boolean(false));
+    table.remove("tint");
+    table.remove("background_image");
+    if let Some(text) = existing {
+        let backup = folder.join("settings.before-unified-appearance.toml");
+        if !backup.exists() { std::fs::write(backup, text).map_err(|e| e.to_string())?; }
+    }
+    let new = toml::to_string(&table).map_err(|e| e.to_string())?;
+    let tmp = folder.join("nexus-appearance-migration.tmp");
+    std::fs::write(&tmp, new).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string())?;
+    std::fs::write(marker, "1").map_err(|e| e.to_string())
+}
+
 pub(super) fn apply(cfg: &mut Config) {
     let path = super::data_dir().join("explorer").join("settings.toml");
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
