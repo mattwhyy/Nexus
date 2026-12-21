@@ -87,25 +87,17 @@ fn delay_load() {
 
 #[cfg(windows)]
 fn nexus_resources(out: &std::path::Path, dir: &std::path::Path) {
-    // Exactly one PE manifest, primary icon, and version resource. GPUI's
-    // DirectLook mode still needs resource 2 for its distinct tray icon.
+    // gpui_platform_windows already embeds RT_MANIFEST #1 (PerMonitorV2,
+    // Common Controls v6, asInvoker and SegmentHeap). Adding another here
+    // causes CVT1100 / LNK1123. Nexus supplies only the icons and version.
     let native = dir.join("../../../PixelPerch/res");
-    let manifest = native.join("app.manifest");
     let icon = native.join("pixelperch.ico");
     let directlook = dir.join("assets/directlook.ico");
-    for file in [&manifest, &icon, &directlook] {
+    for file in [&icon, &directlook] {
         println!("cargo:rerun-if-changed={}", file.display());
     }
-    let text = std::fs::read_to_string(&manifest).expect("read native manifest");
-    let manifest_text = text.lines()
-        .filter(|line| !line.trim_start().starts_with("<msix "))
-        .collect::<Vec<_>>().join("\n")
-        .replace("PixelPerch.Personal", "Nexus.Personal");
-    let manifest_out = out.join("nexus.manifest");
-    std::fs::write(&manifest_out, manifest_text).expect("write Nexus manifest");
     let resource_path = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
-    let rc = format!(r#"1 24 "{}"
-1 ICON "{}"
+    let rc = format!(r#"1 ICON "{}"
 2 ICON "{}"
 1 VERSIONINFO
 FILEVERSION 0,1,0,0
@@ -130,11 +122,11 @@ BEGIN
     VALUE "Translation", 0x0409, 0x04B0
   END
 END
-"#, resource_path(&manifest_out), resource_path(&icon), resource_path(&directlook));
+"#, resource_path(&icon), resource_path(&directlook));
     let rc_path = out.join("nexus.rc");
     std::fs::write(&rc_path, rc).expect("write Nexus resource script");
     embed_resource::compile_for(&rc_path, ["nexus"], embed_resource::NONE)
-        .manifest_required().expect("embed Nexus resources");
+        .manifest_optional().expect("embed Nexus resources");
 }
 
 fn main() {
