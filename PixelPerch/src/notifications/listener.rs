@@ -62,12 +62,16 @@ impl Listener {
     pub fn start(tx: EventSender) -> Listener {
         let (cmd, rx) = channel();
         let refresh = cmd.clone();
+        // Windows requires RequestAccessAsync on the UI thread. Start the
+        // operation here, then wait for its result on the worker.
+        let access = UserNotificationListener::Current().and_then(|l| l.RequestAccessAsync());
         let spawned = std::thread::Builder::new().name("notifications".into()).spawn(move || {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            if let Err(e) = run(&tx, &rx, refresh) {
+            if let Err(e) = access.and_then(|a| a.join()).and_then(|status| run(&tx, &rx, refresh, status)) {
                 log::debug(&format!("notifications listener stopped: {e}"));
+                tx.send(AppEvent::NotificationAccess(false));
             }
         });
         if let Err(e) = spawned {
@@ -95,9 +99,8 @@ impl Drop for Listener {
     }
 }
 
-fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>) -> windows::core::Result<()> {
+fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>, status: UserNotificationListenerAccessStatus) -> windows::core::Result<()> {
     let l = UserNotificationListener::Current()?;
-    let status = l.RequestAccessAsync()?.join()?;
     if status != UserNotificationListenerAccessStatus::Allowed {
         tx.send(AppEvent::NotificationAccess(false));
         return Ok(());

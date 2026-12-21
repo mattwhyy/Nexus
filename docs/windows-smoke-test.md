@@ -60,3 +60,9 @@ This checklist describes expected results, not verified results. This branch has
 - Open Island & taskbar, check the shell general, geometry, taskbar, tabs, music and clipboard pages. Change a toggle, choice, numeric stepper and panel selection. Confirm the shell updates without restarting. Search for a shell setting. Use the advanced native editor for calendar feeds or other specialized rows.
 - Open General > Task Manager, change chart animations to Power saving or Off, close Task Manager and reopen it. The saved mode should be used unless the environment explicitly overrides it. Test all standard Explorer settings as well.
 - These changes have not been built or GUI-tested yet.
+
+## Notification identity and startup
+
+- Rebuild and confirm that the SDK manifest tool updated the executable. Launch normally without registering identity, then open the Notifications tab and use Set up. Accept the exact locally generated certificate only if desired. Restart Nexus and allow Windows notification access. Verify `Get-AppxPackage -Name Nexus.Personal` and that no upstream package is needed.
+- Send a normal notification; verify the island receives it. Disable only that application's Windows banners and enable the Nexus without-banners switch. Verify new notifications still reach the notification center and island. Do not disable global notifications. Rebuild and verify the identity survives. Test removing and re-registering the package with Nexus exited.
+- Enable Start with Windows and check `Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name Nexus`. Sign out and in to verify shell and watchdog start once. Turn the option off to verify the entry is removed.

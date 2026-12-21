@@ -64,4 +64,12 @@ catch_explorer_windows = false
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\nexus-task\LICENSE') -Destination (Join-Path $bundle 'LICENSE-HyperTask')
 New-Item -ItemType Directory -Path (Join-Path $data 'task-manager') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\rf-app\assets\fonts\InalSans-OFL.txt') -Destination (Join-Path $bundle 'LICENSE-InalSans.txt')
+# Package identity is optional to register, but the EXE must advertise it
+# on every rebuild. mt updates the existing GPUI manifest in place.
+$identity = Join-Path $bundle 'identity'
+New-Item -ItemType Directory -Path $identity -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Nexus.AppxManifest.xml') -Destination (Join-Path $identity 'AppxManifest.xml') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\package\content\Assets') -Destination $identity -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Nexus-Identity.ps1') -Destination (Join-Path $bundle 'Nexus-Identity.ps1') -Force
+& (Join-Path $bundle 'Nexus-Identity.ps1') -EmbedOnly
 Write-Output $bundle

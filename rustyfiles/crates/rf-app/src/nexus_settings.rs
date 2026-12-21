@@ -80,6 +80,20 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     let Some(page) = pages.get(index as usize) else { return out };
     let icon = crate::settings_nav::info(crate::settings_nav::Sub::NexusShell(index)).icon;
     let mut advanced = false;
+    if index == 10 {
+        out.push(card(p, L::Settings, "Notification access",
+            Some("Open the island's Notifications tab and select Set up. Windows must grant access to the locally signed Nexus identity. Restart Nexus after registration."),
+            button("nexus-notification-privacy", p, "Windows privacy", |_, cx| {
+                let result = std::process::Command::new("explorer.exe").arg("ms-settings:privacy-notifications").spawn().map(|_| ()).map_err(|e| e.to_string());
+                report(result, cx);
+            })));
+        out.push(card(p, L::Settings, "Island-only banners",
+            Some("In Windows notification settings, disable banners for each app but keep its notifications and notification center enabled. Then turn on the island's Pop up when Windows' banners are off."),
+            button("nexus-notification-windows", p, "Windows notifications", |_, cx| {
+                let result = std::process::Command::new("explorer.exe").arg("ms-settings:notifications").spawn().map(|_| ()).map_err(|e| e.to_string());
+                report(result, cx);
+            })));
+    }
     for (i, row) in page.rows.iter().enumerate() {
         let id = format!("nexus-shell-{index}-{i}");
         let desc = (!row.desc.is_empty()).then_some(row.desc);

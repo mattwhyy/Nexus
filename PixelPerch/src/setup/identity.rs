@@ -182,6 +182,28 @@ fn add(dir: &Path) -> Result<()> {
 /// Gives the exe in `dir` its identity; it counts from its next start on.
 /// `ask`: an administrator may be asked for.
 pub fn register(dir: &Path, ask: bool) -> Outcome {
+    if cfg!(feature = "nexus") {
+        // Never install or trust the upstream PixelPerch package. The
+        // locally built sparse identity has its own publisher and app name.
+        if !ask { return Outcome::Declined; }
+        let script = dir.join("Nexus-Identity.ps1");
+        if !script.is_file() {
+            return Outcome::Failed("Build Nexus again to install its notification setup script".into());
+        }
+        let Some(powershell) = std::env::var_os("SystemRoot").map(|p| std::path::PathBuf::from(p).join(r"System32\WindowsPowerShell\v1.0\powershell.exe")) else {
+            return Outcome::Failed("Windows PowerShell was not found".into());
+        };
+        return match std::process::Command::new(powershell)
+            .args(["-NoProfile", "-File"]).arg(&script).output() {
+            Ok(out) if out.status.success() => Outcome::Done,
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr);
+                log::debug(&format!("Nexus notification setup: {err}"));
+                Outcome::Failed(format!("Nexus identity setup failed. Run Nexus-Identity.ps1 in PowerShell for details. {err}"))
+            }
+            Err(e) => Outcome::Failed(e.to_string()),
+        };
+    }
     if crate::store::STORE || registered().iter().any(|p| is_current(p, dir)) {
         return Outcome::Done;
     }
