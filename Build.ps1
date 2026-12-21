@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 Push-Location (Join-Path $PSScriptRoot 'PixelPerch')
 try {
-    cargo build --release --locked
+    cargo build --release --locked --target-dir target
     if ($LASTEXITCODE -ne 0) { throw 'PixelPerch build failed.' }
 } finally {
     Pop-Location
@@ -10,7 +10,7 @@ try {
 
 Push-Location (Join-Path $PSScriptRoot 'rustyfiles')
 try {
-    cargo build --profile fast --locked -p rf-app --bin rustyfiles
+    cargo build --profile fast --locked -p rf-app --bin rustyfiles --target-dir target
     if ($LASTEXITCODE -ne 0) { throw 'rustyfiles menu-host build failed.' }
 } finally {
     Pop-Location
@@ -26,7 +26,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\LICENSE') -Destinati
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\LICENSE') -Destination (Join-Path $bundle 'LICENSE-rustyfiles')
 
 if (-not (Test-Path -LiteralPath $config)) {
-    @'
+    $initial = @'
 [general]
 start_with_windows = false
 updates = false
@@ -37,7 +37,8 @@ rustyfiles = true
 
 [preview]
 enabled = false
-'@ | Set-Content -LiteralPath $config -Encoding utf8
+'@
+    [IO.File]::WriteAllText($config, $initial + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 }
 
 Write-Output $bundle
