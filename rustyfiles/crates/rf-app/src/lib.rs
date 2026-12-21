@@ -681,7 +681,20 @@ fn open_main_window_handle(
         app_id: Some(installer::window_app_id().into()),
         ..TitleBar::window_options()
     };
-    match crate::look::window::open_root_window_now(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
+    match crate::look::window::open_root_window_now(options, cx, move |window, cx| {
+        // Only main file browser windows are part of the File Explorer
+        // group. Shared menus and the task manager are separate roles.
+        #[cfg(windows)]
+        if crate::is_nexus_explorer() {
+            use windows::Win32::Foundation::{HANDLE, HWND};
+            use windows::Win32::UI::WindowsAndMessaging::SetPropW;
+            let hwnd = crate::look::window::hwnd_of(window);
+            if hwnd != 0 {
+                unsafe { let _ = SetPropW(HWND(hwnd as *mut _), windows::core::w!("Nexus.ExplorerWindow"), Some(HANDLE(1usize as *mut _))); }
+            }
+        }
+        cx.new(|cx| Workspace::new(start, ipc, window, cx))
+    }) {
         Ok((handle, ws)) => {
             // (the first main window after an update opens the "What's new" tab; a window of a picker or a side process never comes here)
             whats_new::offer(cx);

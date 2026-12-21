@@ -220,7 +220,9 @@ pub fn icon_pixels(source: &str, px: i32) -> Result<(u32, u32, Vec<u8>)> {
     let own = std::env::current_exe().map(|p| p.to_string_lossy().eq_ignore_ascii_case(source)).unwrap_or(false);
     let side = px.max(1) as u32;
     let wic: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
-    let (w, h, buf) = if own { own_icon(&wic, px)? } else { shell_pixels(&wic, source, px, SIIGBF_ICONONLY)? };
+    let (w, h, buf) = if super::pins::is_explorer_pin(source) { resource_icon(&wic, px, 3)? }
+        else if own { resource_icon(&wic, px, 1)? }
+        else { shell_pixels(&wic, source, px, SIIGBF_ICONONLY)? };
     resized(&wic, (w, h, buf), side)
 }
 
@@ -277,9 +279,9 @@ pub fn thumbnail_pixels(path: &str, px: i32) -> Result<(u32, u32, Vec<u8>)> {
 }
 
 /// Our own program's icon, as premultiplied pixels.
-fn own_icon(wic: &IWICImagingFactory, px: i32) -> Result<(u32, u32, Vec<u8>)> {
+fn resource_icon(wic: &IWICImagingFactory, px: i32, id: usize) -> Result<(u32, u32, Vec<u8>)> {
     unsafe {
-        let h = LoadImageW(Some(GetModuleHandleW(None)?.into()), PCWSTR(1 as _), IMAGE_ICON, px, px, LR_DEFAULTCOLOR)?;
+        let h = LoadImageW(Some(GetModuleHandleW(None)?.into()), PCWSTR(id as _), IMAGE_ICON, px, px, LR_DEFAULTCOLOR)?;
         let icon = HICON(h.0);
         let bmp = wic.CreateBitmapFromHICON(icon);
         let _ = DestroyIcon(icon);

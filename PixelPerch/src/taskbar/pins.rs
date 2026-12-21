@@ -204,6 +204,7 @@ pub fn windows_pin_of(windows: &[Option<String>], entry: &str, same: impl Fn(&st
 /// command on Windows' pin of that app. False when Windows has no such
 /// pin, or refused.
 pub fn unpin_from_windows(entry: &str) -> bool {
+    if is_explorer_pin(entry) { return false; }
     let Some(blob) = read_favorites() else { return false };
     let lists = parse_favorites(&blob);
     let entries: Vec<Option<String>> = lists.iter().map(|l| item_entry(l)).collect();
@@ -232,6 +233,7 @@ pub fn same_app(a: &str, b: &str) -> bool {
     if a.eq_ignore_ascii_case(b) {
         return true;
     }
+    if is_explorer_pin(a) || is_explorer_pin(b) { return false; }
     let (x, y) = (keys_for(a), keys_for(b));
     let eq = |p: &Option<String>, q: &Option<String>| matches!((p, q), (Some(p), Some(q)) if !p.is_empty() && p.eq_ignore_ascii_case(q));
     eq(&x.aumid, &y.aumid) || eq(&x.exe, &y.exe)
@@ -290,7 +292,22 @@ fn link_keys(path: &str) -> PinKeys {
 }
 
 /// What identifies a pin's windows.
+/// The built-in role is a stable config entry, independent of the exe's path.
+pub const EXPLORER_PIN: &str = "nexus:explorer";
+pub const EXPLORER_ID: &str = "Nexus.Explorer";
+
+pub fn is_explorer_pin(entry: &str) -> bool {
+    cfg!(feature = "nexus") && entry.eq_ignore_ascii_case(EXPLORER_PIN)
+}
+
+pub fn is_explorer_id(id: &str) -> bool {
+    cfg!(feature = "nexus") && id.eq_ignore_ascii_case(EXPLORER_ID)
+}
+
 pub fn keys_for(entry: &str) -> PinKeys {
+    if is_explorer_pin(entry) {
+        return PinKeys { aumid: Some(EXPLORER_ID.into()), exe: None };
+    }
     match pin_target(entry) {
         PinTarget::App(id) if id.starts_with('{') => PinKeys { aumid: None, exe: Some(expand_known_folder(&id, known_folder)) },
         PinTarget::App(id) => PinKeys { aumid: Some(id), exe: None },
@@ -386,6 +403,7 @@ fn current_path(p: &str) -> String {
 
 /// Opens a pin (or a new window of an app). False when it couldn't.
 pub fn launch(entry: &str) -> bool {
+    if is_explorer_pin(entry) { return crate::controls::rustyfiles::open(&[]); }
     let ok = match pin_target(entry) {
         PinTarget::App(id) => launch_app(&id),
         PinTarget::Path(p) => !p.chars().any(char::is_control) && invoke_item(&current_path(&p)),
@@ -399,6 +417,7 @@ pub fn launch(entry: &str) -> bool {
 /// The pin entry for a running window's app: its app id when it has a
 /// sound one, else its program.
 pub fn entry_for_window(w: &TaskWindow) -> String {
+    if w.aumid.as_deref().is_some_and(is_explorer_id) { return EXPLORER_PIN.into(); }
     match w.aumid.as_deref() {
         Some(id) if valid_app_id(id) => format!("{APPS_FOLDER_SHELL}{id}"),
         _ => w.exe.clone(),

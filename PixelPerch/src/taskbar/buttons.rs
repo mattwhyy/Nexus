@@ -260,6 +260,7 @@ fn uses_window_icon(program_has_icon: bool, named: bool, custom: bool) -> bool {
 /// What opens a running window's app: a packaged app or a browser's web app
 /// (#54) by its id, else its program.
 fn window_launch(w: &TaskWindow) -> Option<String> {
+    if w.aumid.as_deref().is_some_and(pins::is_explorer_id) { return Some(pins::EXPLORER_PIN.into()); }
     match w.aumid.as_deref() {
         Some(id) if id.contains('!') || tasks::is_web_app(id) => Some(pins::entry_for_window(w)),
         _ if !w.exe.is_empty() => Some(w.exe.clone()),
@@ -459,6 +460,7 @@ impl Host {
 
     /// Where an app's icon can come from, best first.
     fn icon_sources(&self, g: &Group) -> Vec<String> {
+        if pins::is_explorer_id(&g.key) { return vec![pins::EXPLORER_PIN.into()]; }
         let own = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         match self.first_window(g) {
             Some(w) => {
@@ -485,6 +487,7 @@ impl Host {
     /// The app's name as Start shows it, else its window's title, else its
     /// program's.
     fn group_name(&self, g: &Group) -> String {
+        if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
         let shell = self
             .pin_entry(g)
             .into_iter()
@@ -501,6 +504,7 @@ impl Host {
     /// The application's own display name for the menu's launch row (never a
     /// document or channel window title).
     fn app_menu_name(&self, g: &Group) -> String {
+        if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
         let shell = self
             .pin_entry(g)
             .into_iter()
@@ -541,6 +545,7 @@ impl Host {
     pub(super) fn launch_group(&self, g: &Group) {
         let Some(e) = self.launch_entry(g) else { return };
         if !pins::launch(&e)
+            && !pins::is_explorer_pin(&e)
             && let Some(w) = self.first_window(g)
             && !w.exe.is_empty()
             && w.exe != e
@@ -554,7 +559,8 @@ impl Host {
     pub(super) fn task_menu(&mut self, i: usize, g: usize) {
         let Some(group) = self.bar_groups(i).get(g).cloned() else { return };
         let key = group.key.clone();
-        let jl = jumplist::load_for_group(self.first_window(&group), self.pin_entry(&group).as_deref());
+        let jl = if pins::is_explorer_id(&group.key) { jumplist::JumpList::default() }
+            else { jumplist::load_for_group(self.first_window(&group), self.pin_entry(&group).as_deref()) };
         // The icons have their own time: a slow list doesn't take it.
         let deadline = std::time::Instant::now() + jumplist::LOAD_BUDGET;
         let anchor = self.bars[i].part_on_screen(BarHit::Task(g));

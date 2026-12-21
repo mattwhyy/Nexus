@@ -28,6 +28,19 @@ pub mod nexus_settings {
     pub use crate::config::{Config, parse_live};
     pub use crate::settings::edit::{save_key, save_keys, toml_array, toml_string};
     pub use crate::settings::model::{Control, Page, pages, slider_toml, toggle_panel, languages};
+    pub fn explorer_pinned(cfg: &Config) -> bool {
+        cfg.taskbar.pinned.as_ref().is_none_or(|list| list.iter().any(|e| crate::taskbar::pins::is_explorer_pin(e)))
+    }
+    pub fn set_explorer_pinned(on: bool) -> std::result::Result<(), String> {
+        let cfg = read()?;
+        let mut entries = cfg.taskbar.pinned.unwrap_or_else(crate::taskbar::pins::import_windows_pins);
+        if on {
+            entries = crate::taskbar::pins::pinned_with(&entries, crate::taskbar::pins::EXPLORER_PIN);
+        } else {
+            entries.retain(|e| !crate::taskbar::pins::is_explorer_pin(e));
+        }
+        save_key("taskbar", "pinned", &toml_array(&entries)).map(|_| ())
+    }
     pub fn read() -> std::result::Result<Config, String> {
         let text = std::fs::read_to_string(crate::config::config_path()).map_err(|e| e.to_string())?;
         parse_live(&text).map_err(|e| e.to_string())

@@ -982,7 +982,11 @@ impl Host {
         use crate::settings::edit::{save_key, toml_array};
         let windows = pins::import_windows_pins();
         let entries = match &self.cfg.pinned {
-            None => windows.clone(),
+            None => {
+                let mut entries = windows.clone();
+                if cfg!(feature = "nexus") { entries = pins::pinned_with(&entries, pins::EXPLORER_PIN); }
+                entries
+            },
             Some(list) => {
                 let seen = self.cfg.windows_pins.as_deref().unwrap_or(list);
                 // Only against what Windows really had, and not on an empty

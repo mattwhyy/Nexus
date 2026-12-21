@@ -79,6 +79,12 @@ fn pin_of(w: &TaskWindow, pins: &[PinKeys]) -> Option<usize> {
 
 pub fn matches_pin(w: &TaskWindow, p: &PinKeys) -> bool {
     let by_id = matches!((p.aumid.as_deref(), w.aumid.as_deref()), (Some(a), Some(b)) if same(a, b));
+    // Never let a generic Nexus.exe pin absorb its Explorer role (or vice
+    // versa): the same binary also hosts Settings, menus and Task Manager.
+    if w.aumid.as_deref().is_some_and(super::pins::is_explorer_id)
+        || p.aumid.as_deref().is_some_and(super::pins::is_explorer_id) {
+        return by_id;
+    }
     // A browser's installed web app runs from the browser's program but is
     // an app of its own (#54): only its id joins it to a pin.
     let web_app = w.aumid.as_deref().is_some_and(is_web_app);

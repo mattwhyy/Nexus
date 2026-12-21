@@ -80,6 +80,12 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     let Some(page) = pages.get(index as usize) else { return out };
     let icon = crate::settings_nav::info(crate::settings_nav::Sub::NexusShell(index)).icon;
     let mut advanced = false;
+    if index == 4 {
+        let on = native::explorer_pinned(&cfg);
+        out.push(card(p, L::Folder, "Pin File Explorer",
+            Some("Keep the built-in Nexus File Explorer on your taskbar even when all its windows are closed."),
+            switch("nexus-pin-explorer", p, on, move |_, cx| report(native::set_explorer_pinned(!on), cx))));
+    }
     if index == 10 {
         out.push(card(p, L::Settings, "Notification access",
             Some("Open the island's Notifications tab and select Set up. Windows must grant access to the locally signed Nexus identity. Restart Nexus after registration."),
