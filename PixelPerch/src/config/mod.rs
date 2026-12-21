@@ -124,11 +124,13 @@ pub struct General {
     /// Themes that don't choose an accent of their own use Windows' accent
     /// colour, and follow it when it changes. Off: the usual cyan.
     pub windows_accent: bool,
+    /// Follow the Nexus Explorer appearance instead of a local island theme.
+    pub shared_appearance: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_with_windows: true, updates: true, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false }
+        Self { start_with_windows: true, updates: true, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false, shared_appearance: false }
     }
 }
 
@@ -1211,4 +1213,19 @@ dodge = \"off\"").unwrap().island.dodge, Dodge::Off);
         let c = parse("theme=\"nope\"").unwrap();
         assert_eq!(c.active_theme().backdrop, Backdrop::Glass);
     }
+}
+
+// The Explorer settings file is the single writer for shared appearance.
+// The shell reads it only; its own custom theme is preserved in config.toml.
+#[cfg(feature = "nexus")]
+mod nexus_appearance;
+
+pub fn parse_live(text: &str) -> Result<Config, ConfigError> {
+    #[allow(unused_mut)]
+    let mut cfg = parse(text)?;
+    #[cfg(feature = "nexus")]
+    if cfg.general.shared_appearance {
+        nexus_appearance::apply(&mut cfg);
+    }
+    Ok(cfg)
 }

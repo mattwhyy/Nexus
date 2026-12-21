@@ -33,3 +33,9 @@ This checklist describes expected results, not verified results. This branch has
 - Restart Task Manager as administrator via its own button and confirm the elevated process still has the `--nexus-task-manager` role. Declining UAC must leave the original window open.
 - Close the window and confirm its process and collector exit. The original HyperTask shortcut and Windows IFEO replacement must remain untouched. Existing legacy add-on files are deliberately not deleted.
 - Check the task-manager crate with `cargo test -p nexus-task` from the rustyfiles directory. Verify `data/task-manager` is private to Nexus and the task manager follows Explorer appearance changes.
+
+## Shared appearance
+
+- Open Nexus Settings > General, use Explorer settings, Appearance and Task Manager buttons. Change Explorer's theme and accent while the shell and Task Manager are open. Check light/dark/black, system appearance, solid versus glass and accent; the shell maps the colours rather than copying all GPUI theme tokens.
+- Existing profiles can enable Shared appearance on the native Appearance page; new profiles enable it automatically. Select a local island swatch to opt out. Confirm the original local custom themes are retained and Explorer's settings are not written by the shell.
+- Temporarily damage Explorer settings.toml while the shell is open; the shell should keep the last valid shared appearance until a valid file is saved.

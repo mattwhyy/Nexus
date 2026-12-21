@@ -14,6 +14,10 @@ Use the x64 Windows MSVC Rust toolchain, Visual Studio C++ build tools and Windo
 4. Optionally copy the old PixelPerch config.toml into dist\Nexus\data (keep startup and updates off and taskbar.rustyfiles on). Do not copy the full rustyfiles profile; the new Explorer has its own profile.
 5. Launch `Nexus.exe --nexus-task-manager` or use the taskbar/system menu's Task Manager action. No HyperTask installation or download is required.
 
+## Settings and appearance
+
+Open Nexus Settings from the island or taskbar (or run Nexus.exe --settings). Its General page links to Explorer settings, the shared Appearance page, and Task Manager. New profiles follow Explorer's theme and accent by default; existing shell profiles can enable Shared appearance under Appearance. Choosing a local island swatch opts out. Explorer owns the shared appearance file, and the native shell watches the private Explorer directory for changes; Task Manager already follows that same file. Each renderer maps the basic light/dark/black mode, solid versus glass and accent to its own palette. Custom Explorer theme packs, typography and module-specific settings are still separate; this is a shared appearance policy and settings hub, not a fully merged settings window.
+
 ## Runtime architecture
 
 - `Nexus.exe` (no arguments): native island and taskbar; `--watchdog <pid>` starts an independent crash-recovery process of the same executable.
@@ -26,6 +30,6 @@ Windows integration settings, remaining upstream labels and special helper route
 
 ## Development
 
-Next: compile and verify the unified executable on Windows, commit the resolved workspace lockfile, audit remaining helper routes, unify settings/appearance and optimize background services. The original source modules remain in their directories; `rustyfiles/Cargo.toml` is the canonical build workspace.
+Next: compile and verify the unified executable on Windows, commit the resolved workspace lockfile, audit remaining helper routes, finish the settings UI consolidation and optimize background services. The original source modules remain in their directories; `rustyfiles/Cargo.toml` is the canonical build workspace.
 
 Original project MIT licenses: PixelPerch/LICENSE, rustyfiles/LICENSE and rustyfiles/crates/nexus-task/LICENSE. HyperTask source provenance is recorded in rustyfiles/crates/nexus-task/UPSTREAM.md. The Nexus mark is a white geometric N on black.

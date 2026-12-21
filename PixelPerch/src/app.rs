@@ -463,6 +463,15 @@ impl App {
         crate::music::session::set_player(&cfg.music.player);
         let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx);
         config::watch::spawn(config::data_dir(), tx.clone());
+        #[cfg(feature = "nexus")]
+        {
+            // Non-recursive notification on the private Explorer directory,
+            // not a poller or a recursive watch on its thumbnail caches.
+            let dir = config::data_dir().join("explorer");
+            if std::fs::create_dir_all(&dir).is_ok() {
+                config::watch::spawn(dir, tx.clone());
+            }
+        }
         let mut app = App {
             cfg: ConfigHolder { current: cfg },
             config_text: read_config_text(),
@@ -1563,22 +1572,36 @@ impl App {
     /// Re-reads config.toml; on a parse error the last good config stays.
     fn reload_config(&mut self) {
         let text = read_config_text();
-        if text == self.config_text {
+        let same_text = text == self.config_text;
+        if same_text && !self.cfg.current.general.shared_appearance {
             return;
         }
         self.config_text = text;
-        if let Err(e) = self.cfg.reload(&self.config_text) {
-            self.on_event(AppEvent::ConfigError(e));
+        let next = match config::parse_live(&self.config_text) {
+            Ok(next) => next,
+            Err(e) => {
+                if !same_text { self.on_event(AppEvent::ConfigError(e)); }
+                return;
+            }
+        };
+        if same_text && next == self.cfg.current {
             return;
         }
+        self.cfg.current = next;
+        crate::settings::window::reread();
         self.apply_config();
         self.apply_autostart();
         self.look_at_wallpaper(false);
     }
 
+    fn reload_live_config(&mut self) -> Result<(), config::ConfigError> {
+        self.cfg.current = config::parse_live(&self.config_text)?;
+        Ok(())
+    }
+
     /// The desktop's picture has other colours: the config means them now.
     fn on_wallpaper_colours(&mut self) {
-        if self.cfg.reload(&self.config_text).is_ok() && self.cfg.current.theme == config::WALLPAPER_THEME {
+        if self.reload_live_config().is_ok() && self.cfg.current.theme == config::WALLPAPER_THEME {
             self.apply_config();
         }
         crate::settings::window::reread();
@@ -1590,7 +1613,7 @@ impl App {
         if !self.cfg.current.general.windows_accent || !config::accent::set(config::accent::read()) {
             return;
         }
-        if self.cfg.reload(&self.config_text).is_ok() {
+        if self.reload_live_config().is_ok() {
             self.apply_config();
             self.redraw();
         }
@@ -1969,6 +1992,7 @@ impl App {
                 self.set_island_theme();
                 // The colours changed (the accent too): look again in a moment.
                 if colours_changed(lparam) {
+                    if self.cfg.current.general.shared_appearance { self.reload_config(); }
                     if self.cfg.current.general.windows_accent {
                         unsafe {
                             SetTimer(Some(self.hwnd()), TIMER_ACCENT, ACCENT_WAIT_MS, None);
@@ -2552,7 +2576,7 @@ fn colours_changed(lparam: LPARAM) -> bool {
 
 /// Loads config at startup; on error returns defaults plus the error.
 pub fn load_startup_config() -> (Config, Option<config::ConfigError>) {
-    match config::parse(&read_config_text()) {
+    match config::parse_live(&read_config_text()) {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(e)),
     }

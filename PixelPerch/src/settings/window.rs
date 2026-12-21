@@ -106,6 +106,9 @@ enum Hit {
     Unskip(String),
     OpenData,
     OpenConfig,
+    ExplorerSettings,
+    SharedAppearance,
+    TaskManager,
     Project,
     Support,
     CheckUpdate,
@@ -214,7 +217,7 @@ fn create(dev: &RenderDevice) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP,
             CLASS,
-            &HSTRING::from(tr("PixelPerch Settings")),
+            &HSTRING::from(if cfg!(feature = "nexus") { "Nexus Settings" } else { tr("PixelPerch Settings") }),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -569,7 +572,15 @@ impl Win {
                 self.start_slide("panels", name, on);
                 self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
             }
-            Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
+            Hit::Theme(name) => {
+                if name != "nexus-shared" {
+                    // Choosing a local swatch opts out without losing the previous theme.
+                    if self.view.cfg.general.shared_appearance {
+                        self.write("general", "shared_appearance", "false");
+                    }
+                    self.write("", "theme", &toml_string(&name));
+                }
+            }
             Hit::Language(code) => self.write("general", "language", &toml_string(code)),
             Hit::Unmute(app) => {
                 let list: Vec<String> = self.view.cfg.notifications.muted_apps.iter().filter(|a| **a != app).cloned().collect();
@@ -581,6 +592,9 @@ impl Win {
             }
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
+            Hit::ExplorerSettings => { crate::controls::rustyfiles::open(&["--settings=general"]); }
+            Hit::SharedAppearance => { crate::controls::rustyfiles::open(&["--settings=appearance"]); }
+            Hit::TaskManager => { crate::controls::rustyfiles::task_manager(); }
             Hit::Project => shell_open(crate::update::PAGE),
             Hit::Support => shell_open(crate::update::SPONSOR),
             Hit::CheckUpdate => crate::update::check_now(),
@@ -678,7 +692,7 @@ impl Win {
     /// The title bar, in the current language.
     fn retitle(&self) {
         unsafe {
-            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(tr("PixelPerch Settings")));
+            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(if cfg!(feature = "nexus") { "Nexus Settings" } else { tr("PixelPerch Settings") }));
         }
     }
 
@@ -882,6 +896,8 @@ impl View {
                 self.draw_chips(p, r, &self.cfg.clipboard.skip_apps, hint, Hit::Unskip, hits);
             }
             Control::DataFolder => draw_data(p, &self.ptr, r, hits),
+            Control::NexusModules => draw_buttons(p, &self.ptr, r.x + INSET, r.y + 68.0,
+                [("Explorer settings", Hit::ExplorerSettings), ("Appearance", Hit::SharedAppearance), ("Task Manager", Hit::TaskManager)], hits),
             Control::Updates => draw_updates(p, &self.ptr, r, &crate::update::status(), hits),
             Control::Language => self.draw_languages(p, r, hits),
             Control::Calendars => {
@@ -1042,7 +1058,7 @@ fn draw_brand(p: &mut Painter) {
     p.round_rect(RectF { x: 20.0, y: 32.0, w: 26.0, h: 10.0 }, 5.0, Rgba(0, 0, 0, 0xFF));
     p.circle(41.0, 37.0, 2.0, accent);
     let title = TextStyle { size: 14.0, weight: 600, color: WHITE, ..TextStyle::default() };
-    p.text("PixelPerch", RectF { x: 56.0, y: 22.0, w: 160.0, h: 20.0 }, &title);
+    p.text(if cfg!(feature = "nexus") { "Nexus" } else { "PixelPerch" }, RectF { x: 56.0, y: 22.0, w: 160.0, h: 20.0 }, &title);
     let sub = TextStyle { size: 12.0, color: faint(0xA8), ..TextStyle::default() };
     p.text(tr("Settings"), RectF { x: 56.0, y: 41.0, w: 160.0, h: 16.0 }, &sub);
 }
@@ -1108,6 +1124,7 @@ fn row_height(r: &Row, w: f32, cfg: &Config) -> f32 {
         Control::Player => apps::player_height(cfg, w),
         Control::Muted | Control::Skipped => 100.0,
         Control::DataFolder => 150.0,
+        Control::NexusModules => 112.0,
         Control::Updates => 112.0,
         Control::Calendars => calendars::height(feeds::feeds().len()),
         Control::Language => language_height(w),
@@ -1205,7 +1222,7 @@ fn capitalise(s: &str) -> String {
 
 fn read_config() -> Config {
     let text = std::fs::read_to_string(config::config_path()).unwrap_or_default();
-    config::parse(&text).unwrap_or_default()
+    config::parse_live(&text).unwrap_or_default()
 }
 
 fn shell_open(path: &str) {

@@ -39,6 +39,8 @@ pub enum Control {
     Muted,
     /// Data folder path and buttons.
     DataFolder,
+    /// Links to the other Nexus settings surfaces.
+    NexusModules,
     /// The version, whether there is a newer one, and a button.
     Updates,
     /// Calendars followed by their link, and how to add one.
@@ -82,6 +84,7 @@ impl Control {
                 | Control::Muted
                 | Control::Skipped
                 | Control::DataFolder
+                | Control::NexusModules
                 | Control::Updates
                 | Control::Calendars
                 | Control::Language
@@ -134,7 +137,8 @@ fn slider(table: &'static str, key: &'static str, min: f32, max: f32, step: f32,
 }
 
 pub fn pages() -> Vec<Page> {
-    vec![
+    #[allow(unused_mut)]
+    let mut pages = vec![
         Page {
             title: k!("General"),
             glyph: '\u{E713}',
@@ -567,7 +571,17 @@ pub fn pages() -> Vec<Page> {
             ],
         },
         Page { title: k!("Data & about"), glyph: '\u{E946}', subtitle: k!("Where things are kept, and the version"), colour: Rgba(0xA0, 0x71, 0x4F, 0xFF), rows: vec![row(k!("Data folder"), k!("Settings and clipboard history live here"), Control::DataFolder), row(k!("Updates"), "", Control::Updates)] },
-    ]
+    ];
+    #[cfg(feature = "nexus")]
+    {
+        pages[0].rows.insert(0, row("Nexus modules", "Open Explorer settings or Task Manager", Control::NexusModules));
+        pages[0].rows.retain(|r| !matches!(r.control, Control::Toggle { table: "general", key: "updates", .. }));
+        pages[1].rows.insert(0, row("Shared appearance", "Follow Explorer's light/dark/black mode and accent", toggle("general", "shared_appearance", |c| c.general.shared_appearance)));
+        if let Some(last) = pages.last_mut() {
+            last.rows.retain(|r| !matches!(r.control, Control::Updates));
+        }
+    }
+    pages
 }
 
 /// The `panels` list after switching `name` on or off; switched-on tabs go

@@ -30,6 +30,7 @@ if (-not (Test-Path -LiteralPath $config)) {
 [general]
 start_with_windows = false
 updates = false
+shared_appearance = true
 
 [taskbar]
 enabled = true
