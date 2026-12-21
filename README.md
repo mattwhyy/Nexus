@@ -2,7 +2,7 @@
 
 A personal Windows desktop suite: Dynamic Island, taskbar, Start and system menus, Explorer, HyperSearch and HyperTask.
 
-Phase 1 consolidates the distribution and runtime routing; it does not yet link both UI engines into one binary.
+Phase 2 shares the GPUI runtime between Explorer, HyperSearch and the Start/system menus. The island still runs its own native Windows UI engine.
 
 ## Build and run
 
@@ -17,8 +17,8 @@ Use the x64 Windows MSVC Rust toolchain, Visual Studio C++ build tools and Windo
 ## Runtime architecture
 
 - Nexus.exe: island and taskbar, plus a separate crash-recovery watchdog mode.
-- NexusExplorer.exe: GPUI file manager, search and the on-demand Start/system menu host. No installed rustyfiles executable is required for these explicit routes.
-- Nexus Explorer's own dock/shell command modes are blocked in the packaged binary; the upstream menu code is retained.
+- NexusExplorer.exe: one primary GPUI instance for the file manager, HyperSearch and Start/system menus. Menu requests use the existing single-instance handover; launch helpers exit when the primary accepts them. If no Explorer is running, a menu click starts it without opening a folder window. Hidden menu windows are retained for 30 seconds of inactivity and then cleaned up if no other UI needs the runtime. No installed rustyfiles executable is required for these explicit routes.
+- Nexus Explorer's own dock/shell and legacy standalone menu-host modes are blocked in the packaged binary; Start and system menus remain available through the Nexus taskbar. The dock switch is forced off, including on settings edits.
 - Explorer data is stored in dist\Nexus\data\explorer, with independent single-instance pipes. The island retains dist\Nexus\data\config.toml.
 - HyperTask remains an optional binary add-on, not yet linked or vendored from source.
 
@@ -26,6 +26,6 @@ Windows integration settings, remaining upstream labels and special helper route
 
 ## Development
 
-Next: audit remaining stock-app paths and duplicated services, integrate menus into the Explorer GPUI runtime, unify settings/appearance, vendor HyperTask, and investigate a single Rust executable with isolated watchdog mode.
+Next: verify the shared menu runtime on Windows, audit remaining stock-app paths and duplicated services, unify settings/appearance, vendor HyperTask, and investigate a single Rust executable with isolated watchdog mode.
 
 Original project MIT licenses: PixelPerch/LICENSE and rustyfiles/LICENSE. The Nexus mark is a white geometric N on black.

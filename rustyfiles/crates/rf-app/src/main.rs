@@ -18,7 +18,7 @@ fn main() {
                     std::env::set_var("RUSTYFILES_NO_DOCK", "1");
                 }
                 // The island's taskbar is the only supported dock in Nexus.
-                if matches!(std::env::args().nth(1).as_deref(), Some("--dock" | "--shell" | "--shell-restart")) {
+                if matches!(std::env::args().nth(1).as_deref(), Some("--dock" | "--shell" | "--shell-restart" | "--pixelperch-menus")) {
                     return;
                 }
             }

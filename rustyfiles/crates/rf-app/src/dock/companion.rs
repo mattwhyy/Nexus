@@ -1,4 +1,4 @@
-//! Hosts the two dock menus beside a button in another taskbar.
+//! Hosts Start and system menus beside a button in Nexus's taskbar.
 
 use std::cell::RefCell;
 use std::io::BufRead;
@@ -15,6 +15,98 @@ use super::{actions, backdrop::{self, IslandGlass}, host::MonId, look::Env, pane
 use crate::settings::{self, AnimPref, Settings, SettingsExt, ThemePref};
 
 pub const ARG: &str = "--pixelperch-menus";
+const SHARED_PREFIX: &str = "--nexus-menu=";
+const IDLE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The command-line and handover formats are identical. Invalid geometry is
+/// rejected here, not passed on to the file manager as a folder path.
+pub(crate) fn shared_message(arg: &str) -> Option<String> {
+    let payload = arg.strip_prefix(SHARED_PREFIX)?;
+    payload.parse::<Request>().ok()?;
+    Some(arg.to_string())
+}
+
+pub(crate) fn is_shared_argument(arg: &str) -> bool {
+    arg.starts_with(SHARED_PREFIX)
+}
+
+struct SharedMenus {
+    glass: Rc<RefCell<IslandGlass>>,
+    last_request: std::time::Instant,
+}
+impl Global for SharedMenus {}
+
+/// Last-window handling must not tear down the reusable menu windows.
+pub(crate) fn keeps_alive(cx: &App) -> bool {
+    cx.has_global::<SharedMenus>()
+}
+
+/// Called on the primary Explorer UI thread, for both a cold start and an
+/// acknowledged handover. This is the only GPUI application for these menus.
+pub(crate) fn route_shared(message: &str, cx: &mut App) -> Option<bool> {
+    let payload = message.strip_prefix(SHARED_PREFIX)?;
+    if !crate::is_nexus_explorer() {
+        return Some(false);
+    }
+    let Ok(request) = payload.parse::<Request>() else {
+        return Some(false);
+    };
+    if !cx.has_global::<SharedMenus>() {
+        let glass = Rc::new(RefCell::new(IslandGlass::new()));
+        panel::init_companion(glass.clone(), cx);
+        cx.set_global(SharedMenus { glass, last_request: std::time::Instant::now() });
+        watch_shared_idle(cx);
+    }
+    let settings = cx.global::<Settings>().clone();
+    // These are dock-only presentation preferences, not Explorer's theme.
+    super::look::set_plain(settings.dock_opaque || settings.dock_performance);
+    super::look::set_opacity(settings.dock_opacity);
+    super::look::set_follows_app_theme(settings.dock_bar_app_theme);
+    let state = cx.global_mut::<SharedMenus>();
+    state.last_request = std::time::Instant::now();
+    let glass = state.glass.clone();
+    match request {
+        Request::TaskManager => actions::open_task_manager_using(true),
+        Request::Menu(menu, position) => show(menu, position, glass, cx),
+    }
+    Some(true)
+}
+
+/// Keep the hidden menu windows warm briefly, but never close a real
+/// Explorer, HyperSearch, picker or settings window to reclaim the cache.
+fn watch_shared_idle(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut idle_since: Option<std::time::Instant> = None;
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let done = cx.update(|cx| {
+                let Some(state) = cx.try_global::<SharedMenus>() else { return true };
+                let now = std::time::Instant::now();
+                let quiet = !panel::is_open(cx)
+                    && !super::sys_menu::is_open(cx)
+                    && panel::only_panels_left(cx);
+                if !quiet {
+                    idle_since = None;
+                    return false;
+                }
+                let since = idle_since.get_or_insert(now);
+                // A new click resets the grace period even between polls.
+                if now.duration_since((*since).max(state.last_request)) < IDLE_GRACE {
+                    return false;
+                }
+                cx.remove_global::<SharedMenus>();
+                panel::shutdown(cx);
+                if cx.has_global::<Anchor>() {
+                    cx.remove_global::<Anchor>();
+                }
+                crate::last_window::settle(cx, false);
+                true
+            });
+            if done { break; }
+        }
+    }).detach();
+}
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Edge { Bottom, Top, Left, Right }
@@ -176,7 +268,7 @@ fn show(menu: Menu, position: Anchor, glass: Rc<RefCell<IslandGlass>>, cx: &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::{Rect, Request};
+    use super::{Rect, Request, shared_message};
 
     #[test]
     fn a_start_popup_follows_the_button_across_monitor_edges() {
@@ -194,6 +286,16 @@ mod tests {
     fn the_menu_stays_inside_the_monitor_when_the_dock_is_on_its_bottom_edge() {
         let Request::Menu(_, anchor) = "system bottom 1880 1020 1920 1060 0 0 1920 1080 1".parse().unwrap() else { panic!("expected system menu") };
         assert_eq!(anchor.place((240.0, 300.0)), Rect::new(1680, 712, 1920, 1012));
+    }
+
+    #[test]
+    fn the_shared_protocol_accepts_only_valid_menu_commands() {
+        let valid = "--nexus-menu=start bottom 10 100 50 140 0 0 1920 1080 1";
+        assert_eq!(shared_message(valid).as_deref(), Some(valid));
+        assert!(shared_message("--nexus-menu=task-manager").is_some());
+        assert!(shared_message("--nexus-menu=start bottom NaN").is_none());
+        assert!(shared_message("--nexus-menu=run arbitrary-command").is_none());
+        assert!(shared_message("C:\\Users").is_none());
     }
 
     #[test]

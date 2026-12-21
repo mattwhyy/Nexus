@@ -1139,7 +1139,38 @@ pub(crate) fn start_mark(step: &str) {
     }
 }
 
+/// The private Nexus executable must not start upstream services or change
+/// its file manager's dock settings. The stock executable is still buildable.
+pub(crate) fn is_nexus_explorer() -> bool {
+    static NEXUS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *NEXUS.get_or_init(|| std::env::current_exe().ok()
+        .and_then(|exe| exe.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .is_some_and(|name| name.eq_ignore_ascii_case("NexusExplorer.exe")))
+}
+
 pub fn main() {
+    #[cfg(windows)]
+    let nexus_menu = if is_nexus_explorer() {
+        let arg = std::env::args().nth(1).unwrap_or_default();
+        if dock::companion::is_shared_argument(&arg) {
+            let Some(message) = dock::companion::shared_message(&arg) else {
+                std::process::exit(2);
+            };
+            // A warm Explorer receives the menu without initializing a second
+            // renderer or running the file manager's expensive startup path.
+            if std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none()
+                && matches!(rf_win::handover::acquire(&message), rf_win::single_instance::Role::Forwarded)
+            {
+                return;
+            }
+            Some(message)
+        } else {
+            None
+        }
+    } else { None };
+    #[cfg(not(windows))]
+    let nexus_menu: Option<String> = None;
+
     #[cfg(windows)]
     if dock::companion::is_running() {
         dock::companion::run();
@@ -1218,7 +1249,7 @@ pub fn main() {
         std::process::exit(shell::probe::run());
     }
     // Velopack (installer / updater): first, it may run an install hook and exit
-    installer::startup();
+    if !is_nexus_explorer() { installer::startup(); }
     // A folder opened while rustyfiles already runs: handed over before anything else of the start is done (see `early_handover`)
     if early_handover() {
         return;
@@ -1304,7 +1335,7 @@ pub fn main() {
     // `--snip`: our own screen snip and nothing else (see snip/): no window of the app, no forwarding to a running copy
     let snip_only = snip::is_arg(std::env::args().nth(1).as_deref());
     // `--no-window`: the main app with no window, started by the dock so that its search has the file index (see search_pipe)
-    let no_window = std::env::args().nth(1).as_deref() == Some(search_pipe::START_ARG);
+    let no_window = nexus_menu.is_some() || std::env::args().nth(1).as_deref() == Some(search_pipe::START_ARG);
     // the start at sign-in: no window (see background::START_ARG)
     let background_start = std::env::args().nth(1).as_deref() == Some(background::START_ARG);
     if bar_preview || dock {
@@ -1531,6 +1562,7 @@ pub fn main() {
 
     // Single instance: a second launch opens its folder as a tab in the running window.
     let message = match &start {
+        _ if nexus_menu.is_some() => nexus_menu.clone().unwrap_or_default(),
         // (the page goes along: forwarded as DirectLook's own "open my settings", the Dock's "Dock settings" opened DirectLook's page)
         _ if open_look_settings => format!("{}{}", settings_view::OPEN_PAGE_PREFIX, settings_arg.as_deref().unwrap_or_default()),
         _ if pick.is_some() => format!("{}{}", picker::PICK_PREFIX, pick.as_deref().unwrap_or_default()),
@@ -1700,7 +1732,7 @@ pub fn main() {
         });
         start_mark("settings loaded");
         // (an update may have written the shortcuts again: the chosen icon goes back on them)
-        if !dock {
+        if !dock && !is_nexus_explorer() {
             app_icon::reapply(cx.global::<settings::Settings>().app_icon.clone());
         }
         rf_core::sort::set_turkish_collation(rf_win::encoding::user_locale_is_turkish());
@@ -1765,6 +1797,15 @@ pub fn main() {
             // unless running in the background)
             None if quick_search => quick_search::toggle(cx),
             // started by the dock for its file search: no window, no tray icon; it ends by itself when nobody searches for a while
+            #[cfg(windows)]
+            None if nexus_menu.is_some() => {
+                let message = nexus_menu.clone().unwrap_or_default();
+                // Wait until GPUI's main application has finished initializing,
+                // just like the normal first Explorer window.
+                cx.spawn(async move |cx| {
+                    cx.update(|cx| { dock::companion::route_shared(&message, cx); });
+                }).detach();
+            }
             None if no_window => search_pipe::watch_idle(cx),
             // the start at sign-in: everything but the window
             None if background_start => {
@@ -1821,8 +1862,10 @@ pub fn main() {
             state_api::apply(on, cx);
         }
         // updates from GitHub Releases (installed copies only)
-        installer::set_update_channel(cx.global::<settings::Settings>().beta_updates);
-        installer::spawn_checks(cx, |cx| cx.refresh_windows());
+        if !is_nexus_explorer() {
+            installer::set_update_channel(cx.global::<settings::Settings>().beta_updates);
+            installer::spawn_checks(cx, |cx| cx.refresh_windows());
+        }
         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
         if !bar_preview {
             addons_page::start_checks(cx);
@@ -1830,7 +1873,7 @@ pub fn main() {
         // The add-ons move out of rustyfiles' own folder, where an update ended them (see `addons::root`); HyperDownload's browser
         // registration then names its new place. Otherwise that registration is written again only when an older rustyfiles
         // wrote it without an extension id this one knows.
-        if std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview {
+        if !is_nexus_explorer() && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview {
             let _ = std::thread::Builder::new().name("hd-host".into()).spawn(|| {
                 if addons::move_out_of_the_app_folder().iter().any(|id| id == hyperdownload::ID) {
                     hyperdownload::register_host();
@@ -1865,7 +1908,11 @@ pub fn main() {
         cx.spawn(async move |cx| {
             use futures::StreamExt;
             while let Some(msg) = ipc_rx.next().await {
-                cx.update(|cx| workspace::route_ipc(msg, cx));
+                cx.update(|cx| {
+                    #[cfg(windows)]
+                    if dock::companion::route_shared(&msg, cx).is_some() { return; }
+                    workspace::route_ipc(msg, cx);
+                });
             }
         })
         .detach();
@@ -1877,7 +1924,11 @@ pub fn main() {
             use futures::StreamExt;
             while let Some((msg, ack)) = launch_rx.next().await {
                 rf_win::handover::trace("first: acting on a request");
-                let shown = cx.update(|cx| workspace::route_ipc_shown(msg, cx));
+                let shown = cx.update(|cx| {
+                    #[cfg(windows)]
+                    if let Some(accepted) = dock::companion::route_shared(&msg, cx) { return accepted; }
+                    workspace::route_ipc_shown(msg, cx)
+                });
                 // (no window could be made: the second launch is told, and shows the folder itself)
                 let quit_held_back = if shown { ack.done() } else { ack.refuse() };
                 if quit_held_back {

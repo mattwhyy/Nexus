@@ -1182,6 +1182,11 @@ pub fn only_panels_left(cx: &App) -> bool {
 /// The component theme (the text field's colours) follows the panel's tone, not the app's theme setting: the dock process has no
 /// other component to disagree.
 fn apply_input_theme(dark: bool, cx: &mut App) {
+    // Nexus's menus run in the same GPUI application as the file manager:
+    // changing the global theme to transparent would affect every window.
+    if super::companion::keeps_alive(cx) {
+        return;
+    }
     use gpui_kit::component::theme::{Theme, ThemeMode};
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |t| t.background = gpui_kit::transparent_black());

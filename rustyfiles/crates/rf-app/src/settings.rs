@@ -16,9 +16,21 @@ pub(crate) trait SettingsExt {
     fn apply_text_size(&self);
 }
 
+/// Only the Nexus shell may provide a taskbar. These preferences are also
+/// needed when Start is drawn in the main Explorer runtime.
+fn constrain_nexus(s: &mut Settings) {
+    if crate::is_nexus_explorer() {
+        s.dock_enabled = false;
+        s.dock_own_start = true;
+        s.dock_start_grow = false;
+        s.dock_hypertask = true;
+    }
+}
+
 impl SettingsExt for Settings {
     fn load() -> Self {
-        let s = Settings::load_raw();
+        let mut s = Settings::load_raw();
+        constrain_nexus(&mut s);
         s.apply_side_effects();
         s
     }
@@ -265,7 +277,7 @@ pub fn prewarm_icon_pack(cx: &mut App) {
 pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     let old = cx.global::<Settings>().clone();
     let explorer_theme_before = old.windows_file_explorer_theme;
-    cx.update_global::<Settings, _>(|s, _| f(s));
+    cx.update_global::<Settings, _>(|s, _| { f(s); constrain_nexus(s); });
     let s = cx.global::<Settings>().clone();
     // (DirectLook reads both from the file: the explorer theme, and background/tray settings for whether it shows its own tray icon)
     let directlook_reload = s.windows_file_explorer_theme != explorer_theme_before
@@ -310,7 +322,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let old = cx.global::<Settings>().clone();
-    cx.update_global::<Settings, _>(|s, _| f(s));
+    cx.update_global::<Settings, _>(|s, _| { f(s); constrain_nexus(s); });
     cx.global::<Settings>().apply_side_effects();
     let look_changed = old.theme != cx.global::<Settings>().theme;
     if look_changed {
