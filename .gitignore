@@ -1,3 +1,21 @@
 /dist/
 /PixelPerch/.tmp/
 /rustyfiles/.local-build/
+
+# Local Nexus profiles, diagnostics and credentials never belong in Git.
+/data/
+/.local/
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+*.log
+*.sqlite
+*.sqlite3
+*.db
+credentials.json
+secrets.json
+notification-identity/
