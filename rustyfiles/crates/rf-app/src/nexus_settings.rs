@@ -138,6 +138,18 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
             })));
     }
     for (i, row) in page.rows.iter().enumerate() {
+        let key = match &row.control {
+            Control::Toggle { table, key, .. } | Control::Choice { table, key, .. }
+            | Control::Slider { table, key, .. } => Some((*table, *key)),
+            _ => None,
+        };
+        if matches!(key, Some(("taskbar", "rustyfiles") | ("general", "updates" | "shared_appearance" | "windows_accent")
+            | ("island", "opacity") | ("wallpapers", "daily") | ("preview", "enabled"))) { continue; }
+        if !crate::settings_nav::advanced_options() && !super::collecting() && matches!(key,
+            Some(("island", "slim_h" | "radius_collapsed" | "radius_expanded" | "top_offset" | "music_line" | "reserve" | "collapse_delay_ms")
+            | ("taskbar", "under" | "net_speed" | "desktop_line" | "wheel_volume" | "zoom" | "gap")
+            | ("popups", "bluetooth_gone" | "wifi" | "duration_ms")
+            | ("music", "icons_only" | "clock") | ("clipboard", "capture_private" | "max_items"))) { continue; }
         let id = format!("nexus-shell-{index}-{i}");
         let desc = (!row.desc.is_empty()).then_some(row.desc);
         let control = match &row.control {
@@ -194,7 +206,9 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
         };
         out.push(card(p, icon, row.label, desc, control));
     }
-    if advanced { out.push(advanced_card(p)); }
+    if advanced && (crate::settings_nav::advanced_options() || matches!(index, 6 | 7 | 8 | 9 | 10 | 11)) {
+        out.push(advanced_card(p));
+    }
     out
 }
 
@@ -233,5 +247,27 @@ pub(super) fn task_page(p: &Palette) -> Vec<AnyElement> {
         button("nexus-task-theme", p, "Appearance", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::AppearanceTheme), cx))));
     out.push(card(p, L::AppWindow, "Nexus Task Manager", Some("Process list, performance, startup, services, connections and sensors."),
         button("nexus-open-task", p, "Open", |_, cx| launch(&["--nexus-task-manager"], cx))));
+    out
+}
+
+/// Nexus's About page has no upstream social links, donation prompts or updater.
+pub(super) fn about_page(p: &Palette) -> Vec<AnyElement> {
+    let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()));
+    let revision = dir.as_ref().and_then(|d| std::fs::read_to_string(d.join("build-revision.txt")).ok())
+        .map(|s| s.trim().chars().take(12).collect::<String>()).unwrap_or_else(|| "Local build".into());
+    let copied_revision = revision.clone();
+    let mut out = vec![
+        card(p, L::Settings, "Nexus", Some(&revision),
+            button("nexus-copy-build", p, "Copy build", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied_revision.clone())))),
+        card(p, L::Settings, "Updates", Some("Manage Nexus updates and startup in General."),
+            button("nexus-about-updates", p, "General", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::NexusShell(0)), cx))),
+        card(p, L::Folder, "Open source credits", Some("Includes PixelPerch, rustyfiles, HyperTask, GPUI and Inal Sans. License notices are included in the Nexus installation folder."),
+            button("nexus-licenses", p, "Open folder", move |_, cx| {
+                let r = dir.as_ref().ok_or_else(|| "Installation folder unavailable".to_string())
+                    .and_then(|d| std::process::Command::new("explorer.exe").arg(d).spawn().map(|_| ()).map_err(|e| e.to_string()));
+                report(r, cx);
+            })),
+    ];
+    if let Some(e) = error_row(p) { out.push(e); }
     out
 }

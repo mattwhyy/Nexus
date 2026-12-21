@@ -454,6 +454,7 @@ fn collect(p: &Palette, s: &Settings, cx: &mut App) -> Vec<Found> {
     COLLECT.with(|c| *c.borrow_mut() = Some(Vec::new()));
     // every old page once: its marks say which sub-page each row is noted under
     for (page, _, _) in PAGES {
+        if crate::is_nexus_explorer() && sources_of(page).iter().all(|&sub| !nav::on_this_system(sub)) { continue; }
         let _ = page_parts(page, p, s, cx);
     }
     #[cfg(all(windows, feature = "nexus"))]
@@ -704,6 +705,9 @@ pub fn open_page(page: Page, cx: &mut App) {
 
 /// Opens a place of Settings. A category with one sub-page opens that sub-page (it has no list of cards).
 pub fn open_place(place: Place, cx: &mut App) {
+    if crate::is_nexus_explorer() && place.sub.is_some_and(|s| nav::on_this_system(s) && !nav::essential(s)) {
+        nav::set_advanced_options(true);
+    }
     let subs = nav::subs(place.cat);
     let place = match place.sub {
         // (a page this system leaves out, asked for by `--settings=dock` or a notice: its category instead)
@@ -1392,7 +1396,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // owns the lens and takes the lens out when no pane does.
     let lens = lens_owner && crate::glass::shown(crate::look::window::hwnd_of(window));
     // (a category with no sub-page ready yet is not listed: the pages are moved into their places one by one)
-    for (i, (cat, icon, label)) in nav::CATS.iter().copied().filter(|c| !nav::subs(c.0).is_empty()).enumerate() {
+    for (i, (cat, icon, label)) in nav::categories().iter().copied().filter(|c| !nav::subs(c.0).is_empty()).enumerate() {
         let on = cat == at.cat;
         let label = nav::category_name(cat, label);
         nav = nav.child(
@@ -1438,6 +1442,18 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 }),
         );
     }
+    if crate::is_nexus_explorer() && !strip {
+        let on = nav::advanced_options();
+        nav = nav.child(div().mt_4().px_2().text_xs().text_color(p.text_secondary).child("More settings"))
+            .child(button("nexus-advanced-options", p, if on { "Hide advanced options" } else { "Show advanced options" }, move |window, cx| {
+                nav::set_advanced_options(!on);
+                let at = ui(cx).at;
+                if on && at.sub.is_some_and(|s| !nav::essential(s)) {
+                    open_place(Place::cat(at.cat), cx);
+                }
+                window.refresh();
+            }));
+    }
     // (Ferry's page on screen shows this PC to everyone while it is: `ferry::page_seen`)
     {
         let u = ui(cx);
@@ -1448,7 +1464,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     if page_shown && page == Some(Page::Ferry) {
         crate::ferry::page_seen(window.window_handle(), cx);
     }
-    let cat_name = nav::CATS.iter().find(|c| c.0 == at.cat).map(|c| nav::category_name(c.0, c.2)).unwrap_or_default();
+    let cat_name = nav::categories().iter().find(|c| c.0 == at.cat).map(|c| nav::category_name(c.0, c.2)).unwrap_or_default();
     let mut path: Option<AnyElement> = None;
     let (title, body): (String, Vec<AnyElement>) = if page_shown {
         match at.sub {
@@ -1456,7 +1472,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
             None => {
                 let mut cards: Vec<AnyElement> = nav::subs(at.cat).into_iter().enumerate().map(|(i, info)| sub_card(p, i, info)).collect();
                 // "How rustyfiles runs" stands above General's sub-pages: the choice people ask about most (`run_mode`)
-                if at.cat == nav::Cat::General {
+                if at.cat == nav::Cat::General && !crate::is_nexus_explorer() {
                     cards.insert(0, run_mode_card(p, &s));
                     cards.insert(1, launch_window_card(p, &s));
                     cards.insert(2, reuse_window_card(p, &s));
@@ -1472,10 +1488,11 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 let name = crate::i18n::t(info.shown_name());
                 let title = if experimental_sub(sub) { format!("{name} ({})", t!("deneysel")) } else { name.to_string() };
                 let mut body = build_sub(sub, p, &s, cx);
-                body.extend(related_rows(p, sub));
+                if !crate::is_nexus_explorer() || nav::advanced_options() { body.extend(related_rows(p, sub)); }
                 // every sub-page carries its own reset (issue 2143); a page with nothing of its own (tags, organizer,
                 // speed) still gets it, and the confirmation says there is nothing to do
-                if !matches!(sub, Sub::NexusShell(_) | Sub::NexusTask) { body.push(reset_card(p, sub)); }
+                if !matches!(sub, Sub::NexusShell(_) | Sub::NexusTask | Sub::About)
+                    && (!crate::is_nexus_explorer() || nav::advanced_options()) { body.push(reset_card(p, sub)); }
                 (title, body)
             }
         }
@@ -1781,8 +1798,8 @@ fn confirm_reset_all(window: &mut Window, cx: &mut App) {
 /// "Dosyalar › Arşivler": where a sub-page is, for a search result.
 fn path_text(sub: Sub) -> String {
     let info = nav::info(sub);
-    let cat = nav::CATS.iter().find(|c| c.0 == info.cat).map(|c| nav::category_name(c.0, c.2)).unwrap_or_default();
-    if nav::subs(info.cat).len() > 1 { format!("{cat} › {}", crate::i18n::t(info.shown_name())) } else { cat.to_string() }
+    let cat = nav::categories().iter().find(|c| c.0 == nav::cat_of(sub)).map(|c| nav::category_name(c.0, c.2)).unwrap_or_default();
+    if nav::subs(nav::cat_of(sub)).len() > 1 { format!("{cat} › {}", crate::i18n::t(info.shown_name())) } else { cat.to_string() }
 }
 
 /// The path above a sub-page's title: its category's name, a click away from the category's cards.
@@ -7293,6 +7310,8 @@ fn about_wordmark(p: &Palette) -> AnyElement {
 }
 
 fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
+    #[cfg(all(windows, feature = "nexus"))]
+    if crate::is_nexus_explorer() { return nexus_settings::about_page(p); }
     let ver = crate::installer::version_full();
     let version = format!("{} {ver}", t!("Sürüm:"));
     let pp = *p;

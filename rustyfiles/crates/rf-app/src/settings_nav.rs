@@ -97,10 +97,69 @@ pub const CATS: [(Cat, L, &str); 12] = [
     (Cat::About, L::Info, "Hakkında"),
 ];
 
+// Keep the upstream page identifiers for compatibility with existing links.
+// Nexus presents these in ten product-oriented categories instead.
+const NEXUS_CATS: [(Cat, L, &str); 10] = [
+    (Cat::General, L::Settings, "General"),
+    (Cat::Appearance, L::Palette, "Appearance"),
+    (Cat::Shell, L::PanelTop, "Dynamic Island"),
+    (Cat::Tabs, L::PanelBottom, "Taskbar"),
+    (Cat::Files, L::Folder, "File Explorer"),
+    (Cat::Input, L::Gauge, "Task Manager"),
+    (Cat::ContextMenu, L::Settings, "Notifications"),
+    (Cat::Addons, L::Package, "Integrations"),
+    (Cat::Advanced, L::Wrench, "Advanced"),
+    (Cat::About, L::Info, "About"),
+];
+
+pub fn categories() -> &'static [(Cat, L, &'static str)] {
+    if crate::is_nexus_explorer() { &NEXUS_CATS } else { &CATS }
+}
+
+fn nexus_cat(sub: Sub) -> Cat {
+    match sub {
+        Sub::NexusShell(0) | Sub::GeneralLanguage | Sub::GeneralStartup => Cat::General,
+        Sub::AppearanceTheme | Sub::AppearanceWindow => Cat::Appearance,
+        Sub::NexusShell(1 | 2 | 3 | 5) => Cat::Shell,
+        Sub::NexusShell(4) => Cat::Tabs,
+        Sub::NexusTask => Cat::Input,
+        Sub::NexusShell(10) => Cat::ContextMenu,
+        Sub::NexusShell(6 | 7 | 8 | 9) => Cat::Addons,
+        Sub::About => Cat::About,
+        Sub::NexusShell(_) | Sub::GeneralBackup | Sub::Performance | Sub::Diagnostics
+        | Sub::Admin | Sub::Developer | Sub::Speed => Cat::Advanced,
+        _ => Cat::Files,
+    }
+}
+
+/// Permanently omit features irrelevant to this personal, integrated build.
+/// Keep their source and stored preferences intact.
+fn nexus_hidden(sub: Sub) -> bool {
+    matches!(sub, Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight
+        | Sub::Desktop | Sub::Integration | Sub::GeneralSeasonal | Sub::Addons
+        | Sub::Ferry | Sub::Organizer | Sub::HyperMouse | Sub::Developer
+        | Sub::Speed | Sub::Admin | Sub::GeneralStartup)
+}
+
+thread_local! {
+    static ADVANCED_OPTIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub fn advanced_options() -> bool { ADVANCED_OPTIONS.with(|a| a.get()) }
+pub fn set_advanced_options(on: bool) { ADVANCED_OPTIONS.with(|a| a.set(on)); }
+
+pub fn essential(sub: Sub) -> bool {
+    matches!(sub, Sub::NexusShell(0 | 1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 10)
+        | Sub::NexusTask | Sub::AppearanceTheme | Sub::AppearanceWindow
+        | Sub::Tabs | Sub::FilesView | Sub::FilesLayout | Sub::FilesBehaviour
+        | Sub::FilesDelete | Sub::ContextMenu | Sub::HyperSearch | Sub::LookWindow
+        | Sub::GeneralBackup | Sub::Diagnostics | Sub::Performance | Sub::About)
+}
+
 /// The native taskbar owns the shell in Nexus.
 pub fn category_name(cat: Cat, original: &'static str) -> &'static str {
-    if crate::is_nexus_explorer() && cat == Cat::Shell { "Island & taskbar" }
-    else { crate::i18n::t(original) }
+    if crate::is_nexus_explorer() {
+        NEXUS_CATS.iter().find(|c| c.0 == cat).map(|c| c.2).unwrap_or(original)
+    } else { crate::i18n::t(original) }
 }
 
 /// A sub-page: its card in the category (icon, name, one line on what is in it). `ready`: it has its settings already (the pages
@@ -133,8 +192,8 @@ const fn s(sub: Sub, cat: Cat, icon: L, name: &'static str, blurb: &'static str,
 
 /// Every sub-page, in the order of its category's cards.
 pub static SUBS: [SubInfo; 60] = [
-    s(Sub::NexusShell(0), Cat::Shell, L::Settings, "Shell general", "Startup, monitor and language", true),
-    s(Sub::NexusShell(1), Cat::Shell, L::Palette, "Island appearance", "Shape, sizing and local theme", true),
+    s(Sub::NexusShell(0), Cat::Shell, L::Settings, "Startup & updates", "Start with Windows and update Nexus", true),
+    s(Sub::NexusShell(1), Cat::Shell, L::Palette, "Island appearance", "Shape and size", true),
     s(Sub::NexusShell(2), Cat::Shell, L::MousePointer, "Island behaviour", "Hover, fullscreen and timing", true),
     s(Sub::NexusShell(3), Cat::Shell, L::Settings, "Popups", "Volume, brightness and notifications", true),
     s(Sub::NexusShell(4), Cat::Shell, L::PanelBottom, "Taskbar", "Position, icons, Start and system tray", true),
@@ -203,7 +262,7 @@ pub fn info(sub: Sub) -> &'static SubInfo {
 
 /// The category a sub-page is in.
 pub fn cat_of(sub: Sub) -> Cat {
-    info(sub).cat
+    if crate::is_nexus_explorer() { nexus_cat(sub) } else { info(sub).cat }
 }
 
 /// Whether a sub-page has something on this system. On Linux the Dock and the rustyfiles desktop do not exist yet (they are
@@ -212,15 +271,14 @@ pub fn on_this_system(sub: Sub) -> bool {
     if matches!(sub, Sub::NexusShell(_) | Sub::NexusTask) {
         return cfg!(all(windows, feature = "nexus")) && crate::is_nexus_explorer();
     }
-    if crate::is_nexus_explorer() && matches!(sub, Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::Desktop | Sub::Integration) {
-        return false;
-    }
+    if crate::is_nexus_explorer() && nexus_hidden(sub) { return false; }
     !(cfg!(target_os = "linux") && matches!(sub, Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::Desktop))
 }
 
 /// A category's sub-pages that are ready, in order.
 pub fn subs(cat: Cat) -> Vec<&'static SubInfo> {
-    SUBS.iter().filter(|i| i.cat == cat && i.ready && on_this_system(i.sub)).collect()
+    SUBS.iter().filter(|i| cat_of(i.sub) == cat && i.ready && on_this_system(i.sub)
+        && (!crate::is_nexus_explorer() || advanced_options() || essential(i.sub))).collect()
 }
 
 /// Where Settings stands: a category, and in it a sub-page or (`None`) the category's list of cards.
@@ -273,8 +331,23 @@ pub fn from_old(page: Page) -> Place {
 pub fn place_from_arg(name: &str) -> Place {
     let name = name.trim().to_ascii_lowercase();
     if let Some((cat, sub)) = name.split_once('/') {
-        if let Some(i) = SUBS.iter().find(|i| arg_of(i.sub) == sub && arg_of_cat(i.cat) == cat) {
+        if let Some(i) = SUBS.iter().find(|i| arg_of(i.sub) == sub && (arg_of_cat(i.cat) == cat || arg_of_cat(cat_of(i.sub)) == cat)) {
             return Place::sub(i.sub);
+        }
+    }
+    if crate::is_nexus_explorer() {
+        match name.as_str() {
+            "taskbar" | "dock" => return Place::sub(Sub::NexusShell(4)),
+            "notifications" => return Place::sub(Sub::NexusShell(10)),
+            "task-manager" => return Place::sub(Sub::NexusTask),
+            "island" => return Place::cat(Cat::Shell),
+            "integrations" => return Place::cat(Cat::Addons),
+            "tabs" => return Place::sub(Sub::Tabs),
+            "input" => return Place::sub(Sub::Shortcuts),
+            "contextmenu" => return Place::sub(Sub::ContextMenu),
+            "search" => return Place::sub(Sub::HyperSearch),
+            "addons" | "speed" => return Place::cat(Cat::Advanced),
+            _ => {}
         }
     }
     match name.as_str() {
