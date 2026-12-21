@@ -289,6 +289,7 @@ fn create_start(cx: &mut App) -> bool {
     let d = super::start::dims(cx);
     let Some(handle) = open_hidden((d.w, d.max_h), display, near, scale, move |window, cx| StartView::new(isl, window, cx), cx) else { return false };
     let Ok(hwnd) = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)) else { return false };
+    super::companion::mark_panel(hwnd);
     let Ok(view) = handle.entity(cx) else { return false };
     let window = handle.window_id();
     let p = host_global(cx);

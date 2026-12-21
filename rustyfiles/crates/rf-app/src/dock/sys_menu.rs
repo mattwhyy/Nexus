@@ -259,6 +259,7 @@ fn open_now(mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut App) {
                 return;
             };
             let Some(hwnd) = handle.update(cx, |_, window, _| crate::look::window::hwnd_of(window)).ok().filter(|h| *h != 0) else { return };
+            super::companion::mark_panel(hwnd);
             host_g(cx).made = Some(Made { handle, hwnd, window: handle.window_id() });
             (handle, hwnd)
         }

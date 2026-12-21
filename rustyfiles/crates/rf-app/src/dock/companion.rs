@@ -15,6 +15,20 @@ use super::{actions, backdrop::{self, IslandGlass}, host::MonId, look::Env, pane
 use crate::settings::{self, AnimPref, Settings, SettingsExt, ThemePref};
 
 pub const ARG: &str = "--pixelperch-menus";
+
+/// Marks a real taskbar popup for the native shell's auto-hide logic. The
+/// marker is scoped to the window, not the shared Explorer process.
+pub(super) fn mark_panel(hwnd: isize) {
+    #[cfg(windows)]
+    if hwnd != 0 && crate::is_nexus_explorer() {
+        use windows::Win32::Foundation::{HANDLE, HWND};
+        use windows::Win32::UI::WindowsAndMessaging::SetPropW;
+        use windows::core::w;
+        unsafe {
+            let _ = SetPropW(HWND(hwnd as *mut _), w!("Nexus.TaskbarPanel"), Some(HANDLE(1usize as *mut _)));
+        }
+    }
+}
 const SHARED_PREFIX: &str = "--nexus-menu=";
 const IDLE_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 

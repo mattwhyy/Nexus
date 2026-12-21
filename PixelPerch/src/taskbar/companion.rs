@@ -3,7 +3,9 @@
 use std::process::Command;
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 
-use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetPropW, IsWindowVisible};
+use windows::core::w;
 
 use super::geometry::Side;
 use crate::layout::RectI;
@@ -34,6 +36,15 @@ impl Bridge {
             }
         }).ok()?;
         Some(Self { tx })
+    }
+
+    /// Only actual Start/system popup windows count as our panels. Explorer
+    /// shares their process, so identifying them by PID would be incorrect.
+    pub(super) fn owns(&self, hwnd: HWND) -> bool {
+        !hwnd.is_invalid() && unsafe {
+            IsWindowVisible(hwnd).as_bool()
+                && !GetPropW(hwnd, w!("Nexus.TaskbarPanel")).is_invalid()
+        }
     }
 
     pub(super) fn request(&self, message: String) -> bool {

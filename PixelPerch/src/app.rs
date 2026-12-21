@@ -1594,7 +1594,7 @@ impl App {
         self.look_at_wallpaper(false);
     }
 
-    fn reload_live_config(&mut self) -> Result<(), config::ConfigError> {
+    fn reload_live_config(&mut self) -> std::result::Result<(), config::ConfigError> {
         self.cfg.current = config::parse_live(&self.config_text)?;
         Ok(())
     }
