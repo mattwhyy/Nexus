@@ -9,6 +9,7 @@ pub mod dock_parts;
 pub mod merge;
 pub mod quick_command;
 pub mod size_pref;
+pub mod toolbar_layout;
 
 /// How many files the quick search lists by default, and at most (Settings → Quick search).
 pub const DEFAULT_FILE_RESULT_LIMIT: usize = 7;
