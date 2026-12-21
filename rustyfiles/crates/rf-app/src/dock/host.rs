@@ -601,12 +601,18 @@ fn host_mut(cx: &mut App) -> Option<&mut Host> {
 /// layout's own (`Placement::glass`), the very rectangle the glass is drawn in, so they cannot disagree with it and do not ask Windows
 /// anything.
 pub fn visible_glass_rect(kind: Kind, cx: &App) -> Option<Rect> {
+    if let Some(anchor) = super::companion::anchor(cx) {
+        return (kind != Kind::Right).then_some(anchor.button);
+    }
     let h = cx.try_global::<Host>()?;
     h.active_dock().geo.map(|g| g.glass(kind))
 }
 
 /// [`visible_glass_rect`] for the dock on this monitor.
 pub fn visible_glass_rect_on(mon: MonId, kind: Kind, cx: &App) -> Option<Rect> {
+    if super::companion::anchor(cx).is_some() {
+        return visible_glass_rect(kind, cx);
+    }
     cx.try_global::<Host>()?.dock(mon)?.geo.map(|g| g.glass(kind))
 }
 
@@ -620,6 +626,9 @@ pub fn dock_away_on(mon: MonId, cx: &App) -> bool {
 /// top where a thin dock's tall side island has it at the moment. For what is placed on the island's own content (the tray strip's
 /// cells, which are centred in the glass) and for the panels above it: an open panel leaves a thin dock thin (`thin::open_anything`).
 pub fn current_glass_rect_on(mon: MonId, kind: Kind, cx: &App) -> Option<Rect> {
+    if super::companion::anchor(cx).is_some() {
+        return visible_glass_rect(kind, cx);
+    }
     let dock = cx.try_global::<Host>()?.dock(mon)?;
     let glass = dock.geo?.glass(kind);
     Some(if kind == Kind::Middle { glass } else { layout::edge_axes(lowered_rect(layout::edge_axes(glass, dock_edge(cx)), dock.side_drop), dock_edge(cx)) })
@@ -659,6 +668,9 @@ pub fn side_height_on(mon: MonId, cx: &App) -> f32 {
 
 /// The active monitor's scale and work area (device px): what a panel is kept inside.
 pub fn monitor_work(cx: &App) -> Option<(f32, Rect)> {
+    if let Some(anchor) = super::companion::anchor(cx) {
+        return Some((anchor.scale, anchor.work));
+    }
     let h = cx.try_global::<Host>()?;
     let (mon, _) = h.area_of(h.active_dock())?;
     Some((mon.scale(), mon.work))
@@ -666,6 +678,9 @@ pub fn monitor_work(cx: &App) -> Option<(f32, Rect)> {
 
 /// The home (primary) monitor's scale and work area: what the tray strip, which is the home dock's, works from.
 pub fn home_work(cx: &App) -> Option<(f32, Rect)> {
+    if let Some(anchor) = super::companion::anchor(cx) {
+        return Some((anchor.scale, anchor.work));
+    }
     let (mon, _) = cx.try_global::<Host>()?.area()?;
     Some((mon.scale(), mon.work))
 }

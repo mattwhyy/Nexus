@@ -272,6 +272,10 @@ pub fn init(island: Rc<RefCell<IslandGlass>>, left: Entity<LeftIsland>, _display
     p.left_island = Some(island);
 }
 
+pub(super) fn init_companion(island: Rc<RefCell<IslandGlass>>, cx: &mut App) {
+    host_global(cx).left_island = Some(island);
+}
+
 /// Makes the Start panel's window, hidden, and its slot. True when it exists afterwards (made now or before).
 fn create_start(cx: &mut App) -> bool {
     if panel(cx).is_some_and(|p| p.slot(PanelId::START).is_some()) {
@@ -566,6 +570,9 @@ fn centred_for_start(kind: Kind, rect: Rect, work: Rect, cx: &App) -> Rect {
 /// ordinary one also stands clear of the other islands. The middle island is taller than a side one. A wide panel placed from the
 /// side island alone overlapped its top (issue 2492).
 fn placed(kind: Kind, glass: Rect, size: (f32, f32), scale: f32, side: Side, work: Rect, grows: bool, cx: &App) -> Rect {
+    if let Some(anchor) = super::companion::anchor(cx) {
+        return anchor.place(size);
+    }
     let edge = host::dock_edge(cx);
     let rect = centred_for_start(kind, geo::place_on_edge(glass, size, scale, side, work, edge), work, cx);
     if grows {

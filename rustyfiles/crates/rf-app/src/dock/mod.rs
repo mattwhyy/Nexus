@@ -40,6 +40,7 @@
 //! full-screen decision are pure and tested in `rf_win::dock` / `rf_win::weather`.
 
 pub mod actions;
+pub(crate) mod companion;
 mod app_menu;
 mod backdrop;
 mod band_backdrop;

@@ -19,7 +19,11 @@ pub fn place_args(place: Place) -> Vec<String> {
 
 pub(crate) fn run_rustyfiles(args: Vec<String>) {
     std::thread::spawn(move || {
-        let exe = match std::env::current_exe() {
+        let exe = match if super::companion::is_running() {
+            super::companion::installed_file_manager().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+        } else {
+            std::env::current_exe()
+        } {
             Ok(e) => e,
             Err(e) => {
                 log::warn!("dock: cannot find rustyfiles.exe: {e}");
@@ -121,9 +125,11 @@ pub fn open_task_manager_using(hypertask: bool) {
     if !go {
         return;
     }
-    let addon = if hypertask { crate::addons::program(HYPERTASK_ADDON) } else { None };
-    let addon = addon.map(|path| addon_launch(path, crate::i18n::active().code(), crate::settings::theme_override()));
+    let lang = crate::i18n::active().code();
+    let theme = crate::settings::theme_override();
     rf_win::sta::run(move |_| {
+        let addon = if hypertask { crate::addons::program(HYPERTASK_ADDON) } else { None };
+        let addon = addon.map(|path| addon_launch(path, lang, theme));
         let started = match addon {
             Some(launch) => rf_win::dock::launch::start(&launch).or_else(|e| {
                 log::warn!("dock: cannot start HyperTask, starting Windows' Task Manager: {e:#}");

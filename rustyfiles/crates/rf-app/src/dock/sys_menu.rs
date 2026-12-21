@@ -128,6 +128,7 @@ fn scroll_child_index(rows: &[Row], row_ix: usize) -> usize {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Basis {
+    external: Option<super::companion::Anchor>,
     scale: f32,
     work: Rect,
     /// The left island's glass at rest (device px), as a panel is placed by it.
@@ -198,12 +199,15 @@ pub fn open(mon: MonId, glass: Rc<RefCell<IslandGlass>>, cx: &mut App) {
 fn basis_of(mon: MonId, cx: &App) -> Option<Basis> {
     let (scale, work) = host::monitor_work(cx)?;
     let glass = host::visible_glass_rect_on(mon, Kind::Left, cx)?;
-    Some(Basis { scale, work, glass, edge: host::dock_edge(cx) })
+    Some(Basis { external: super::companion::anchor(cx), scale, work, glass, edge: host::dock_edge(cx) })
 }
 
 /// The height the menu may have (logical px): the room above the island, or beside a vertical dock the work area's height (what
 /// `place_rect` shortens a taller menu to).
 fn room_of(basis: Basis) -> f32 {
+    if let Some(anchor) = basis.external {
+        return anchor.room();
+    }
     match basis.edge {
         DockEdge::Bottom => room_above(basis.glass.top, basis.work.top, basis.scale, geo::GAP),
         DockEdge::Right => basis.work.height() as f32 / basis.scale.max(0.01),
@@ -214,6 +218,9 @@ fn room_of(basis: Basis) -> f32 {
 /// left edge (beside a vertical dock, with its top edge). Centred on the logo, it was pushed against the monitor's edge: the logo is
 /// nearer to that edge than half the menu's width.
 fn place_rect(basis: Basis, size: (f32, f32)) -> Rect {
+    if let Some(anchor) = basis.external {
+        return anchor.place(size);
+    }
     geo::place_on_edge(basis.glass, size, basis.scale, geo::Side::Left, basis.work, basis.edge)
 }
 

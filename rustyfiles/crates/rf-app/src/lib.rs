@@ -1140,6 +1140,11 @@ pub(crate) fn start_mark(step: &str) {
 }
 
 pub fn main() {
+    #[cfg(windows)]
+    if dock::companion::is_running() {
+        dock::companion::run();
+        return;
+    }
     // `--directlook ...`: DirectLook, the preview, which runs in this program since it stopped being a copy of it of its own (63 MB
     // of the Setup). Before everything else: it is a program of its own with its own start-up (look::app::main).
     if std::env::args().nth(1).as_deref() == Some(look::app::DISPATCH_ARG) {
