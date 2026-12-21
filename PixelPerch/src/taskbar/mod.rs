@@ -154,6 +154,7 @@ fn mode_of(t: &TaskbarCfg) -> Option<Mode> {
 /// Whether a config change needs the bars re-created (rather than redrawn).
 fn same_bars(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
     a.monitors == b.monitors && a.shape == b.shape && a.edge == b.edge && a.height_dip() == b.height_dip() && a.gap_dip() == b.gap_dip() && a.icon_scale() == b.icon_scale()
+        && a.collapsed_height_dip() == b.collapsed_height_dip() && a.collapsed_width_dip() == b.collapsed_width_dip()
 }
 
 /// Work queued while the host was busy.

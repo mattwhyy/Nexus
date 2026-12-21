@@ -51,14 +51,12 @@ const SHOULDER: f32 = 10.0;
 
 /// How much of a tucked dock's window stays on the screen's edge (px).
 const STRIP_PX: i32 = 2;
-/// Nexus bottom auto-hide: a centered capsule, in DIPs.
-const COLLAPSED_WIDTH: f32 = 220.0;
-const COLLAPSED_HEIGHT: f32 = 12.0;
+/// Nexus bottom auto-hide: fade icons as the glass morphs.
 const COLLAPSED_FADE_MS: i64 = 120;
 
-fn collapsed_rect(dock: RectI, scale: f32) -> RectI {
-    let w = ((COLLAPSED_WIDTH * scale).round() as i32).clamp(1, dock.width().max(1));
-    let h = ((COLLAPSED_HEIGHT * scale).round() as i32).clamp(1, dock.height().max(1));
+fn collapsed_rect(dock: RectI, scale: f32, width: f32, height: f32) -> RectI {
+    let w = ((width * scale).round() as i32).clamp(1, dock.width().max(1));
+    let h = ((height * scale).round() as i32).clamp(1, dock.height().max(1));
     let left = dock.left + (dock.width() - w) / 2;
     RectI { left, right: left + w, top: dock.bottom - h, bottom: dock.bottom }
 }
@@ -66,9 +64,14 @@ fn collapsed_rect(dock: RectI, scale: f32) -> RectI {
 #[test]
 fn collapsed_pill_is_centered_and_dpi_aware() {
     let dock = RectI { left: 100, top: 1000, right: 900, bottom: 1068 };
-    assert_eq!(collapsed_rect(dock, 1.0), RectI { left: 390, top: 1056, right: 610, bottom: 1068 });
-    assert_eq!(collapsed_rect(dock, 1.5), RectI { left: 335, top: 1050, right: 665, bottom: 1068 });
-    assert_eq!(collapsed_rect(RectI { right: 200, ..dock }, 2.0).width(), 100);
+    let cfg = TaskbarCfg::default();
+    let (w, h) = (cfg.collapsed_width_dip(), cfg.collapsed_height_dip());
+    assert_eq!(h, crate::config::IslandCfg::default().slim_h);
+    assert_eq!(collapsed_rect(dock, 1.0, w, h), RectI { left: 390, top: 1062, right: 610, bottom: 1068 });
+    assert_eq!(collapsed_rect(dock, 1.5, w, h), RectI { left: 335, top: 1059, right: 665, bottom: 1068 });
+    assert_eq!(collapsed_rect(dock, 1.0, w, 2.0).height(), 2);
+    assert_eq!(collapsed_rect(dock, 1.0, w, 12.0).height(), 12);
+    assert_eq!(collapsed_rect(RectI { right: 200, ..dock }, 2.0, w, h).width(), 100);
 }
 
 /// `dip` moved to the nearest whole number of pixels at `scale`: two glass
@@ -300,6 +303,8 @@ pub struct Bar {
     tucking: bool,
     /// The bottom capsule is active; fullscreen may temporarily hide it.
     pill_active: bool,
+    collapsed_width: f32,
+    collapsed_height: f32,
     /// The pointer is pushing against its edge; `TIMER_EDGE` runs.
     pub edge_touched: bool,
     pub side: Side,
@@ -464,6 +469,8 @@ impl Bar {
             hiding: Hiding::default(),
             tucking: false,
             pill_active: false,
+            collapsed_width: cfg.collapsed_width_dip(),
+            collapsed_height: cfg.collapsed_height_dip(),
             edge_touched: false,
             side,
             thick,
@@ -538,7 +545,7 @@ impl Bar {
     }
 
     fn pill(&self, dock: RectI) -> RectI {
-        collapsed_rect(dock, self.monitor.scale)
+        collapsed_rect(dock, self.monitor.scale, self.collapsed_width, self.collapsed_height)
     }
 
     /// Keep a stable composition origin through the morph. Once settled,

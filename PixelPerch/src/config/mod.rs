@@ -625,6 +625,9 @@ pub struct TaskbarCfg {
     pub wheel_volume: bool,
     /// Dock thickness in DIPs (32..=72): its height, or its width on a side edge.
     pub height: f32,
+    /// Size of the auto-hidden bottom capsule in DIPs.
+    pub collapsed_height: f32,
+    pub collapsed_width: f32,
     /// Gap between the dock and the screen edge in DIPs (0..=24).
     pub gap: f32,
     /// The app icons' size in percent (100..=150).
@@ -672,6 +675,8 @@ impl Default for TaskbarCfg {
             clock: false,
             wheel_volume: false,
             height: 48.0,
+            collapsed_height: IslandCfg::default().slim_h,
+            collapsed_width: 220.0,
             gap: 8.0,
             icons: 100.0,
             pinned: None,
@@ -694,6 +699,15 @@ impl TaskbarCfg {
 
     pub fn height_dip(&self) -> f32 {
         self.height.clamp(32.0, 72.0)
+    }
+
+    /// Same thickness range as the Dynamic Island's thin line.
+    pub fn collapsed_height_dip(&self) -> f32 {
+        self.collapsed_height.clamp(crate::layout::SLIM_H_MIN, crate::layout::SLIM_H_MAX)
+    }
+
+    pub fn collapsed_width_dip(&self) -> f32 {
+        self.collapsed_width.clamp(140.0, 480.0)
     }
 
     /// How much larger than usual the app icons are drawn (1..=1.5).

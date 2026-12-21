@@ -445,6 +445,8 @@ pub fn pages() -> Vec<Page> {
                     },
                 ),
                 row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", 32.0, 72.0, 2.0, "", |c| c.taskbar.height_dip())),
+                row("Collapsed pill thickness", "Bottom taskbar with Auto-hide on; same range as the island's thin line", slider("taskbar", "collapsed_height", SLIM_H_MIN, SLIM_H_MAX, 1.0, "", |c| c.taskbar.collapsed_height_dip())).apart(),
+                row("Collapsed pill width", "Width of the hidden bottom taskbar", slider("taskbar", "collapsed_width", 140.0, 480.0, 10.0, "", |c| c.taskbar.collapsed_width_dip())),
                 row(k!("Icon size"), k!("How large the app icons are"), slider("taskbar", "icons", 100.0, 150.0, 10.0, "%", |c| c.taskbar.icons.clamp(100.0, 150.0))),
                 row(k!("Gap from edge"), k!("Space between an island dock and the screen edge"), slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
             ],
@@ -684,7 +686,7 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            ["enabled", "shape", "width", "edge", "autohide", "hide", "under", "monitors", "apps", "tray", "badges", "start_logo", "start", "search", "rustyfiles", "mic", "network", "net_speed", "sound", "language", "battery", "quick", "clock", "wheel_volume", "desktop", "desktop_line", "zoom", "speed", "height", "icons", "gap"]
+            ["enabled", "shape", "width", "edge", "autohide", "hide", "under", "monitors", "apps", "tray", "badges", "start_logo", "start", "search", "rustyfiles", "mic", "network", "net_speed", "sound", "language", "battery", "quick", "clock", "wheel_volume", "desktop", "desktop_line", "zoom", "speed", "height", "collapsed_height", "collapsed_width", "icons", "gap"]
         );
     }
 
