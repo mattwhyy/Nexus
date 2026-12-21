@@ -19,11 +19,7 @@ pub fn place_args(place: Place) -> Vec<String> {
 
 pub(crate) fn run_rustyfiles(args: Vec<String>) {
     std::thread::spawn(move || {
-        let exe = match if super::companion::is_running() {
-            super::companion::installed_file_manager().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
-        } else {
-            std::env::current_exe()
-        } {
+        let exe = match std::env::current_exe() {
             Ok(e) => e,
             Err(e) => {
                 log::warn!("dock: cannot find rustyfiles.exe: {e}");

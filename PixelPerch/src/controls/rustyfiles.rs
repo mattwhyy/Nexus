@@ -1,16 +1,14 @@
-//! Launches the installed rustyfiles tools from the island and dock.
+//! Launches the bundled Nexus Explorer and task manager from the island and taskbar.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use windows::Win32::UI::Shell::FOLDERID_LocalAppData;
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
-use crate::setup::install::known;
 
 pub fn open(args: &[&str]) -> bool {
-    known(&FOLDERID_LocalAppData).is_some_and(|local| {
-        start(&local.join(r"rustyfiles\current\rustyfiles.exe"), args)
+    std::env::current_exe().ok().is_some_and(|exe| {
+        start(&exe.with_file_name("NexusExplorer.exe"), args)
     })
 }
 
@@ -36,13 +34,11 @@ fn hypertask_exe(addon: &Path, manifest: &[u8]) -> Option<PathBuf> {
 }
 
 pub fn task_manager() -> bool {
-    let Some(local) = known(&FOLDERID_LocalAppData) else { return false };
-    [r"rustyfiles-addons\hypertask", r"rustyfiles\addons\hypertask"].into_iter().any(|folder| {
-        let addon = local.join(folder);
-        std::fs::read(addon.join("installed.json")).ok()
-            .and_then(|manifest| hypertask_exe(&addon, &manifest))
-            .is_some_and(|exe| start(&exe, &[]))
-    })
+    let Some(exe) = std::env::current_exe().ok() else { return false };
+    let addon = exe.with_file_name("data").join("explorer").join("addons").join("hypertask");
+    std::fs::read(addon.join("installed.json")).ok()
+        .and_then(|manifest| hypertask_exe(&addon, &manifest))
+        .is_some_and(|exe| start(&exe, &[]))
 }
 
 fn start(exe: &Path, args: &[&str]) -> bool {

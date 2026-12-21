@@ -20,7 +20,9 @@ pub const APP_ID: &str = "velopack.rustyfiles";
 /// copy's pinned button nor start the installed copy from it (discussion 1208). Notifications keep [`APP_ID`], which is the one
 /// a shortcut is registered for.
 pub fn window_app_id() -> &'static str {
-    if rf_win::portable::data_dir().is_some() { "velopack.rustyfiles.portable" } else { APP_ID }
+    if std::env::current_exe().ok().and_then(|exe| exe.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|n| n.eq_ignore_ascii_case("NexusExplorer.exe")) {
+        "Nexus.Personal.Explorer"
+    } else if rf_win::portable::data_dir().is_some() { "velopack.rustyfiles.portable" } else { APP_ID }
 }
 
 /// Whether a process started with this first argument may apply a waiting update as it starts. Velopack does that before any code

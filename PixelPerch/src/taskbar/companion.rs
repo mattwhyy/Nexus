@@ -20,7 +20,7 @@ pub(super) struct Bridge {
 
 impl Bridge {
     pub(super) fn open() -> Option<Self> {
-        let exe = std::env::current_exe().ok()?.with_file_name("rustyfiles-menu-host.exe");
+        let exe = std::env::current_exe().ok()?.with_file_name("NexusExplorer.exe");
         if !exe.is_file() {
             return None;
         }

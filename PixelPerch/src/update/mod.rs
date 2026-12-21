@@ -30,6 +30,7 @@ const FEED: &str = match option_env!("PIXELPERCH_FEED") {
     None => "https://github.com/Rover1218/PixelPerch/releases/latest/download/",
 };
 const SETUP: &str = "PixelPerch-Setup.exe";
+const NEXUS_LOCAL_BUILD: bool = true;
 const EVERY: Duration = Duration::from_secs(10 * 60);
 /// After signing in, the network takes a moment.
 const FIRST: Duration = Duration::from_secs(20);
@@ -58,7 +59,8 @@ fn folder() -> PathBuf {
 
 /// UI thread: starts looking, or only when asked to (`by_itself` off).
 pub fn sync(by_itself: bool, tx: &EventSender) {
-    if STORE {
+    // Nexus is built locally; never download an upstream executable over it.
+    if STORE || NEXUS_LOCAL_BUILD {
         return;
     }
     TO_APP.set(Some(tx.clone()));

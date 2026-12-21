@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::io::BufRead;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
@@ -102,10 +101,6 @@ impl FromStr for Request {
         }
         Ok(Self::Menu(menu, Anchor { button, work, scale, edge }))
     }
-}
-
-pub(super) fn installed_file_manager() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|local| local.join(r"rustyfiles\current\rustyfiles.exe")).filter(|exe| exe.is_file())
 }
 
 pub(crate) fn is_running() -> bool {

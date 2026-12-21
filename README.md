@@ -1,36 +1,31 @@
-# PixelPerch + rustyfiles
+# Nexus
 
-A personal Windows build with PixelPerch's island and taskbar, the actual
-rustyfiles Start and system menus, HyperSearch, and HyperTask.
+A personal Windows desktop suite: Dynamic Island, taskbar, Start and system menus, Explorer, HyperSearch and HyperTask.
 
-| Action | Opens |
-| --- | --- |
-| Click the Start button | rustyfiles Start |
-| Right-click the Start button | rustyfiles system menu next to the button |
-| Click Search or press the PixelPerch Search shortcut | HyperSearch |
-| Choose Task Manager in either menu | HyperTask |
-| Open a drive or choose Show in folder | rustyfiles |
-
-The menu host opens on demand and keeps its windows for later clicks. It
-ends when PixelPerch closes the connection. The installed rustyfiles copy
-continues to handle folders, search, and its own background services.
+Phase 1 consolidates the distribution and runtime routing; it does not yet link both UI engines into one binary.
 
 ## Build and run
 
-Use the x64 Windows MSVC Rust toolchain and the Visual Studio C++ build
-tools with a Windows SDK. Install rustyfiles and its HyperTask add-on
-through **Settings → Add-ons**.
+Use the x64 Windows MSVC Rust toolchain, Visual Studio C++ build tools and Windows SDK.
 
-Run `.\Build.ps1` in PowerShell. This builds both apps into
-`dist\PixelPerch-Rustyfiles`. Keep `PixelPerch.exe` and
-`rustyfiles-menu-host.exe` in the same folder.
+1. Quit the old PixelPerch and disable the installed rustyfiles Dock in its settings before testing. Do not select rustyfiles as the Windows shell.
+2. Run `.\Build.ps1` in PowerShell.
+3. Open `dist\Nexus\Nexus.exe`. Keep NexusExplorer.exe in the same folder.
+4. Optionally copy the old PixelPerch config.toml into dist\Nexus\data (keep startup and updates off and taskbar.rustyfiles on). Do not copy the full rustyfiles profile; the new Explorer has its own profile.
+5. The build imports an existing HyperTask installation into Nexus's private add-ons folder if available. Otherwise install HyperTask in Nexus Explorer's add-ons page, or use the Windows Task Manager fallback.
 
-Quit the other PixelPerch copy before opening the portable one. The setup
-creates a basic profile on the first build. To bring over your existing
-preferences, copy the stock app's `data\config.toml` to the portable
-`data` folder, enable **Use rustyfiles** under **Settings → Taskbar**,
-and keep automatic updates and startup off for the portable copy.
+## Runtime architecture
 
-Each upstream project retains its license and attribution under its
-source directory. The repository excludes local preferences, clipboard
-history, and build outputs.
+- Nexus.exe: island and taskbar, plus a separate crash-recovery watchdog mode.
+- NexusExplorer.exe: GPUI file manager, search and the on-demand Start/system menu host. No installed rustyfiles executable is required for these explicit routes.
+- Nexus Explorer's own dock/shell command modes are blocked in the packaged binary; the upstream menu code is retained.
+- Explorer data is stored in dist\Nexus\data\explorer, with independent single-instance pipes. The island retains dist\Nexus\data\config.toml.
+- HyperTask remains an optional binary add-on, not yet linked or vendored from source.
+
+Windows integration settings, remaining upstream labels and special helper routes still need an audit. The original source trees and license notices are preserved. Do not register this experimental build as your Windows shell or default file manager until the integration has been tested.
+
+## Development
+
+Next: audit remaining stock-app paths and duplicated services, integrate menus into the Explorer GPUI runtime, unify settings/appearance, vendor HyperTask, and investigate a single Rust executable with isolated watchdog mode.
+
+Original project MIT licenses: PixelPerch/LICENSE and rustyfiles/LICENSE. The Nexus mark is a white geometric N on black.
