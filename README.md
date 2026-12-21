@@ -5,7 +5,7 @@
   <p><a href="https://github.com/mattwhyy/Nexus/releases">Builds & releases</a> · <a href="https://github.com/mattwhyy/Nexus/tree/nexus">Source</a></p>
 </div>
 
-Nexus is my attempt at making Windows feel a little more like *my* operating system. It's a personal project, built with a lot of AI-assisted coding and some very opinionated UI choices. I wanted the Dynamic Island, taskbar, file manager and task manager I was already using to feel like one app instead of three unrelated ones.
+Nexus is my attempt at making Windows feel a little more like *my* operating system. It's a personal project, built with a lot of AI-assisted coding and some very opinionated UI choices. I wanted the Dynamic Island, taskbar, file manager and task manager I was already using to feel like one app instead of three unrelated ones. This README was written by Codex and the only reason the repo is public is so that I can have unlimited GitHub Action minutes.
 
 This is not a new operating system or a polished commercial product. It's an experimental desktop customization project for Windows, based on existing open-source software. Expect bugs, unfinished features and occasional questionable decisions.
 
