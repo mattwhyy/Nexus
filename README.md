@@ -58,3 +58,7 @@ The upstream source trees and license notices are retained, including third-part
 Nexus is an independent personal project, not affiliated with Microsoft or the original projects. Use it at your own risk; there is no support commitment or guarantee that it will work on your setup.
 
 For implementation details, testing and known limitations, see [development notes](docs/development.md) and [the Windows smoke tests](docs/windows-smoke-test.md).
+
+### Assistant
+
+The island's Assistant tab is a privacy-conscious launcher for the official ChatGPT desktop app, Quick Chat and Windows Snipping Tool. It does not call an AI API, read ChatGPT credentials, or send messages or screenshots automatically. Use your existing account, choose Chat and Instant and enable Temporary Chat when desired. Quick Chat depends on the desktop app's configured shortcut and current mode; Nexus cannot enforce the model, mode, or temporary-chat setting. Capture a screen region, mark it up in Snipping Tool, and paste or attach it in ChatGPT yourself. The web option is a fallback if the app is unavailable or opens in a different mode.

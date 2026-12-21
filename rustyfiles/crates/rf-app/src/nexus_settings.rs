@@ -115,6 +115,21 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
             Some("Keep the built-in Nexus File Explorer on your taskbar even when all its windows are closed."),
             switch("nexus-pin-explorer", p, on, move |_, cx| report(native::set_explorer_pinned(!on), cx))));
     }
+    if index == 6 {
+        out.push(card(p, L::Settings, "Nexus Assistant",
+            Some("Uses your signed-in ChatGPT app, not an API key. Select Chat and Instant (disable automatic higher reasoning if offered), then enable Temporary Chat in a new chat. Nexus cannot lock the model or mode."),
+            button("nexus-assistant-models", p, "Model guide", |_, cx| {
+                let r = std::process::Command::new("explorer.exe").arg("https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
+                report(r, cx);
+            })));
+        out.push(card(p, L::Settings, "Screenshots and privacy",
+            Some("Capture screen opens Windows Snipping Tool. Mark up, copy and paste into ChatGPT, then review before sending. Quick Chat uses Win+Alt+P on the new ChatGPT desktop app if that shortcut is enabled; verify the model and mode before sending."),
+            button("nexus-assistant-temporary", p, "Temporary Chat guide", |_, cx| {
+                let r = std::process::Command::new("explorer.exe").arg("https://help.openai.com/en/articles/8914046-temporary-chat-in-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
+                report(r, cx);
+            })));
+        return out;
+    }
     if index == 10 {
         out.push(card(p, L::Settings, "Set up notifications",
             Some("Register Nexus's local identity. If PowerShell says the downloaded script is not signed, review Nexus-Identity.ps1, then unblock only that file in Windows Properties if you trust it. Keep your execution policy unchanged. Setup logs to data/notification-setup.log."),

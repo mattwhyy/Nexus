@@ -148,7 +148,7 @@ pub fn advanced_options() -> bool { ADVANCED_OPTIONS.with(|a| a.get()) }
 pub fn set_advanced_options(on: bool) { ADVANCED_OPTIONS.with(|a| a.set(on)); }
 
 pub fn essential(sub: Sub) -> bool {
-    matches!(sub, Sub::NexusShell(0 | 1 | 2 | 3 | 4 | 5 | 7 | 8 | 9 | 10)
+    matches!(sub, Sub::NexusShell(0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10)
         | Sub::NexusTask | Sub::AppearanceTheme | Sub::AppearanceWindow
         | Sub::Tabs | Sub::FilesView | Sub::FilesLayout | Sub::FilesBehaviour
         | Sub::FilesDelete | Sub::ContextMenu | Sub::HyperSearch | Sub::LookWindow
@@ -198,7 +198,7 @@ pub static SUBS: [SubInfo; 60] = [
     s(Sub::NexusShell(3), Cat::Shell, L::Settings, "Popups", "Volume, brightness and notifications", true),
     s(Sub::NexusShell(4), Cat::Shell, L::PanelBottom, "Taskbar", "Position, icons, Start and system tray", true),
     s(Sub::NexusShell(5), Cat::Shell, L::PanelTop, "Island tabs", "Choose which panels are visible", true),
-    s(Sub::NexusShell(6), Cat::Shell, L::Settings, "AI", "Assistant options", true),
+    s(Sub::NexusShell(6), Cat::Shell, L::Settings, "Assistant", "ChatGPT and screen capture", true),
     s(Sub::NexusShell(7), Cat::Shell, L::Settings, "Music", "Playback, lyrics and colours", true),
     s(Sub::NexusShell(8), Cat::Shell, L::Settings, "Calendar", "Events and calendar feeds", true),
     s(Sub::NexusShell(9), Cat::Shell, L::Copy, "Clipboard", "Clipboard history and actions", true),

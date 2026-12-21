@@ -75,7 +75,7 @@ impl PanelId {
     pub fn title(self) -> &'static str {
         match self {
             PanelId::Music => k!("Music"),
-            PanelId::Ai => k!("AI"),
+            PanelId::Ai => if cfg!(feature = "nexus") { "Assistant" } else { k!("AI") },
             PanelId::Calendar => k!("Calendar"),
             PanelId::Todo => k!("Todo"),
             PanelId::Notes => k!("Notes"),

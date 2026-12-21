@@ -43,12 +43,74 @@ fn tile(i: usize, n: usize, area: RectF) -> RectF {
     RectF { x: area.x + (i % cols) as f32 * (w + GAP), y: area.y + (i / cols) as f32 * (h + GAP), w, h }
 }
 
+// Nexus delegates conversation, account access and uploads to the official
+// ChatGPT client. No API keys, session tokens or private endpoints are used.
+fn open_chatgpt() {
+    std::thread::spawn(|| {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        let launched = if initialized {
+            let apps = crate::search::shell::app_list();
+            let found = apps.iter()
+                .filter(|(name, id)| {
+                    (name.eq_ignore_ascii_case("ChatGPT") || name.eq_ignore_ascii_case("ChatGPT Classic"))
+                        && id.to_ascii_lowercase().starts_with("openai.")
+                })
+                .min_by_key(|(name, _)| !name.eq_ignore_ascii_case("ChatGPT"));
+            let launched = found.is_some_and(|(_, id)| crate::taskbar::pins::launch_app(id));
+            unsafe { CoUninitialize(); }
+            launched
+        } else { false };
+        if !launched {
+            system::open("https://chatgpt.com/");
+        }
+    });
+}
+
+const ASSISTANT_BUTTONS: [(&str, &str); 4] = [
+    ("Open ChatGPT", "Official desktop app"),
+    ("Quick Chat", "Win + Alt + P"),
+    ("Capture screen", "Select and mark up"),
+    ("ChatGPT on web", "Use your account"),
+];
+
+fn assistant_rect(i: usize, area: RectF) -> RectF {
+    let gap = 7.0;
+    let w = (area.w - 3.0 * gap) / 2.0;
+    let h = ((area.h - 53.0 - 3.0 * gap) / 2.0).max(0.0);
+    RectF {
+        x: area.x + gap + (i % 2) as f32 * (w + gap),
+        y: area.y + 43.0 + (i / 2) as f32 * (h + gap),
+        w, h,
+    }
+}
+
+fn draw_assistant(p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+    let theme = p.theme.clone();
+    let title = TextStyle { size: 15.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+    let label = TextStyle { size: 13.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+    let sub = TextStyle { size: 11.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
+    p.text("Nexus Assistant", RectF { y: area.y + 1.0, h: 22.0, ..area }, &title);
+    p.text("Use Chat + Instant + Temporary Chat before sending", RectF { y: area.y + 24.0, h: 17.0, ..area }, &sub);
+    for (i, (name, detail)) in ASSISTANT_BUTTONS.iter().enumerate() {
+        let r = assistant_rect(i, area);
+        let c = if i == 0 { theme.accent } else { theme.text };
+        p.round_rect(r, 12.0, Rgba(c.0, c.1, c.2, if i == 0 { 0x35 } else { TILE_ALPHA }));
+        let y = r.y + ((r.h - 34.0) / 2.0).max(0.0);
+        p.text(name, RectF { y, h: 18.0, ..r }, &label);
+        p.text(detail, RectF { y: y + 18.0, h: 16.0, ..r }, &sub);
+        hits.push(HitRegion { rect: r, action: Action::Ai(i), drag: false });
+    }
+    p.text("Paste your snip in ChatGPT; nothing is sent by Nexus.", RectF { y: area.y + area.h - 17.0, h: 16.0, ..area }, &sub);
+}
+
 impl Panel for AiPanel {
     fn id(&self) -> PanelId {
         PanelId::Ai
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        if cfg!(feature = "nexus") { return; }
         self.tiles = tiles(&ctx.cfg.ai);
         if self.tiles.iter().any(|t| matches!(t.face, Face::App(_))) {
             crate::ui::app_icons::start(ctx.tx.clone());
@@ -58,6 +120,10 @@ impl Panel for AiPanel {
     fn on_close(&mut self, _ctx: &mut Ctx) {}
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        if cfg!(feature = "nexus") {
+            draw_assistant(p, area, hits);
+            return;
+        }
         let theme = p.theme.clone();
         let name = TextStyle { size: 11.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
         let n = self.tiles.len();
@@ -80,6 +146,23 @@ impl Panel for AiPanel {
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
+        if cfg!(feature = "nexus") {
+            if let Action::Ai(i) = a {
+                ctx.tx.send(AppEvent::CloseIsland);
+                match *i {
+                    0 => open_chatgpt(),
+                    // Documented official Quick Chat shortcut. This only
+                    // opens the UI, never selects a model or submits a prompt.
+                    1 => system::send_keys(&[system::VK_LWIN, 0x12, b'P' as u16]),
+                    // Windows Snipping Tool: the user chooses the region,
+                    // reviews/marks up the image and copies it themselves.
+                    2 => system::send_keys(&[system::VK_LWIN, 0x10, b'S' as u16]),
+                    3 => system::open("https://chatgpt.com/"),
+                    _ => {}
+                }
+            }
+            return false;
+        }
         if let Action::Ai(i) = a
             && let Some(t) = self.tiles.get(*i)
         {
@@ -106,6 +189,14 @@ mod tests {
     fn every_assistant_has_a_tile_of_its_own_with_room_for_its_name() {
         let area = RectF { x: 0.0, y: 0.0, w: 528.0, h: 202.0 };
         let mut hits = Vec::new();
+        if cfg!(feature = "nexus") {
+            crate::ui::painter::shot::take("ai", 528, 202, |p| AiPanel::default().draw(p, area, &mut hits));
+            assert_eq!(hits.len(), ASSISTANT_BUTTONS.len());
+            assert!(hits.iter().all(|hit| hit.rect.x >= area.x && hit.rect.y >= area.y
+                && hit.rect.x + hit.rect.w <= area.x + area.w
+                && hit.rect.y + hit.rect.h <= area.y + area.h - 17.0));
+            return;
+        }
         crate::ui::painter::shot::take("ai", 528, 202, |p| {
             AiPanel::default().draw(p, area, &mut hits);
             let st = TextStyle { size: 11.0, weight: 600, ..TextStyle::default() };
