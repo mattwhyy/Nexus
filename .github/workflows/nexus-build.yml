@@ -64,8 +64,7 @@ jobs:
       - name: Restore unchanged source timestamps
         shell: pwsh
         run: |
-          # Record only tracked source bytes. Never backdate a changed Git blob.
-          # The manifest is stored with the matching compiled fingerprints.
+          # Restore only identical tracked Git blobs using the cached manifest.
           $manifest = Join-Path $env:GITHUB_WORKSPACE 'rustyfiles/target/fast/.fingerprint/nexus-source-mtimes.json'
           $old = @{}
           if (Test-Path -LiteralPath $manifest) {
@@ -75,28 +74,7 @@ jobs:
           $next = @{}
           $restored = 0
           foreach ($line in (git -c core.quotepath=false ls-files --stage)) {
-            if ($line -notmatch '^100(?:644|755) ([0-9a-f]{40,64}) 0\t(.+)
-        shell: pwsh
-        run: ./Build.ps1
-      - name: Publish the prebuilt archive
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./Publish-Nexus.ps1
-      # Publish first so a potentially large cache upload cannot delay the release.
-      # Cargo validates fingerprints and recompiles changed crates on the next run.
-      - name: Save compiled Rust artifacts
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: |
-            rustyfiles/target/fast/.fingerprint
-            rustyfiles/target/fast/build
-            rustyfiles/target/fast/deps
-            rustyfiles/target/fast/incremental
-          key: ${{ steps.compiled.outputs.cache-primary-key }}
-) { continue }
+            if ($line -notmatch '^100(?:644|755) ([0-9a-f]{40,64}) 0\t(.+)$') { continue }
             $blob = $Matches[1]
             $rel = $Matches[2]
             if ($rel -notmatch '^(rustyfiles|PixelPerch)/') { continue }
