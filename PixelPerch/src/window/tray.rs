@@ -111,11 +111,16 @@ impl Tray {
     /// Shows the menu at the cursor and returns the chosen command.
     /// `taskbar`: our bar is replacing Windows' (offers to undo that);
     /// `update`: one can be installed.
-    pub fn show_menu(&self, paused: bool, taskbar: bool, update: bool, dark: bool) -> Option<TrayCommand> {
+    pub fn show_menu(&self, paused: bool, taskbar: bool, update: bool, dark: bool, island: bool) -> Option<TrayCommand> {
         theme_menus(dark);
         unsafe {
             let menu = CreatePopupMenu().ok()?;
-            for (id, label) in menu_items(paused, taskbar, update) {
+            let items = if cfg!(feature = "nexus") && island {
+                vec![(ID_SETTINGS, "Island settings"),
+                     (ID_PAUSE, if paused { "Show island" } else { "Pause island" }),
+                     (SEPARATOR, ""), (ID_RESTART, "Restart Nexus"), (ID_QUIT, "Quit Nexus")]
+            } else { menu_items(paused, taskbar, update) };
+            for (id, label) in items {
                 if id == SEPARATOR {
                     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
                 } else {

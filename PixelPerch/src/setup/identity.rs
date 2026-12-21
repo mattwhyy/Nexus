@@ -211,7 +211,7 @@ pub fn register(dir: &Path, ask: bool) -> Outcome {
                 }
             }
             Ok(status) => Outcome::Failed(format!("Notification setup failed ({status}). See data/notification-setup.log")),
-            Err(e) => Outcome::Failed(e.to_string()),
+            Err(e) => Outcome::Failed(format!("Could not start notification setup: {e}")),
         };
     }
     if crate::store::STORE || registered().iter().any(|p| is_current(p, dir)) {

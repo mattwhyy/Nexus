@@ -73,9 +73,20 @@ pub(crate) fn route_shared(message: &str, cx: &mut App) -> Option<bool> {
     }
     let settings = cx.global::<Settings>().clone();
     // These are dock-only presentation preferences, not Explorer's theme.
-    super::look::set_plain(settings.dock_opaque || settings.dock_performance);
-    super::look::set_opacity(settings.dock_opacity);
-    super::look::set_follows_app_theme(settings.dock_bar_app_theme);
+    if crate::is_nexus_explorer() {
+        // The native taskbar owns the bar. Its GPUI popups follow the shared
+        // Appearance material, not the retired rustyfiles dock preferences.
+        let solid = settings.backdrop == crate::settings::BackdropPref::Solid;
+        super::look::set_plain(solid);
+        super::look::set_popup_no_glass(settings.backdrop != crate::settings::BackdropPref::Glass);
+        super::look::set_opacity(None);
+        super::look::set_follows_app_theme(true);
+        rf_win::glass::set_tint_opacity_override(None);
+    } else {
+        super::look::set_plain(settings.dock_opaque || settings.dock_performance);
+        super::look::set_opacity(settings.dock_opacity);
+        super::look::set_follows_app_theme(settings.dock_bar_app_theme);
+    }
     let state = cx.global_mut::<SharedMenus>();
     state.last_request = std::time::Instant::now();
     let glass = state.glass.clone();
@@ -224,9 +235,20 @@ pub(crate) fn run() {
     rf_win::dock::layout::set_radius(settings.dock_corner_radius as f32);
     rf_win::glass::set_look(settings.hyperglass_look());
     rf_win::glass::set_tint_opacity_override(settings.dock_opacity.map(|opacity| f32::from(opacity.min(100)) / 100.0));
-    super::look::set_plain(settings.dock_opaque || settings.dock_performance);
-    super::look::set_opacity(settings.dock_opacity);
-    super::look::set_follows_app_theme(settings.dock_bar_app_theme);
+    if crate::is_nexus_explorer() {
+        // The native taskbar owns the bar. Its GPUI popups follow the shared
+        // Appearance material, not the retired rustyfiles dock preferences.
+        let solid = settings.backdrop == crate::settings::BackdropPref::Solid;
+        super::look::set_plain(solid);
+        super::look::set_popup_no_glass(settings.backdrop != crate::settings::BackdropPref::Glass);
+        super::look::set_opacity(None);
+        super::look::set_follows_app_theme(true);
+        rf_win::glass::set_tint_opacity_override(None);
+    } else {
+        super::look::set_plain(settings.dock_opaque || settings.dock_performance);
+        super::look::set_opacity(settings.dock_opacity);
+        super::look::set_follows_app_theme(settings.dock_bar_app_theme);
+    }
     settings::ANIM.store(if settings.dock_performance { AnimPref::Off as u8 } else { settings.animations as u8 }, Ordering::Relaxed);
     settings::DOCK_HYPERTASK.store(true, Ordering::Relaxed);
     settings::THEME.store(settings.theme as u8, Ordering::Relaxed);

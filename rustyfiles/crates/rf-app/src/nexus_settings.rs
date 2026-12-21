@@ -113,7 +113,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     }
     if index == 10 {
         out.push(card(p, L::Settings, "Set up notifications",
-            Some("Register Nexus's local identity. The setup console stays open and records the full result in data/notification-setup.log. Restart Nexus after successful registration."),
+            Some("Register Nexus's local identity. If PowerShell says the downloaded script is not signed, review Nexus-Identity.ps1, then unblock only that file in Windows Properties if you trust it. Keep your execution policy unchanged. Setup logs to data/notification-setup.log."),
             button("nexus-setup-notifications", p, "Set up", |_, cx| {
                 let result = (|| -> Result<(), String> {
                     use std::os::windows::process::CommandExt;

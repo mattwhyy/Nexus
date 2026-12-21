@@ -1938,8 +1938,12 @@ impl App {
     }
 
     /// The tray icon's menu, at the cursor.
-    fn show_app_menu(&mut self) {
-        if let Some(cmd) = self.tray.show_menu(self.paused, taskbar::enabled(), matches!(update::status(), Status::Ready(_)), crate::window::tray::wants_dark_menu(self.cfg.current.active_theme())) {
+    fn show_app_menu(&mut self, island: bool) {
+        if let Some(cmd) = self.tray.show_menu(self.paused, taskbar::enabled(), matches!(update::status(), Status::Ready(_)), crate::window::tray::wants_dark_menu(self.cfg.current.active_theme()), island) {
+            if cfg!(feature = "nexus") && island && matches!(cmd, TrayCommand::OpenSettings)
+                && crate::controls::rustyfiles::open(&["--settings=island"]) {
+                return;
+            }
             self.run_tray(cmd);
         }
     }
@@ -2484,13 +2488,13 @@ impl App {
             }
             // The tray icon's menu, also when that icon is hidden (#22).
             WM_RBUTTONUP => {
-                self.show_app_menu();
+                self.show_app_menu(true);
                 Some(LRESULT(0))
             }
             WM_APP_TRAY => {
                 let mouse = (lparam.0 as u32) & 0xFFFF;
                 if mouse == WM_RBUTTONUP || mouse == WM_LBUTTONUP {
-                    self.show_app_menu();
+                    self.show_app_menu(false);
                 }
                 Some(LRESULT(0))
             }

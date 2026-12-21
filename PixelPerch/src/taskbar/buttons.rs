@@ -281,6 +281,7 @@ pub(super) enum MenuCmd {
     Open(String),
     Run(TrayCommand),
     SetAutohide(bool),
+    SetExplorerPin(bool),
     TaskManager,
     /// Start this program (one already running then shows itself).
     Start(String),
@@ -676,10 +677,28 @@ impl Host {
     pub(super) fn dock_menu(&mut self, i: usize, x: i32, y: i32) {
         let hides = self.cfg.hiding() != BarHide::Off;
         let update = matches!(crate::update::status(), crate::update::Status::Ready(_));
-        let items = dock_lines(super::paused(), hides, super::enabled(), update)
-            .into_iter()
-            .map(|l| MenuItem::item(tr(l.label()).into(), l.glyph(), None, l == DockLine::Update, l.cmd()))
-            .collect();
+        let items = if cfg!(feature = "nexus") {
+            let pinned = self.cfg.pinned.as_ref().is_none_or(|list| list.iter().any(|e| pins::is_explorer_pin(e)));
+            let mut items = vec![
+                MenuItem::item("Taskbar settings".into(), Some(GLYPH_SETTINGS), None, false, MenuCmd::Run(TrayCommand::TaskbarSettings)),
+                MenuItem::item(if pinned { "Unpin File Explorer".into() } else { "Pin File Explorer".into() }, Some(if pinned { GLYPH_UNPIN } else { GLYPH_PIN }), None, false, MenuCmd::SetExplorerPin(!pinned)),
+                MenuItem::item(tr(DockLine::Autohide(!hides).label()).into(), DockLine::Autohide(!hides).glyph(), None, false, MenuCmd::SetAutohide(!hides)),
+            ];
+            if super::enabled() {
+                items.push(MenuItem::item("Restore Windows taskbar".into(), Some(GLYPH_TASKBAR), None, false, MenuCmd::Run(TrayCommand::ShowWindowsTaskbar)));
+            }
+            items.push(MenuItem::separator());
+            items.push(MenuItem::item(tr("Task Manager").into(), Some(GLYPH_TASK_MANAGER), None, false, MenuCmd::TaskManager));
+            items.push(MenuItem::separator());
+            items.push(MenuItem::item("Restart Nexus".into(), Some(GLYPH_REFRESH), None, false, MenuCmd::Run(TrayCommand::Restart)));
+            items.push(MenuItem::item("Quit Nexus".into(), Some(GLYPH_CLOSE), None, false, MenuCmd::Run(TrayCommand::Quit)));
+            items
+        } else {
+            dock_lines(super::paused(), hides, super::enabled(), update)
+                .into_iter()
+                .map(|l| MenuItem::item(tr(l.label()).into(), l.glyph(), None, l == DockLine::Update, l.cmd()))
+                .collect()
+        };
         let b = &self.bars[i];
         let anchor = geometry::pointer_anchor(b.rect, b.rect.left + x, b.rect.top + y, b.side.is_vertical());
         self.toggle_menu(i, MenuOf::Dock, items, Some(anchor), flyout::MENU_W);
@@ -804,6 +823,15 @@ impl Host {
             }
             MenuCmd::Start(exe) => crate::controls::system::open(&exe),
             MenuCmd::SetAutohide(on) => self.save("autohide", if on { "true" } else { "false" }),
+            MenuCmd::SetExplorerPin(on) => {
+                let mut list = self.cfg.pinned.clone().unwrap_or_else(pins::import_windows_pins);
+                if on {
+                    list = pins::pinned_with(&list, pins::EXPLORER_PIN);
+                } else {
+                    list.retain(|entry| !pins::is_explorer_pin(entry));
+                }
+                self.save("pinned", &toml_array(&list));
+            }
             MenuCmd::Language(hkl) => {
                 lang::switch_to(self.lang_target, hkl);
                 // The app takes it a moment later; the label follows then.

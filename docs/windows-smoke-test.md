@@ -85,3 +85,8 @@ This checklist describes expected results, not verified results. This branch has
 - Verify ten top-level Settings categories, General > Startup & updates, and separate Taskbar, Task Manager and Notifications. Toggle Show advanced options, check search and legacy deep links. Confirm About has no upstream Reddit/Discord/donation/update links and still exposes the license folder.
 
 - Test prebuilt updates with an authenticated gh CLI and a matching private release; verify checksum rejection, no Cargo invocation and preserved data. With no release or no gh login, auto-update must launch the old shell without compiling; Update now must offer optional local compilation.
+
+## Public release menus and notification setup
+
+- With Black and Solid selected, open both Start and its right-click system menu. Both must be opaque black; check Light/Glass changes as well. Right-click the taskbar: verify Taskbar settings, the File Explorer pin toggle, auto-hide, restore Windows taskbar and Nexus lifecycle controls. Right-click the island: verify Island settings and island pause instead of taskbar-specific controls.
+- Download a public release with Windows Explorer. Windows PowerShell RemoteSigned may block the extracted unsigned Nexus-Identity.ps1 because it retains Mark of the Web. Review the script against the release's source, then use the specific file's Properties > Unblock (or Unblock-File -LiteralPath) only if trusted. Do not change execution policy or disable Defender. If AllSigned or a managed policy requires signing, do not bypass it. Retry notification registration and check its log; this does not establish that Windows granted notification access.

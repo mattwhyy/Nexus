@@ -71,6 +71,28 @@ pub struct Row {
 /// The menu, top to bottom.
 pub fn rows() -> Vec<Row> {
     let r = |label, icon, act, group| Row { label, icon, act, group };
+    if crate::is_nexus_explorer() {
+        return vec![
+            r("Nexus Settings", L::Settings2, Act::OwnSettings, 0),
+            r("File Explorer", L::Folder, Act::Files, 0),
+            r(t!("Görev Yöneticisi"), L::Activity, Act::TaskManager, 0),
+            r(t!("Çalıştır"), L::Play, Act::Open("shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}"), 0),
+            r(t!("Windows Ayarları"), L::Settings, Act::Uri("ms-settings:"), 1),
+            r(t!("Yüklü uygulamalar"), L::AppWindow, Act::Uri("ms-settings:appsfeatures"), 1),
+            r(t!("Sistem"), L::Monitor, Act::Uri("ms-settings:about"), 1),
+            r(t!("Güç seçenekleri"), L::Zap, Act::Uri("ms-settings:powersleep"), 1),
+            r(t!("Ağ bağlantıları"), L::Network, Act::Open("ncpa.cpl"), 1),
+            r(t!("Denetim Masası"), L::SlidersHorizontal, Act::Open("control.exe"), 1),
+            r(t!("Terminal"), L::Terminal, Act::Open("wt.exe"), 2),
+            r(t!("Terminal (Yönetici)"), L::ShieldCheck, Act::TerminalAdmin, 2),
+            r(t!("Aygıt Yöneticisi"), L::Cpu, Act::Open("devmgmt.msc"), 2),
+            r(t!("Disk Yönetimi"), L::HardDrive, Act::Open("diskmgmt.msc"), 2),
+            r(t!("Bilgisayar Yönetimi"), L::Server, Act::Open("compmgmt.msc"), 2),
+            r(t!("Olay Görüntüleyicisi"), L::ScrollText, Act::Open("eventvwr.msc"), 2),
+            r(t!("Hizmetler"), L::Cog, Act::Open("services.msc"), 2),
+            r(t!("Güç"), L::Power, Act::Power, 3),
+        ];
+    }
     vec![
         r(t!("Yüklü uygulamalar"), L::AppWindow, Act::Uri("ms-settings:appsfeatures"), 0),
         r(t!("Güç seçenekleri"), L::Zap, Act::Uri("ms-settings:powersleep"), 0),
