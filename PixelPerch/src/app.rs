@@ -1857,6 +1857,13 @@ impl App {
     }
 
     fn open_settings(&self) {
+        if cfg!(feature = "nexus") && crate::controls::rustyfiles::open(&["--settings=appearance/theme"]) {
+            return;
+        }
+        self.open_shell_settings();
+    }
+
+    fn open_shell_settings(&self) {
         crate::settings::window::open(&self.dev);
         // For the card of the theme made from it.
         crate::wallpaper::colours::look(false, self.tx.clone());
@@ -2015,6 +2022,8 @@ impl App {
                 self.set_paused(false);
                 if wparam.0 == 1 {
                     self.open_settings();
+                } else if wparam.0 == 2 {
+                    self.open_shell_settings();
                 }
                 Some(LRESULT(0))
             }

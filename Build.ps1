@@ -53,6 +53,7 @@ run_in_background = false
 name_index = false
 dock_enabled = false
 dock_bar_app_theme = true
+backdrop = "glass"
 catch_explorer_windows = false
 '@
     [IO.File]::WriteAllText($settings, $initialExplorer + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))

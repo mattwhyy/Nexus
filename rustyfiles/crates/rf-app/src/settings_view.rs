@@ -24,6 +24,9 @@ use crate::settings::{
     ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
+#[cfg(all(windows, feature = "nexus"))]
+#[path = "nexus_settings.rs"]
+mod nexus_settings;
 use crate::t;
 use crate::look::config::LookSettings;
 use crate::theme::{self, Palette};
@@ -453,7 +456,17 @@ fn collect(p: &Palette, s: &Settings, cx: &mut App) -> Vec<Found> {
     for (page, _, _) in PAGES {
         let _ = page_parts(page, p, s, cx);
     }
+    #[cfg(all(windows, feature = "nexus"))]
+    if crate::is_nexus_explorer() {
+        for info in nav::SUBS.iter().filter(|i| matches!(i.sub, Sub::NexusShell(_) | Sub::NexusTask)) {
+            note_as(info.sub);
+            let _ = build_sub(info.sub, p, s, cx);
+        }
+        note_as(Sub::AppearanceTheme);
+        let _ = nexus_settings::shared_card(p);
+    }
     COLLECT.with(|c| c.borrow_mut().take()).unwrap_or_default()
+        .into_iter().filter(|f| nav::on_this_system(f.sub)).collect()
 }
 
 /// The old flat page a sub-page is the home of (`nav::from_old`'s other way): its experimental mark and Ferry's "seen" come from it.
@@ -531,7 +544,19 @@ fn page_parts(page: Page, p: &Palette, s: &Settings, cx: &mut App) -> Vec<(Sub, 
 
 /// A sub-page's settings: its parts of every old page that gives it rows.
 fn build_sub(sub: Sub, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+    #[cfg(all(windows, feature = "nexus"))]
+    if crate::is_nexus_explorer() {
+        match sub {
+            Sub::NexusShell(index) => return nexus_settings::shell_page(index, p),
+            Sub::NexusTask => return nexus_settings::task_page(p),
+            _ => {}
+        }
+    }
     let mut out = Vec::new();
+    #[cfg(all(windows, feature = "nexus"))]
+    if crate::is_nexus_explorer() && sub == Sub::AppearanceTheme {
+        out.push(nexus_settings::shared_card(p));
+    }
     for page in PAGES.iter().map(|x| x.0).filter(|&pg| sources_of(pg).contains(&sub)) {
         for (part, rows) in page_parts(page, p, s, cx) {
             if part == sub {
@@ -1279,7 +1304,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // (scrolls: the 13 entries need more than the 420 px the window may be as low as)
     let mut nav = v_flex().id("settings-nav").w(px(if strip { NAV_STRIP_W } else { NAV_W })).flex_shrink_0().h_full().overflow_y_scroll().px_3().pt_5().gap_0p5();
     if !strip {
-        nav = nav.child(div().px_2().pb_3().text_xl().font_weight(FontWeight::SEMIBOLD).child(t!("Ayarlar"))).child(
+        nav = nav.child(div().px_2().pb_3().text_xl().font_weight(FontWeight::SEMIBOLD).child(if crate::is_nexus_explorer() { "Nexus Settings" } else { t!("Ayarlar") })).child(
             h_flex()
                 .h(px(32.))
                 .mb_2()
@@ -1301,13 +1326,14 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // (a category with no sub-page ready yet is not listed: the pages are moved into their places one by one)
     for (i, (cat, icon, label)) in nav::CATS.iter().copied().filter(|c| !nav::subs(c.0).is_empty()).enumerate() {
         let on = cat == at.cat;
+        let label = nav::category_name(cat, label);
         nav = nav.child(
             h_flex()
                 .id(("set-nav", i))
                 .h(px(36.))
                 .when(!strip, |d| d.px_3())
                 .when(strip, |d| {
-                    let tip: SharedString = crate::i18n::t(label).into();
+                    let tip: SharedString = label.into();
                     d.justify_center().tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                 })
                 .gap_3()
@@ -1329,7 +1355,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                             .min_w_0()
                             .gap_2()
                             .items_center()
-                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(crate::i18n::t(label))),
+                            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(label)),
                     )
                 })
                 .on_click({
@@ -1354,7 +1380,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     if page_shown && page == Some(Page::Ferry) {
         crate::ferry::page_seen(window.window_handle(), cx);
     }
-    let cat_name = nav::CATS.iter().find(|c| c.0 == at.cat).map(|c| crate::i18n::t(c.2)).unwrap_or_default();
+    let cat_name = nav::CATS.iter().find(|c| c.0 == at.cat).map(|c| nav::category_name(c.0, c.2)).unwrap_or_default();
     let mut path: Option<AnyElement> = None;
     let (title, body): (String, Vec<AnyElement>) = if page_shown {
         match at.sub {
@@ -1381,7 +1407,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 body.extend(related_rows(p, sub));
                 // every sub-page carries its own reset (issue 2143); a page with nothing of its own (tags, organizer,
                 // speed) still gets it, and the confirmation says there is nothing to do
-                body.push(reset_card(p, sub));
+                if !matches!(sub, Sub::NexusShell(_) | Sub::NexusTask) { body.push(reset_card(p, sub)); }
                 (title, body)
             }
         }
@@ -1687,7 +1713,7 @@ fn confirm_reset_all(window: &mut Window, cx: &mut App) {
 /// "Dosyalar › Arşivler": where a sub-page is, for a search result.
 fn path_text(sub: Sub) -> String {
     let info = nav::info(sub);
-    let cat = nav::CATS.iter().find(|c| c.0 == info.cat).map(|c| crate::i18n::t(c.2)).unwrap_or_default();
+    let cat = nav::CATS.iter().find(|c| c.0 == info.cat).map(|c| nav::category_name(c.0, c.2)).unwrap_or_default();
     if nav::subs(info.cat).len() > 1 { format!("{cat} › {}", crate::i18n::t(info.shown_name())) } else { cat.to_string() }
 }
 

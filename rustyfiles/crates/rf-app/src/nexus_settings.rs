@@ -1,0 +1,196 @@
+//! One settings surface for the native shell and the GPUI modules.
+//! Use the native model and validated config writer rather than duplicating defaults.
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use gpui_kit::*;
+use gpui_kit::assets::IconName as L;
+use gpui_kit::component::h_flex;
+use pixelperch::nexus_settings as native;
+use native::Control;
+
+use crate::theme::Palette;
+use crate::select_box::{Choice, select_box};
+use super::{button, card, switch};
+
+thread_local! {
+    static CACHE: RefCell<Option<(Instant, Result<native::Config, String>)>> = const { RefCell::new(None) };
+    static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn read() -> Result<native::Config, String> {
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((at, config)) = c.as_ref() {
+            if at.elapsed() < Duration::from_millis(350) { return config.clone(); }
+        }
+        let config = native::read();
+        *c = Some((Instant::now(), config.clone()));
+        config
+    })
+}
+
+fn report(result: Result<(), String>, cx: &mut App) {
+    ERROR.with(|e| *e.borrow_mut() = result.err());
+    CACHE.with(|c| *c.borrow_mut() = None);
+    cx.refresh_windows();
+}
+
+fn write(table: &str, key: &str, value: &str, cx: &mut App) {
+    report(native::save_key(table, key, value).map(|_| ()), cx);
+}
+
+fn launch(args: &[&str], cx: &mut App) {
+    let result = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(args).spawn()).map(|_| ()).map_err(|e| e.to_string());
+    report(result, cx);
+}
+
+fn error_row(p: &Palette) -> Option<AnyElement> {
+    ERROR.with(|e| e.borrow().clone()).map(|e| div().p_3().text_sm().text_color(p.text_secondary).child(format!("Settings: {e}")).into_any_element())
+}
+
+pub(super) fn shared_card(p: &Palette) -> AnyElement {
+    let on = read().is_ok_and(|c| c.general.shared_appearance);
+    card(p, L::Palette, "Shared appearance",
+        Some("Explorer, Settings, Start and Task Manager use the same theme. The island and taskbar can follow it with native frosted glass."),
+        h_flex().gap_2()
+            .child(button("nexus-frost-preset", p, "Use frosted glass", |_, cx| {
+                let r = native::save_key("general", "shared_appearance", "true");
+                if r.is_ok() {
+                    crate::settings::update(cx, |s| s.backdrop = crate::settings::BackdropPref::Glass);
+                }
+                report(r.map(|_| ()), cx);
+            }))
+            .child(switch("nexus-shared-appearance", p, on, move |_, cx| write("general", "shared_appearance", if on { "false" } else { "true" }, cx)))
+            .into_any_element())
+}
+
+pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if let Some(e) = error_row(p) { out.push(e); }
+    let cfg = match read() {
+        Ok(c) => c,
+        Err(e) => {
+            out.push(div().p_4().child(format!("Cannot read shell settings: {e}")).into_any_element());
+            out.push(advanced_card(p));
+            return out;
+        }
+    };
+    let pages = native::pages();
+    let Some(page) = pages.get(index as usize) else { return out };
+    let icon = crate::settings_nav::info(crate::settings_nav::Sub::NexusShell(index)).icon;
+    let mut advanced = false;
+    for (i, row) in page.rows.iter().enumerate() {
+        let id = format!("nexus-shell-{index}-{i}");
+        let desc = (!row.desc.is_empty()).then_some(row.desc);
+        let control = match &row.control {
+            Control::Toggle { table, key, get } => {
+                let (table, key, on) = (*table, *key, get(&cfg));
+                // The shared accent is controlled in Appearance rather than independently.
+                if cfg.general.shared_appearance && table == "general" && key == "windows_accent" { continue; }
+                switch(SharedString::from(id), p, on, move |_, cx| write(table, key, if on { "false" } else { "true" }, cx))
+            }
+            Control::Choice { table, key, options, get } => {
+                let (table, key, options, current) = (*table, *key, *options, get(&cfg));
+                let label = options.iter().find(|(v, _)| *v == current).map(|(_, l)| *l).unwrap_or(current);
+                select_box(id, p, label, move |_| options.iter().map(|&(v, l)| {
+                    Choice::new(l, current == v, move |_, cx| write(table, key, &native::toml_string(v), cx))
+                }).collect())
+            }
+            Control::Slider { table, key, min, max, step, unit, get } => {
+                let (table, key, min, max, step, unit, value) = (*table, *key, *min, *max, *step, *unit, get(&cfg));
+                if cfg.general.shared_appearance && table == "island" && key == "opacity" { continue; }
+                let down = native::slider_toml((value - step).max(min), step);
+                let up = native::slider_toml((value + step).min(max), step);
+                h_flex().gap_2()
+                    .child(button(SharedString::from(format!("{id}-down")), p, "−", move |_, cx| write(table, key, &down, cx)))
+                    .child(div().min_w(px(70.)).text_center().child(format!("{value}{unit}")))
+                    .child(button(SharedString::from(format!("{id}-up")), p, "+", move |_, cx| write(table, key, &up, cx)))
+                    .into_any_element()
+            }
+            Control::Panel(name) => {
+                let name = *name;
+                let on = cfg.panels.iter().any(|p| p == name);
+                switch(SharedString::from(id), p, on, move |_, cx| {
+                    let result = native::read().and_then(|c| {
+                        let list = native::toggle_panel(&c.panels, name, !on);
+                        if list.is_empty() { return Err("Keep at least one island tab".into()); }
+                        let value = native::toml_array(&list);
+                        native::save_keys("", &[("panels", &value), ("panels_version", "2")]).map(|_| ())
+                    });
+                    report(result, cx);
+                })
+            }
+            Control::Themes => {
+                let current = cfg.theme.clone();
+                let names: Vec<_> = cfg.themes.keys().filter(|n| n.as_str() != "nexus-shared").cloned().collect();
+                let shown = if cfg.general.shared_appearance { "Shared appearance".to_string() } else { current.clone() };
+                select_box(id, p, shown, move |_| {
+                    let mut choices = vec![Choice::new("Follow shared appearance", current == "nexus-shared", |_, cx| write("general", "shared_appearance", "true", cx))];
+                    choices.extend(names.iter().map(|name| {
+                        let value = name.clone();
+                        Choice::new(name.clone(), name == &current, move |_, cx| {
+                            let result = native::save_key("", "theme", &native::toml_string(&value))
+                                .and_then(|_| native::save_key("general", "shared_appearance", "false")).map(|_| ());
+                            report(result, cx);
+                        })
+                    }));
+                    choices
+                })
+            }
+            Control::Language => {
+                let current = cfg.general.language.clone();
+                let options = native::languages();
+                let label = options.iter().find(|(v, _)| *v == current).map(|(_, l)| *l).unwrap_or("Same as Windows");
+                select_box(id, p, label, move |_| options.iter().map(|&(v, l)| {
+                    Choice::new(l, current == v, move |_, cx| write("general", "language", &native::toml_string(v), cx))
+                }).collect())
+            }
+            Control::NexusModules | Control::Updates => continue,
+            // These controls involve calendars, player enumeration, app lists or
+            // data actions. Keep the existing working native editors reachable.
+            _ => { advanced = true; continue; }
+        };
+        out.push(card(p, icon, row.label, desc, control));
+    }
+    if advanced { out.push(advanced_card(p)); }
+    out
+}
+
+fn advanced_card(p: &Palette) -> AnyElement {
+    card(p, L::Wrench, "Advanced shell controls",
+        Some("Calendar feeds, assistant lists, media players and other specialized editors remain available in the original shell window."),
+        button("nexus-advanced-shell", p, "Open", |_, cx| launch(&["--shell-settings"], cx)))
+}
+
+fn chart_path() -> Result<std::path::PathBuf, String> {
+    std::env::current_exe().map(|p| p.with_file_name("data").join("task-manager").join("chart-mode.txt")).map_err(|e| e.to_string())
+}
+
+fn chart_mode() -> String {
+    chart_path().ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| s.trim().to_string()).unwrap_or_else(|| "balanced".into())
+}
+
+fn set_chart_mode(mode: &str) -> Result<(), String> {
+    let path = chart_path()?;
+    let dir = path.parent().ok_or("Missing task manager directory")?;
+    let tmp = path.with_extension("tmp");
+    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&tmp, mode)).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string())
+}
+
+pub(super) fn task_page(p: &Palette) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if let Some(e) = error_row(p) { out.push(e); }
+    let current = chart_mode();
+    let options = [("smooth", "Smooth"), ("balanced", "Balanced"), ("power-saving", "Power saving"), ("off", "Off")];
+    let label = options.iter().find(|(v, _)| *v == current).map(|(_, l)| *l).unwrap_or("Balanced");
+    out.push(card(p, L::Gauge, "Chart animations", Some("Choose smooth motion or lower rendering overhead. Takes effect the next time Task Manager is opened."),
+        select_box("nexus-task-chart", p, label, move |_| options.iter().map(|&(v, l)| {
+            Choice::new(l, current == v, move |_, cx| report(set_chart_mode(v), cx))
+        }).collect())));
+    out.push(card(p, L::Palette, "Task Manager appearance", Some("Uses the shared theme, font, colours and HyperGlass settings."),
+        button("nexus-task-theme", p, "Appearance", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::AppearanceTheme), cx))));
+    out.push(card(p, L::AppWindow, "Nexus Task Manager", Some("Process list, performance, startup, services, connections and sensors."),
+        button("nexus-open-task", p, "Open", |_, cx| launch(&["--nexus-task-manager"], cx))));
+    out
+}

@@ -30,6 +30,8 @@ pub enum Cat {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Sub {
+    NexusShell(u8),
+    NexusTask,
     GeneralLanguage,
     GeneralStartup,
     GeneralOps,
@@ -95,6 +97,12 @@ pub const CATS: [(Cat, L, &str); 12] = [
     (Cat::About, L::Info, "Hakkında"),
 ];
 
+/// The native taskbar owns the shell in Nexus.
+pub fn category_name(cat: Cat, original: &'static str) -> &'static str {
+    if crate::is_nexus_explorer() && cat == Cat::Shell { "Island & taskbar" }
+    else { crate::i18n::t(original) }
+}
+
 /// A sub-page: its card in the category (icon, name, one line on what is in it). `ready`: it has its settings already (the pages
 /// are split one by one; a sub-page that is not ready yet is not listed).
 #[derive(Debug)]
@@ -124,7 +132,20 @@ const fn s(sub: Sub, cat: Cat, icon: L, name: &'static str, blurb: &'static str,
 }
 
 /// Every sub-page, in the order of its category's cards.
-pub static SUBS: [SubInfo; 47] = [
+pub static SUBS: [SubInfo; 60] = [
+    s(Sub::NexusShell(0), Cat::Shell, L::Settings, "Shell general", "Startup, monitor and language", true),
+    s(Sub::NexusShell(1), Cat::Shell, L::Palette, "Island appearance", "Shape, sizing and local theme", true),
+    s(Sub::NexusShell(2), Cat::Shell, L::MousePointer, "Island behaviour", "Hover, fullscreen and timing", true),
+    s(Sub::NexusShell(3), Cat::Shell, L::Settings, "Popups", "Volume, brightness and notifications", true),
+    s(Sub::NexusShell(4), Cat::Shell, L::PanelBottom, "Taskbar", "Position, icons, Start and system tray", true),
+    s(Sub::NexusShell(5), Cat::Shell, L::PanelTop, "Island tabs", "Choose which panels are visible", true),
+    s(Sub::NexusShell(6), Cat::Shell, L::Settings, "AI", "Assistant options", true),
+    s(Sub::NexusShell(7), Cat::Shell, L::Settings, "Music", "Playback, lyrics and colours", true),
+    s(Sub::NexusShell(8), Cat::Shell, L::Settings, "Calendar", "Events and calendar feeds", true),
+    s(Sub::NexusShell(9), Cat::Shell, L::Copy, "Clipboard", "Clipboard history and actions", true),
+    s(Sub::NexusShell(10), Cat::Shell, L::Settings, "Notifications", "Mirror Windows notifications", true),
+    s(Sub::NexusShell(11), Cat::Shell, L::Folder, "Shell data", "Configuration and data folder", true),
+    s(Sub::NexusTask, Cat::General, L::Gauge, "Task Manager", "Chart motion, shared appearance and process monitoring", true),
     s(Sub::GeneralLanguage, Cat::General, L::Languages, "Dil ve bölge", "Arayüzün dili, tarih ve boyut biçimi", true),
     s(Sub::GeneralStartup, Cat::General, L::Power, "Başlangıç", "Açılışta ne açılır, Windows ile başlatma, arka planda çalışma", true),
     s(Sub::GeneralOps, Cat::General, L::ListChecks, "İşlemler ve bildirimler", "Kopyalama ilerlemesi, bitince bildirim ve ses", true),
@@ -188,6 +209,12 @@ pub fn cat_of(sub: Sub) -> Cat {
 /// Whether a sub-page has something on this system. On Linux the Dock and the rustyfiles desktop do not exist yet (they are
 /// Windows' shell), and their pages were empty: they are left out of the list, the search and the links to them.
 pub fn on_this_system(sub: Sub) -> bool {
+    if matches!(sub, Sub::NexusShell(_) | Sub::NexusTask) {
+        return cfg!(all(windows, feature = "nexus")) && crate::is_nexus_explorer();
+    }
+    if crate::is_nexus_explorer() && matches!(sub, Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::Desktop | Sub::Integration) {
+        return false;
+    }
     !(cfg!(target_os = "linux") && matches!(sub, Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::Desktop))
 }
 
@@ -288,6 +315,8 @@ pub fn arg_of_cat(cat: Cat) -> &'static str {
 /// A sub-page's name in `--settings=` arguments (after its category's and a `/`).
 pub fn arg_of(sub: Sub) -> &'static str {
     match sub {
+        Sub::NexusShell(i) => ["nexus-general", "nexus-appearance", "nexus-behaviour", "nexus-popups", "nexus-taskbar", "nexus-tabs", "nexus-ai", "nexus-music", "nexus-calendar", "nexus-clipboard", "nexus-notifications", "nexus-data"].get(i as usize).copied().unwrap_or("nexus-general"),
+        Sub::NexusTask => "task-manager",
         Sub::GeneralLanguage => "language",
         Sub::GeneralStartup => "startup",
         Sub::GeneralOps => "operations",

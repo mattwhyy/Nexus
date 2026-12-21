@@ -217,7 +217,7 @@ fn create(dev: &RenderDevice) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP,
             CLASS,
-            &HSTRING::from(if cfg!(feature = "nexus") { "Nexus Settings" } else { tr("PixelPerch Settings") }),
+            &HSTRING::from(if cfg!(feature = "nexus") { "Nexus — Advanced shell settings" } else { tr("PixelPerch Settings") }),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -692,7 +692,7 @@ impl Win {
     /// The title bar, in the current language.
     fn retitle(&self) {
         unsafe {
-            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(if cfg!(feature = "nexus") { "Nexus Settings" } else { tr("PixelPerch Settings") }));
+            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(if cfg!(feature = "nexus") { "Nexus — Advanced shell settings" } else { tr("PixelPerch Settings") }));
         }
     }
 

@@ -468,6 +468,7 @@ impl TaskManager {
             // Settings > Refresh and Animations will choose; until it exists the environment can, to try a mode
             chart_mode: std::env::var("HYPERTASK_CHART_MODE")
                 .ok()
+                .or_else(|| state::config_dir().and_then(|d| std::fs::read_to_string(d.join("chart-mode.txt")).ok()))
                 .and_then(|v| ChartMode::from_name(&v))
                 .unwrap_or(ChartMode::Balanced),
             widest_step: Rc::default(),

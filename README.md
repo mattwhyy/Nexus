@@ -16,7 +16,9 @@ Use the x64 Windows MSVC Rust toolchain, Visual Studio C++ build tools and Windo
 
 ## Settings and appearance
 
-Open Nexus Settings from the island or taskbar (or run Nexus.exe --settings). Its General page links to Explorer settings, the shared Appearance page, and Task Manager. New profiles follow Explorer's theme and accent by default; existing shell profiles can enable Shared appearance under Appearance. Choosing a local island swatch opts out. Explorer owns the shared appearance file, and the native shell watches the private Explorer directory for changes; Task Manager already follows that same file. Each renderer maps the basic light/dark/black mode, solid versus glass and accent to its own palette. Custom Explorer theme packs, typography and module-specific settings are still separate; this is a shared appearance policy and settings hub, not a fully merged settings window.
+Nexus Settings opens the GPUI settings interface from the shell tray, island or `Nexus.exe --settings`. Appearance is the common theme, accent, font and material page for Explorer, settings, Start/system menus and Task Manager. Use **Use frosted glass** to choose HyperGlass and enable shell appearance following. New profiles use glass; existing profiles keep their current preferences until the user applies the preset.
+
+Island & taskbar contains the native shell's settings pages, using the same model and validated config writer (toggles, choices, stepper controls for numeric settings, local themes, languages and island tabs). Specialized editors such as calendar feeds, AI lists and player selection are still available via Advanced shell controls or `Nexus.exe --shell-settings`. General > Task Manager has chart motion (applies on the next Task Manager launch) and the shared Appearance link. The native island and taskbar approximate the shared tint with their existing compositor, rather than running another HyperGlass capture engine. Local opacity is not applied over the shared glass, and the previous local theme remains available by opting out. This is not a pixel-identical rendering across the engines.
 
 ## Runtime architecture
 

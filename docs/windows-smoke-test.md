@@ -51,3 +51,12 @@ This checklist describes expected results, not verified results. This branch has
 - Restart Nexus Task Manager as administrator and open Nexus Explorer as a normal user. An elevated task-manager role must not be mistaken for an elevated Explorer.
 - Verify Nexus still restores Windows' taskbar on normal exit; preserve the watchdog. Do not run both taskbar replacements simultaneously.
 - Compare repeat samples under similar workloads. No memory or CPU savings are claimed until measured on Windows.
+
+
+## Unified Settings follow-up
+
+- Open Settings from the shell tray. Confirm it opens the GPUI appearance tab and not the native settings window. Use **Appearance > Theme and colours > Use frosted glass**. Verify the shared setting is enabled and compare Start, Explorer, Task Manager, the island and taskbar.
+- Select Black with HyperGlass. The native shell must remain translucent (unless Solid when closed is enabled) even if an old local profile had opacity 100%. Change the shared accent and glass surface/tint; then opt out and confirm local themes remain available.
+- Open Island & taskbar, check the shell general, geometry, taskbar, tabs, music and clipboard pages. Change a toggle, choice, numeric stepper and panel selection. Confirm the shell updates without restarting. Search for a shell setting. Use the advanced native editor for calendar feeds or other specialized rows.
+- Open General > Task Manager, change chart animations to Power saving or Off, close Task Manager and reopen it. The saved mode should be used unless the environment explicitly overrides it. Test all standard Explorer settings as well.
+- These changes have not been built or GUI-tested yet.

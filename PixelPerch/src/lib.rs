@@ -21,6 +21,18 @@ mod music;
 mod net;
 mod panels;
 mod settings;
+
+// The GPUI settings front end consumes the same rows and validation as the native one.
+#[cfg(feature = "nexus")]
+pub mod nexus_settings {
+    pub use crate::config::{Config, parse_live};
+    pub use crate::settings::edit::{save_key, save_keys, toml_array, toml_string};
+    pub use crate::settings::model::{Control, Page, pages, slider_toml, toggle_panel, languages};
+    pub fn read() -> std::result::Result<Config, String> {
+        let text = std::fs::read_to_string(crate::config::config_path()).map_err(|e| e.to_string())?;
+        parse_live(&text).map_err(|e| e.to_string())
+    }
+}
 mod shelf;
 mod setup;
 mod store;
@@ -87,7 +99,7 @@ fn run() -> Result<()> {
     if !cfg!(feature = "nexus") && let Some(job) = setup::job(&exe, &args[1.min(args.len())..]) {
         std::process::exit(setup::run(job));
     }
-    let settings = args.iter().any(|a| a == "--settings");
+    let settings: usize = if args.iter().any(|a| a == "--shell-settings") { 2 } else if args.iter().any(|a| a == "--settings") { 1 } else { 0 };
     unsafe {
         let name = if cfg!(feature = "nexus") { w!("Local\\Nexus.Personal.Shell") } else { w!("Local\\PixelPerch.Personal.SingleInstance") };
         let mutex = CreateMutexW(None, true, name)?;
@@ -114,8 +126,8 @@ fn run() -> Result<()> {
         }
         let app = app::App::new(cfg, tx, rx, mutex)?;
         window::overlay::attach(hwnd, Box::new(app));
-        if settings {
-            let _ = PostMessageW(Some(hwnd), events::WM_APP_SHOW, WPARAM(1), LPARAM(0));
+        if settings != 0 {
+            let _ = PostMessageW(Some(hwnd), events::WM_APP_SHOW, WPARAM(settings), LPARAM(0));
         }
 
         let mut msg = MSG::default();
