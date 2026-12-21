@@ -117,13 +117,13 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     }
     if index == 6 {
         out.push(card(p, L::Settings, "Nexus Assistant",
-            Some("Uses your signed-in ChatGPT app, not an API key. Select Chat and Instant (disable automatic higher reasoning if offered), then enable Temporary Chat in a new chat. Nexus cannot lock the model or mode."),
+            Some("Click the AI tab to open a small official ChatGPT web window directly. Sign in if needed; verify Chat, Instant and Temporary Chat. Nexus does not use API keys or lock the model or mode."),
             button("nexus-assistant-models", p, "Model guide", |_, cx| {
                 let r = std::process::Command::new("explorer.exe").arg("https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
         out.push(card(p, L::Settings, "Screenshots and privacy",
-            Some("Capture screen opens Windows Snipping Tool. Mark up, copy and paste into ChatGPT, then review before sending. Quick Chat uses Win+Alt+P on the new ChatGPT desktop app if that shortcut is enabled; verify the model and mode before sending."),
+            Some("Shift-click the AI tab or choose Tools > Ask AI. Select a region in Nexus, then press Ctrl+V in the opened chat. Review before sending. Nexus copies only the confirmed region and never submits it; Esc cancels."),
             button("nexus-assistant-temporary", p, "Temporary Chat guide", |_, cx| {
                 let r = std::process::Command::new("explorer.exe").arg("https://help.openai.com/en/articles/8914046-temporary-chat-in-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);

@@ -95,8 +95,9 @@ This checklist describes expected results, not verified results. This branch has
 
 ## Assistant handoff
 
-- Open the Assistant tab and check four actions fit the island. Test Open ChatGPT with both ChatGPT versions installed, with neither installed, and with an unrecognized app registration. It should prefer the recognized ChatGPT app and otherwise open chatgpt.com. Quick Chat is a shortcut handoff (Win+Alt+P); it requires the new app running with that shortcut configured. It must not type or submit anything. Verify Chat and Instant before sending, not Work or Codex; enable Temporary Chat in the official UI if desired.
-- Capture screen invokes Win+Shift+S; select a region, open it in Snipping Tool, annotate, copy and paste into the intended ChatGPT chat. Nothing is sent by Nexus. Verify cancel leaves the clipboard unchanged and no automatic upload occurs. Snipping Tool's own auto-save and ChatGPT retention settings apply.
+- Click the Assistant tab; the island should close and a standalone ChatGPT window should open immediately, without a launcher panel. Test Edge and Chrome app-mode paths and browser fallback. Verify Temporary Chat, Chat and Instant in the official UI; the browser owns authentication and Nexus never types or submits a prompt.
+- Shift-click Assistant or choose Tools > Ask AI. The Nexus screenshot overlay opens after the island collapses. Select a region or window; verify the actual crop is copied and chat opens. Ctrl+V attaches the crop; confirm no automatic upload or submission, no screenshot file is created, and Esc leaves the clipboard and chat unchanged. Freehand markup is not part of this picker.
+- With bottom taskbar Auto-hide enabled, adjust Collapsed pill thickness between 2 and 12 DIP and width between 140 and 480 DIP in Taskbar settings. Verify it matches the top island's thin-line thickness when set to the same value, remains centered, animates, and can be hovered/clicked to expand at 100% and 150% scaling. Fullscreen hiding remains unchanged.
 
 ## Shortcut replacement and notification diagnostics
 
