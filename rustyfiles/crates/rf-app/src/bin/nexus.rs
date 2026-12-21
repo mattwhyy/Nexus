@@ -4,6 +4,7 @@
 enum Mode {
     Shell,
     Explorer,
+    TaskManager,
     Disabled,
 }
 
@@ -12,6 +13,7 @@ enum Mode {
 fn mode(first: Option<&str>) -> Mode {
     match first {
         None | Some("--settings" | "--watchdog") => Mode::Shell,
+        Some("--nexus-task-manager") => Mode::TaskManager,
         Some("--dock" | "--shell" | "--shell-restart" | "--pixelperch-menus"
             | "--bar-preview" | "--desktop-preview" | "--switcher-preview"
             | "--update" | "--install-to" | "--uninstall" | "--uninstall-from"
@@ -27,6 +29,7 @@ fn main() {
     match mode(first.as_deref()) {
         Mode::Shell => pixelperch::run_shell(),
         Mode::Explorer => rf_app::run_nexus_explorer(),
+        Mode::TaskManager => nexus_task::run(),
         Mode::Disabled => {}
     }
 }
@@ -56,6 +59,11 @@ mod tests {
                     "C:\\Users", "shell:RecycleBinFolder", "--background", "--no-window"] {
             assert_eq!(mode(Some(arg)), Mode::Explorer, "{arg}");
         }
+    }
+
+    #[test]
+    fn task_manager_has_its_own_role() {
+        assert_eq!(mode(Some("--nexus-task-manager")), Mode::TaskManager);
     }
 
     #[test]

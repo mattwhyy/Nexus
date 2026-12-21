@@ -556,6 +556,9 @@ pub fn task_manager_wanted(role: Role, setting: bool, installed: bool, dock_enab
 static HYPERTASK_INSTALLED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn hypertask_installed() -> bool {
+    if crate::is_nexus_explorer() && cfg!(feature = "nexus") {
+        return true;
+    }
     use std::sync::atomic::Ordering::Relaxed;
     match HYPERTASK_INSTALLED.load(Relaxed) {
         0 => {
@@ -617,7 +620,9 @@ pub fn watch(cx: &mut App, role: Role) {
             let now = cx.update(|cx| (rf_win::default_fm::is_enabled(rf_win::default_fm::CLASSES), cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled)));
             // (the file manager's process also asks whether the dock it would leave Win+E to is there at all)
             let tm_on = cx.update(|cx| cx.try_global::<Settings>().is_some_and(|s| s.hypertask_key));
-            let tm_installed = cx.background_executor().spawn(async { crate::addons::program("hypertask").is_some() }).await;
+            let tm_installed = cx.background_executor().spawn(async {
+                (crate::is_nexus_explorer() && cfg!(feature = "nexus")) || crate::addons::program("hypertask").is_some()
+            }).await;
             HYPERTASK_INSTALLED.store(if tm_installed { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
             let answers = if role == Role::Main && now.1 { cx.background_executor().spawn(async { crate::dock::control::is_running() }).await } else { true };
             let was = DOCK_ANSWERS.swap(answers, std::sync::atomic::Ordering::Relaxed);

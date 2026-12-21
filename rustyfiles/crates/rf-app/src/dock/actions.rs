@@ -128,8 +128,16 @@ pub fn open_task_manager_using(hypertask: bool) {
     let lang = crate::i18n::active().code();
     let theme = crate::settings::theme_override();
     rf_win::sta::run(move |_| {
-        let addon = if hypertask { crate::addons::program(HYPERTASK_ADDON) } else { None };
-        let addon = addon.map(|path| addon_launch(path, lang, theme));
+        let addon = if hypertask && crate::is_nexus_explorer() && cfg!(feature = "nexus") {
+            std::env::current_exe().ok().map(|path| Launch::Exe {
+                path,
+                args: format!("--nexus-task-manager --lang {lang} --theme {}", theme.code()),
+            })
+        } else if hypertask {
+            crate::addons::program(HYPERTASK_ADDON).map(|path| addon_launch(path, lang, theme))
+        } else {
+            None
+        };
         let started = match addon {
             Some(launch) => rf_win::dock::launch::start(&launch).or_else(|e| {
                 log::warn!("dock: cannot start HyperTask, starting Windows' Task Manager: {e:#}");

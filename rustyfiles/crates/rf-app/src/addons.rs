@@ -540,7 +540,12 @@ fn proxy_url(server: &str) -> Option<String> {
 /// Reads the list (blocking: call it off the UI thread).
 pub fn fetch_manifest() -> Result<Manifest, String> {
     let from = std::env::var("RUSTYFILES_ADDONS_MANIFEST").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MANIFEST_URL.to_string());
-    serde_json::from_slice(&read_source(&from)?).map_err(|e| e.to_string())
+    let mut manifest: Manifest = serde_json::from_slice(&read_source(&from)?).map_err(|e| e.to_string())?;
+    if crate::is_nexus_explorer() && cfg!(feature = "nexus") {
+        // The task manager is built in; don't offer to download a duplicate.
+        manifest.addons.retain(|addon| addon.id != "hypertask");
+    }
+    Ok(manifest)
 }
 
 /// The bytes of a list (a URL, or for testing a file path), at most 1 MB. Blocking. Shared with the themes list.

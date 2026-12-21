@@ -1,0 +1,1988 @@
+[
+ {
+  "id": "df5df2ba",
+  "key": "Processes",
+  "tr": "Processes",
+  "en": "Processes"
+ },
+ {
+  "id": "8f517045",
+  "key": "Performance",
+  "tr": "Performance",
+  "en": "Performance"
+ },
+ {
+  "id": "fd7ac1b2",
+  "key": "Startup apps",
+  "tr": "Startup apps",
+  "en": "Startup apps"
+ },
+ {
+  "id": "63b30055",
+  "key": "Services",
+  "tr": "Services",
+  "en": "Services"
+ },
+ {
+  "id": "3c2510a9",
+  "key": "CPU",
+  "tr": "CPU",
+  "en": "CPU"
+ },
+ {
+  "id": "58f879ce",
+  "key": "Memory",
+  "tr": "Memory",
+  "en": "Memory"
+ },
+ {
+  "id": "6974ad65",
+  "key": "Network",
+  "tr": "Network",
+  "en": "Network"
+ },
+ {
+  "id": "8a160835",
+  "key": "GPU",
+  "tr": "GPU",
+  "en": "GPU"
+ },
+ {
+  "id": "7abbaece",
+  "key": "No data",
+  "tr": "No data",
+  "en": "No data"
+ },
+ {
+  "id": "0a6b8020",
+  "key": "Speed",
+  "tr": "Speed",
+  "en": "Speed"
+ },
+ {
+  "id": "26dc13d9",
+  "key": "Up time",
+  "tr": "Up time",
+  "en": "Up time"
+ },
+ {
+  "id": "4773e11d",
+  "key": "In use",
+  "tr": "In use",
+  "en": "In use"
+ },
+ {
+  "id": "72402638",
+  "key": "Available",
+  "tr": "Available",
+  "en": "Available"
+ },
+ {
+  "id": "66aef439",
+  "key": "Committed",
+  "tr": "Committed",
+  "en": "Committed"
+ },
+ {
+  "id": "2c905533",
+  "key": "Cached",
+  "tr": "Cached",
+  "en": "Cached"
+ },
+ {
+  "id": "af0aa000",
+  "key": "−{n} s",
+  "tr": "−{n} s",
+  "en": "−{n} s"
+ },
+ {
+  "id": "853c44e3",
+  "key": "Run as administrator",
+  "tr": "Run as administrator",
+  "en": "Run as administrator"
+ },
+ {
+  "id": "b09bda2a",
+  "key": "Administrator",
+  "tr": "Administrator",
+  "en": "Administrator"
+ },
+ {
+  "id": "c9123c8f",
+  "key": "Running as administrator was cancelled",
+  "tr": "Running as administrator was cancelled",
+  "en": "Running as administrator was cancelled"
+ },
+ {
+  "id": "80368e83",
+  "key": "Collecting data…",
+  "tr": "Collecting data…",
+  "en": "Collecting data…"
+ },
+ {
+  "id": "cdbb6440",
+  "key": "Processes: {n}",
+  "tr": "Processes: {n}",
+  "en": "Processes: {n}"
+ },
+ {
+  "id": "3ff86164",
+  "key": "Threads: {n}",
+  "tr": "Threads: {n}",
+  "en": "Threads: {n}"
+ },
+ {
+  "id": "0e3befc5",
+  "key": "HyperTask: {cpu} CPU, {memory}",
+  "tr": "HyperTask: {cpu} CPU, {memory}",
+  "en": "HyperTask: {cpu} CPU, {memory}"
+ },
+ {
+  "id": "ebed144f",
+  "key": "No new data for {n} s: the system is responding slowly",
+  "tr": "No new data for {n} s: the system is responding slowly",
+  "en": "No new data for {n} s: the system is responding slowly"
+ },
+ {
+  "id": "d94486dd",
+  "key": "collected in {n} ms",
+  "tr": "collected in {n} ms",
+  "en": "collected in {n} ms"
+ },
+ {
+  "id": "0fe07306",
+  "key": "Name",
+  "tr": "Name",
+  "en": "Name"
+ },
+ {
+  "id": "e01590fa",
+  "key": "I/O",
+  "tr": "I/O",
+  "en": "I/O"
+ },
+ {
+  "id": "b8ba4df4",
+  "key": "Reads and writes per second through files, devices and pipes: not only the disk",
+  "tr": "Reads and writes per second through files, devices and pipes: not only the disk",
+  "en": "Reads and writes per second through files, devices and pipes: not only the disk"
+ },
+ {
+  "id": "14ffc1f7",
+  "key": "Search by name or PID",
+  "tr": "Search by name or PID",
+  "en": "Search by name or PID"
+ },
+ {
+  "id": "29b88876",
+  "key": "Network traffic per process needs administrator rights: use Run as administrator at the bottom of the sidebar. The total above is the whole machine's.",
+  "tr": "Network traffic per process needs administrator rights: use Run as administrator at the bottom of the sidebar. The total above is the whole machine's.",
+  "en": "Network traffic per process needs administrator rights: use Run as administrator at the bottom of the sidebar. The total above is the whole machine's."
+ },
+ {
+  "id": "8d2937a1",
+  "key": "List",
+  "tr": "List",
+  "en": "List"
+ },
+ {
+  "id": "edb780f5",
+  "key": "Tree",
+  "tr": "Tree",
+  "en": "Tree"
+ },
+ {
+  "id": "af6ee494",
+  "key": "By type",
+  "tr": "By type",
+  "en": "By type"
+ },
+ {
+  "id": "b3221656",
+  "key": "Apps ({n})",
+  "tr": "Apps ({n})",
+  "en": "Apps ({n})"
+ },
+ {
+  "id": "aea98233",
+  "key": "Background processes ({n})",
+  "tr": "Background processes ({n})",
+  "en": "Background processes ({n})"
+ },
+ {
+  "id": "e1bdf81c",
+  "key": "Windows processes ({n})",
+  "tr": "Windows processes ({n})",
+  "en": "Windows processes ({n})"
+ },
+ {
+  "id": "5bc08dc6",
+  "key": "Location",
+  "tr": "Location",
+  "en": "Location"
+ },
+ {
+  "id": "d1ea6ef8",
+  "key": "Open file location",
+  "tr": "Open file location",
+  "en": "Open file location"
+ },
+ {
+  "id": "11851962",
+  "key": "End tree",
+  "tr": "End tree",
+  "en": "End tree"
+ },
+ {
+  "id": "70694d41",
+  "key": "End process tree",
+  "tr": "End process tree",
+  "en": "End process tree"
+ },
+ {
+  "id": "26fa1683",
+  "key": "End task",
+  "tr": "End task",
+  "en": "End task"
+ },
+ {
+  "id": "8dba14e5",
+  "key": "End all of the app's processes",
+  "tr": "End all of the app's processes",
+  "en": "End all of the app's processes"
+ },
+ {
+  "id": "ac17e51b",
+  "key": "Efficiency mode",
+  "tr": "Efficiency mode",
+  "en": "Efficiency mode"
+ },
+ {
+  "id": "3134456c",
+  "key": "Search online",
+  "tr": "Search online",
+  "en": "Search online"
+ },
+ {
+  "id": "81c809fc",
+  "key": "Properties",
+  "tr": "Properties",
+  "en": "Properties"
+ },
+ {
+  "id": "1b4b5872",
+  "key": "Could not change efficiency mode of “{name}”: {why}.",
+  "tr": "Could not change efficiency mode of “{name}”: {why}.",
+  "en": "Could not change efficiency mode of “{name}”: {why}."
+ },
+ {
+  "id": "66de7a09",
+  "key": "Description",
+  "tr": "Description",
+  "en": "Description"
+ },
+ {
+  "id": "005ef20f",
+  "key": "Status",
+  "tr": "Status",
+  "en": "Status"
+ },
+ {
+  "id": "0574902c",
+  "key": "Group",
+  "tr": "Group",
+  "en": "Group"
+ },
+ {
+  "id": "867372ff",
+  "key": "Search by name, description or PID",
+  "tr": "Search by name, description or PID",
+  "en": "Search by name, description or PID"
+ },
+ {
+  "id": "452925ec",
+  "key": "Running",
+  "tr": "Running",
+  "en": "Running"
+ },
+ {
+  "id": "49815179",
+  "key": "Starting",
+  "tr": "Starting",
+  "en": "Starting"
+ },
+ {
+  "id": "3c1ab6c9",
+  "key": "Stopping",
+  "tr": "Stopping",
+  "en": "Stopping"
+ },
+ {
+  "id": "de281feb",
+  "key": "Paused",
+  "tr": "Paused",
+  "en": "Paused"
+ },
+ {
+  "id": "863f19ee",
+  "key": "Stopped",
+  "tr": "Stopped",
+  "en": "Stopped"
+ },
+ {
+  "id": "0ae8097f",
+  "key": "Start",
+  "tr": "Start",
+  "en": "Start"
+ },
+ {
+  "id": "4b7f7705",
+  "key": "Stop",
+  "tr": "Stop",
+  "en": "Stop"
+ },
+ {
+  "id": "2f44ed8c",
+  "key": "Restart",
+  "tr": "Restart",
+  "en": "Restart"
+ },
+ {
+  "id": "9aaa1da7",
+  "key": "Open Services",
+  "tr": "Open Services",
+  "en": "Open Services"
+ },
+ {
+  "id": "82ec65c7",
+  "key": "Could not change “{name}”: {why}.",
+  "tr": "Could not change “{name}”: {why}.",
+  "en": "Could not change “{name}”: {why}."
+ },
+ {
+  "id": "cc99e742",
+  "key": "the service did not stop within 30 seconds",
+  "tr": "the service did not stop within 30 seconds",
+  "en": "the service did not stop within 30 seconds"
+ },
+ {
+  "id": "cf93764a",
+  "key": "End",
+  "tr": "End",
+  "en": "End"
+ },
+ {
+  "id": "35afca3b",
+  "key": "Cancel",
+  "tr": "Cancel",
+  "en": "Cancel"
+ },
+ {
+  "id": "cdfa6183",
+  "key": "Unsaved data in these programs will be lost.",
+  "tr": "Unsaved data in these programs will be lost.",
+  "en": "Unsaved data in these programs will be lost."
+ },
+ {
+  "id": "fe0ac5a5",
+  "key": "The processes have already ended",
+  "tr": "The processes have already ended",
+  "en": "The processes have already ended"
+ },
+ {
+  "id": "592b40a1",
+  "key": "Restart HyperTask as administrator (the button at the bottom of the sidebar).",
+  "tr": "Restart HyperTask as administrator (the button at the bottom of the sidebar).",
+  "en": "Restart HyperTask as administrator (the button at the bottom of the sidebar)."
+ },
+ {
+  "id": "16b563a1",
+  "key": "“{name}” has already ended",
+  "tr": "“{name}” has already ended",
+  "en": "“{name}” has already ended"
+ },
+ {
+  "id": "61505c12",
+  "key": "End “{name}” (PID {pid})?",
+  "tr": "End “{name}” (PID {pid})?",
+  "en": "End “{name}” (PID {pid})?"
+ },
+ {
+  "id": "ccd41308",
+  "key": "End all {n} processes of “{name}”?",
+  "tr": "End all {n} processes of “{name}”?",
+  "en": "End all {n} processes of “{name}”?"
+ },
+ {
+  "id": "6718721a",
+  "key": "End “{name}” and its child processes ({n} in all)?",
+  "tr": "End “{name}” and its child processes ({n} in all)?",
+  "en": "End “{name}” and its child processes ({n} in all)?"
+ },
+ {
+  "id": "64800830",
+  "key": "Processes ended: {n}",
+  "tr": "Processes ended: {n}",
+  "en": "Processes ended: {n}"
+ },
+ {
+  "id": "36ea6aa6",
+  "key": "Could not end “{name}”: {why}.",
+  "tr": "Could not end “{name}”: {why}.",
+  "en": "Could not end “{name}”: {why}."
+ },
+ {
+  "id": "43e40a92",
+  "key": "Still running: {n}.",
+  "tr": "Still running: {n}.",
+  "en": "Still running: {n}."
+ },
+ {
+  "id": "1bcc61b3",
+  "key": "Ended: {n}.",
+  "tr": "Ended: {n}.",
+  "en": "Ended: {n}."
+ },
+ {
+  "id": "2c40586e",
+  "key": "The path of “{name}” is hidden: Windows doesn't let it be read without administrator rights",
+  "tr": "The path of “{name}” is hidden: Windows doesn't let it be read without administrator rights",
+  "en": "The path of “{name}” is hidden: Windows doesn't let it be read without administrator rights"
+ },
+ {
+  "id": "b5456ca5",
+  "key": "Could not open Explorer: {err}",
+  "tr": "Could not open Explorer: {err}",
+  "en": "Could not open Explorer: {err}"
+ },
+ {
+  "id": "acef80b5",
+  "key": "the process has already ended",
+  "tr": "the process has already ended",
+  "en": "the process has already ended"
+ },
+ {
+  "id": "ca823b46",
+  "key": "the process has already ended and its PID belongs to another process now",
+  "tr": "the process has already ended and its PID belongs to another process now",
+  "en": "the process has already ended and its PID belongs to another process now"
+ },
+ {
+  "id": "e2bf1cf8",
+  "key": "access denied: it needs administrator rights",
+  "tr": "access denied: it needs administrator rights",
+  "en": "access denied: it needs administrator rights"
+ },
+ {
+  "id": "bd6bd470",
+  "key": "a system process: ending it would stop Windows",
+  "tr": "a system process: ending it would stop Windows",
+  "en": "a system process: ending it would stop Windows"
+ },
+ {
+  "id": "c70bfb85",
+  "key": "B",
+  "tr": "B",
+  "en": "B"
+ },
+ {
+  "id": "24eeacd8",
+  "key": "KB",
+  "tr": "KB",
+  "en": "KB"
+ },
+ {
+  "id": "44dfd4ae",
+  "key": "MB",
+  "tr": "MB",
+  "en": "MB"
+ },
+ {
+  "id": "5cd0efec",
+  "key": "GB",
+  "tr": "GB",
+  "en": "GB"
+ },
+ {
+  "id": "5ed1fbd7",
+  "key": "/s",
+  "tr": "/s",
+  "en": "/s"
+ },
+ {
+  "id": "5df19db1",
+  "key": "Kbps",
+  "tr": "Kbps",
+  "en": "Kbps"
+ },
+ {
+  "id": "b570d18b",
+  "key": "Mbps",
+  "tr": "Mbps",
+  "en": "Mbps"
+ },
+ {
+  "id": "63202245",
+  "key": "Gbps",
+  "tr": "Gbps",
+  "en": "Gbps"
+ },
+ {
+  "id": "ab02b470",
+  "key": "GHz",
+  "tr": "GHz",
+  "en": "GHz"
+ },
+ {
+  "id": "e8064e9c",
+  "key": "Active time",
+  "tr": "Active time",
+  "en": "Active time"
+ },
+ {
+  "id": "ebae85a3",
+  "key": "Base speed",
+  "tr": "Base speed",
+  "en": "Base speed"
+ },
+ {
+  "id": "1cba616d",
+  "key": "Sockets",
+  "tr": "Sockets",
+  "en": "Sockets"
+ },
+ {
+  "id": "2e4e3917",
+  "key": "Cores",
+  "tr": "Cores",
+  "en": "Cores"
+ },
+ {
+  "id": "936422b1",
+  "key": "Logical processors",
+  "tr": "Logical processors",
+  "en": "Logical processors"
+ },
+ {
+  "id": "f3a0f114",
+  "key": "Virtualization",
+  "tr": "Virtualization",
+  "en": "Virtualization"
+ },
+ {
+  "id": "9c86e43e",
+  "key": "Enabled",
+  "tr": "Enabled",
+  "en": "Enabled"
+ },
+ {
+  "id": "bfce9925",
+  "key": "Disabled",
+  "tr": "Disabled",
+  "en": "Disabled"
+ },
+ {
+  "id": "c9c4e988",
+  "key": "L1 cache",
+  "tr": "L1 cache",
+  "en": "L1 cache"
+ },
+ {
+  "id": "945eb071",
+  "key": "L2 cache",
+  "tr": "L2 cache",
+  "en": "L2 cache"
+ },
+ {
+  "id": "ce0fe012",
+  "key": "L3 cache",
+  "tr": "L3 cache",
+  "en": "L3 cache"
+ },
+ {
+  "id": "dae32cb3",
+  "key": "Slots used",
+  "tr": "Slots used",
+  "en": "Slots used"
+ },
+ {
+  "id": "4512d6a6",
+  "key": "Form factor",
+  "tr": "Form factor",
+  "en": "Form factor"
+ },
+ {
+  "id": "5710eb2f",
+  "key": "Dedicated GPU memory",
+  "tr": "Dedicated GPU memory",
+  "en": "Dedicated GPU memory"
+ },
+ {
+  "id": "28bb7a21",
+  "key": "Shared GPU memory",
+  "tr": "Shared GPU memory",
+  "en": "Shared GPU memory"
+ },
+ {
+  "id": "7e69cb7f",
+  "key": "Driver version",
+  "tr": "Driver version",
+  "en": "Driver version"
+ },
+ {
+  "id": "bb185583",
+  "key": "Connection type",
+  "tr": "Connection type",
+  "en": "Connection type"
+ },
+ {
+  "id": "5c0fdb16",
+  "key": "Link speed",
+  "tr": "Link speed",
+  "en": "Link speed"
+ },
+ {
+  "id": "ea8fd249",
+  "key": "System disk",
+  "tr": "System disk",
+  "en": "System disk"
+ },
+ {
+  "id": "666490a9",
+  "key": "Capacity",
+  "tr": "Capacity",
+  "en": "Capacity"
+ },
+ {
+  "id": "d155d06d",
+  "key": "Type",
+  "tr": "Type",
+  "en": "Type"
+ },
+ {
+  "id": "71f1597a",
+  "key": "Read speed",
+  "tr": "Read speed",
+  "en": "Read speed"
+ },
+ {
+  "id": "2400e6df",
+  "key": "Write speed",
+  "tr": "Write speed",
+  "en": "Write speed"
+ },
+ {
+  "id": "29a22bd4",
+  "key": "Average response time",
+  "tr": "Average response time",
+  "en": "Average response time"
+ },
+ {
+  "id": "b3a43630",
+  "key": "Yes",
+  "tr": "Yes",
+  "en": "Yes"
+ },
+ {
+  "id": "61e6be1a",
+  "key": "No",
+  "tr": "No",
+  "en": "No"
+ },
+ {
+  "id": "230930ad",
+  "key": "{n} ms",
+  "tr": "{n} ms",
+  "en": "{n} ms"
+ },
+ {
+  "id": "944b06f4",
+  "key": "Disk {n}",
+  "tr": "Disk {n}",
+  "en": "Disk {n}"
+ },
+ {
+  "id": "1aefbf34",
+  "key": "Adapter",
+  "tr": "Adapter",
+  "en": "Adapter"
+ },
+ {
+  "id": "92153d72",
+  "key": "IPv4 address",
+  "tr": "IPv4 address",
+  "en": "IPv4 address"
+ },
+ {
+  "id": "70939138",
+  "key": "IPv6 address",
+  "tr": "IPv6 address",
+  "en": "IPv6 address"
+ },
+ {
+  "id": "bdbbc102",
+  "key": "{n} MT/s",
+  "tr": "{n} MT/s",
+  "en": "{n} MT/s"
+ },
+ {
+  "id": "de63bbab",
+  "key": "{used} of {total}",
+  "tr": "{used} of {total}",
+  "en": "{used} of {total}"
+ },
+ {
+  "id": "5cf817d2",
+  "key": "Received",
+  "tr": "Received",
+  "en": "Received"
+ },
+ {
+  "id": "e28dfb9f",
+  "key": "Sent",
+  "tr": "Sent",
+  "en": "Sent"
+ },
+ {
+  "id": "3b67c05e",
+  "key": "Handles: {n}",
+  "tr": "Handles: {n}",
+  "en": "Handles: {n}"
+ },
+ {
+  "id": "0016ab68",
+  "key": "Standard",
+  "tr": "Standard",
+  "en": "Standard"
+ },
+ {
+  "id": "e9702c15",
+  "key": "Collapse the sidebar",
+  "tr": "Collapse the sidebar",
+  "en": "Collapse the sidebar"
+ },
+ {
+  "id": "357e3b5e",
+  "key": "Expand the sidebar",
+  "tr": "Expand the sidebar",
+  "en": "Expand the sidebar"
+ },
+ {
+  "id": "e68d9f29",
+  "key": "Priority",
+  "tr": "Priority",
+  "en": "Priority"
+ },
+ {
+  "id": "b1dd9521",
+  "key": "Low",
+  "tr": "Low",
+  "en": "Low"
+ },
+ {
+  "id": "b65d64a0",
+  "key": "Possible leak: an unusual number of open handles",
+  "tr": "Possible leak: an unusual number of open handles",
+  "en": "Possible leak: an unusual number of open handles"
+ },
+ {
+  "id": "6cc493ca",
+  "key": "Possible leak: handles keep growing",
+  "tr": "Possible leak: handles keep growing",
+  "en": "Possible leak: handles keep growing"
+ },
+ {
+  "id": "73569a63",
+  "key": "Possible leak: many child processes",
+  "tr": "Possible leak: many child processes",
+  "en": "Possible leak: many child processes"
+ },
+ {
+  "id": "83941d61",
+  "key": "Possible leak: idle leftovers",
+  "tr": "Possible leak: idle leftovers",
+  "en": "Possible leak: idle leftovers"
+ },
+ {
+  "id": "337fe0b3",
+  "key": "Always use efficiency mode for this app",
+  "tr": "Always use efficiency mode for this app",
+  "en": "Always use efficiency mode for this app"
+ },
+ {
+  "id": "45aa17b3",
+  "key": "Idle",
+  "tr": "Idle",
+  "en": "Idle"
+ },
+ {
+  "id": "c890f625",
+  "key": "Below normal",
+  "tr": "Below normal",
+  "en": "Below normal"
+ },
+ {
+  "id": "58de2772",
+  "key": "Normal",
+  "tr": "Normal",
+  "en": "Normal"
+ },
+ {
+  "id": "7f711ecd",
+  "key": "Above normal",
+  "tr": "Above normal",
+  "en": "Above normal"
+ },
+ {
+  "id": "be0a061d",
+  "key": "High",
+  "tr": "High",
+  "en": "High"
+ },
+ {
+  "id": "bbd3807d",
+  "key": "Could not change the priority of “{name}”: {why}.",
+  "tr": "Could not change the priority of “{name}”: {why}.",
+  "en": "Could not change the priority of “{name}”: {why}."
+ },
+ {
+  "id": "71b51c7d",
+  "key": "Priority changed: {n}",
+  "tr": "Priority changed: {n}",
+  "en": "Priority changed: {n}"
+ },
+ {
+  "id": "ebda8468",
+  "key": "{n} selected",
+  "tr": "{n} selected",
+  "en": "{n} selected"
+ },
+ {
+  "id": "003e5d8d",
+  "key": "End selected tasks",
+  "tr": "End selected tasks",
+  "en": "End selected tasks"
+ },
+ {
+  "id": "a759c9d5",
+  "key": "End the {rows} selected rows ({n} processes in all)?",
+  "tr": "End the {rows} selected rows ({n} processes in all)?",
+  "en": "End the {rows} selected rows ({n} processes in all)?"
+ },
+ {
+  "id": "865e0be8",
+  "key": "End the {rows} selected rows and their child processes ({n} in all)?",
+  "tr": "End the {rows} selected rows and their child processes ({n} in all)?",
+  "en": "End the {rows} selected rows and their child processes ({n} in all)?"
+ },
+ {
+  "id": "19bf7291",
+  "key": "{n} protected processes were left alone.",
+  "tr": "{n} protected processes were left alone.",
+  "en": "{n} protected processes were left alone."
+ },
+ {
+  "id": "aeba40c4",
+  "key": "Disk",
+  "tr": "Disk",
+  "en": "Disk"
+ },
+ {
+  "id": "9c7564a1",
+  "key": "↓ {rx}  ↑ {tx}",
+  "tr": "↓ {rx}  ↑ {tx}",
+  "en": "↓ {rx}  ↑ {tx}"
+ },
+ {
+  "id": "25d682d2",
+  "key": "{used} graphics memory",
+  "tr": "{used} graphics memory",
+  "en": "{used} graphics memory"
+ },
+ {
+  "id": "c409e280",
+  "key": "Sort the table by {name}",
+  "tr": "Sort the table by {name}",
+  "en": "Sort the table by {name}"
+ },
+ {
+  "id": "7c94bfff",
+  "key": "Open {name} in Performance",
+  "tr": "Open {name} in Performance",
+  "en": "Open {name} in Performance"
+ },
+ {
+  "id": "5cc245c7",
+  "key": "Sorting live",
+  "tr": "Sorting live",
+  "en": "Sorting live"
+ },
+ {
+  "id": "ab9f2376",
+  "key": "Sorting held",
+  "tr": "Sorting held",
+  "en": "Sorting held"
+ },
+ {
+  "id": "8a88b022",
+  "key": "The rows keep their places while the pointer is busy on them. They move when it rests.",
+  "tr": "The rows keep their places while the pointer is busy on them. They move when it rests.",
+  "en": "The rows keep their places while the pointer is busy on them. They move when it rests."
+ },
+ {
+  "id": "0ec24245",
+  "key": "Details",
+  "tr": "Details",
+  "en": "Details"
+ },
+ {
+  "id": "e9260901",
+  "key": "Close details",
+  "tr": "Close details",
+  "en": "Close details"
+ },
+ {
+  "id": "c05b91ca",
+  "key": "Drag to resize. Double-click for the usual width.",
+  "tr": "Drag to resize. Double-click for the usual width.",
+  "en": "Drag to resize. Double-click for the usual width."
+ },
+ {
+  "id": "c8c0c44e",
+  "key": "This PC",
+  "tr": "This PC",
+  "en": "This PC"
+ },
+ {
+  "id": "dfc1d0bb",
+  "key": "Identity",
+  "tr": "Identity",
+  "en": "Identity"
+ },
+ {
+  "id": "9564a892",
+  "key": "Resources",
+  "tr": "Resources",
+  "en": "Resources"
+ },
+ {
+  "id": "ed3c96b0",
+  "key": "Members",
+  "tr": "Members",
+  "en": "Members"
+ },
+ {
+  "id": "4f1f0daa",
+  "key": "Totals",
+  "tr": "Totals",
+  "en": "Totals"
+ },
+ {
+  "id": "eb66e456",
+  "key": "Path",
+  "tr": "Path",
+  "en": "Path"
+ },
+ {
+  "id": "254b47fc",
+  "key": "Command line",
+  "tr": "Command line",
+  "en": "Command line"
+ },
+ {
+  "id": "9b22be74",
+  "key": "Owner",
+  "tr": "Owner",
+  "en": "Owner"
+ },
+ {
+  "id": "c156ee1d",
+  "key": "Parent",
+  "tr": "Parent",
+  "en": "Parent"
+ },
+ {
+  "id": "03d66880",
+  "key": "Handles",
+  "tr": "Handles",
+  "en": "Handles"
+ },
+ {
+  "id": "23244ec6",
+  "key": "Threads",
+  "tr": "Threads",
+  "en": "Threads"
+ },
+ {
+  "id": "99179537",
+  "key": "Page faults",
+  "tr": "Page faults",
+  "en": "Page faults"
+ },
+ {
+  "id": "4b2c10e7",
+  "key": "Private bytes",
+  "tr": "Private bytes",
+  "en": "Private bytes"
+ },
+ {
+  "id": "88ba4144",
+  "key": "Page file",
+  "tr": "Page file",
+  "en": "Page file"
+ },
+ {
+  "id": "4f0befe5",
+  "key": "Read",
+  "tr": "Read",
+  "en": "Read"
+ },
+ {
+  "id": "665c79fc",
+  "key": "Write",
+  "tr": "Write",
+  "en": "Write"
+ },
+ {
+  "id": "6aad8485",
+  "key": "Reading…",
+  "tr": "Reading…",
+  "en": "Reading…"
+ },
+ {
+  "id": "dcf35875",
+  "key": "Not available",
+  "tr": "Not available",
+  "en": "Not available"
+ },
+ {
+  "id": "4c5d554b",
+  "key": "{name} (PID {pid})",
+  "tr": "{name} (PID {pid})",
+  "en": "{name} (PID {pid})"
+ },
+ {
+  "id": "6223dfe4",
+  "key": "PID {pid} (ended)",
+  "tr": "PID {pid} (ended)",
+  "en": "PID {pid} (ended)"
+ },
+ {
+  "id": "795012ee",
+  "key": "{n} processes",
+  "tr": "{n} processes",
+  "en": "{n} processes"
+ },
+ {
+  "id": "5f38871b",
+  "key": "and {n} more",
+  "tr": "and {n} more",
+  "en": "and {n} more"
+ },
+ {
+  "id": "ee34b4aa",
+  "key": "Copy details",
+  "tr": "Copy details",
+  "en": "Copy details"
+ },
+ {
+  "id": "a1f12244",
+  "key": "Copy specs",
+  "tr": "Copy specs",
+  "en": "Copy specs"
+ },
+ {
+  "id": "3d9e67f7",
+  "key": "Copied to the clipboard",
+  "tr": "Copied to the clipboard",
+  "en": "Copied to the clipboard"
+ },
+ {
+  "id": "f51ca3b5",
+  "key": "Search commands, processes and services",
+  "tr": "Search commands, processes and services",
+  "en": "Search commands, processes and services"
+ },
+ {
+  "id": "c5dece3e",
+  "key": "Nothing matches “{query}”",
+  "tr": "Nothing matches “{query}”",
+  "en": "Nothing matches “{query}”"
+ },
+ {
+  "id": "3525e811",
+  "key": "↑ ↓ choose · Enter run · Tab actions · Esc close",
+  "tr": "↑ ↓ choose · Enter run · Tab actions · Esc close",
+  "en": "↑ ↓ choose · Enter run · Tab actions · Esc close"
+ },
+ {
+  "id": "e83d9196",
+  "key": "Page",
+  "tr": "Page",
+  "en": "Page"
+ },
+ {
+  "id": "0a77a91f",
+  "key": "Action",
+  "tr": "Action",
+  "en": "Action"
+ },
+ {
+  "id": "0a3d6d1a",
+  "key": "Process",
+  "tr": "Process",
+  "en": "Process"
+ },
+ {
+  "id": "b643c704",
+  "key": "Service",
+  "tr": "Service",
+  "en": "Service"
+ },
+ {
+  "id": "90d63c56",
+  "key": "Show in Processes",
+  "tr": "Show in Processes",
+  "en": "Show in Processes"
+ },
+ {
+  "id": "bfb76429",
+  "key": "Show in Services",
+  "tr": "Show in Services",
+  "en": "Show in Services"
+ },
+ {
+  "id": "d1793a30",
+  "key": "Pause the numbers",
+  "tr": "Pause the numbers",
+  "en": "Pause the numbers"
+ },
+ {
+  "id": "31f06ca0",
+  "key": "Let the numbers move again",
+  "tr": "Let the numbers move again",
+  "en": "Let the numbers move again"
+ },
+ {
+  "id": "dc152062",
+  "key": "Show details",
+  "tr": "Show details",
+  "en": "Show details"
+ },
+ {
+  "id": "8aa23e3f",
+  "key": "Hide details",
+  "tr": "Hide details",
+  "en": "Hide details"
+ },
+ {
+  "id": "804eac5a",
+  "key": "Search this page",
+  "tr": "Search this page",
+  "en": "Search this page"
+ },
+ {
+  "id": "b464e821",
+  "key": "Hold Ctrl",
+  "tr": "Hold Ctrl",
+  "en": "Hold Ctrl"
+ },
+ {
+  "id": "a0fe0d27",
+  "key": "“{name}” is no longer in the list",
+  "tr": "“{name}” is no longer in the list",
+  "en": "“{name}” is no longer in the list"
+ },
+ {
+  "id": "32fa044b",
+  "key": "No processes match “{query}”",
+  "tr": "No processes match “{query}”",
+  "en": "No processes match “{query}”"
+ },
+ {
+  "id": "60a5042e",
+  "key": "No services match “{query}”",
+  "tr": "No services match “{query}”",
+  "en": "No services match “{query}”"
+ },
+ {
+  "id": "5a13e946",
+  "key": "Clear search",
+  "tr": "Clear search",
+  "en": "Clear search"
+ },
+ {
+  "id": "afdba312",
+  "key": "No services found",
+  "tr": "No services found",
+  "en": "No services found"
+ },
+ {
+  "id": "213e90fa",
+  "key": "Try again",
+  "tr": "Try again",
+  "en": "Try again"
+ },
+ {
+  "id": "60fb18b0",
+  "key": "Could not read the services: {why}",
+  "tr": "Could not read the services: {why}",
+  "en": "Could not read the services: {why}"
+ },
+ {
+  "id": "d91d1c35",
+  "key": "The service list is slow to answer",
+  "tr": "The service list is slow to answer",
+  "en": "The service list is slow to answer"
+ },
+ {
+  "id": "7d11d120",
+  "key": "Windows has not answered yet",
+  "tr": "Windows has not answered yet",
+  "en": "Windows has not answered yet"
+ },
+ {
+  "id": "7960de1c",
+  "key": "Commit",
+  "tr": "Commit",
+  "en": "Commit"
+ },
+ {
+  "id": "8d635a20",
+  "key": "Disk read",
+  "tr": "Disk read",
+  "en": "Disk read"
+ },
+ {
+  "id": "3227741b",
+  "key": "Disk write",
+  "tr": "Disk write",
+  "en": "Disk write"
+ },
+ {
+  "id": "ea156fdc",
+  "key": "Columns",
+  "tr": "Columns",
+  "en": "Columns"
+ },
+ {
+  "id": "a59f79fb",
+  "key": "Reset columns",
+  "tr": "Reset columns",
+  "en": "Reset columns"
+ },
+ {
+  "id": "32a24747",
+  "key": "Saving the rule failed: {why}",
+  "tr": "Saving the rule failed: {why}",
+  "en": "Saving the rule failed: {why}"
+ },
+ {
+  "id": "16b08314",
+  "key": "Removing a rule does not undo what it set on a running process",
+  "tr": "Removing a rule does not undo what it set on a running process",
+  "en": "Removing a rule does not undo what it set on a running process"
+ },
+ {
+  "id": "9f999e80",
+  "key": "Opens HyperTask from anywhere",
+  "tr": "Opens HyperTask from anywhere",
+  "en": "Opens HyperTask from anywhere"
+ },
+ {
+  "id": "da922ee0",
+  "key": "Shortcut key",
+  "tr": "Shortcut key",
+  "en": "Shortcut key"
+ },
+ {
+  "id": "d74fa525",
+  "key": "Shortcut key: {key}",
+  "tr": "Shortcut key: {key}",
+  "en": "Shortcut key: {key}"
+ },
+ {
+  "id": "42eae5ea",
+  "key": "Press the keys that should open HyperTask: Ctrl and Alt with a letter, a digit or F1 to F12. HyperTask puts itself in the Start menu with them, so they work while it is closed too.",
+  "tr": "Press the keys that should open HyperTask: Ctrl and Alt with a letter, a digit or F1 to F12. HyperTask puts itself in the Start menu with them, so they work while it is closed too.",
+  "en": "Press the keys that should open HyperTask: Ctrl and Alt with a letter, a digit or F1 to F12. HyperTask puts itself in the Start menu with them, so they work while it is closed too."
+ },
+ {
+  "id": "43fa43db",
+  "key": "Press the keys…",
+  "tr": "Press the keys…",
+  "en": "Press the keys…"
+ },
+ {
+  "id": "4c6de666",
+  "key": "Use Ctrl and Alt with a letter, a digit or F1 to F12",
+  "tr": "Use Ctrl and Alt with a letter, a digit or F1 to F12",
+  "en": "Use Ctrl and Alt with a letter, a digit or F1 to F12"
+ },
+ {
+  "id": "6f400461",
+  "key": "Another program already uses {key}, so it may not open HyperTask",
+  "tr": "Another program already uses {key}, so it may not open HyperTask",
+  "en": "Another program already uses {key}, so it may not open HyperTask"
+ },
+ {
+  "id": "4d2d5d68",
+  "key": "Save",
+  "tr": "Save",
+  "en": "Save"
+ },
+ {
+  "id": "21a5901d",
+  "key": "Remove",
+  "tr": "Remove",
+  "en": "Remove"
+ },
+ {
+  "id": "c9fe177f",
+  "key": "Couldn't change the shortcut key: {why}",
+  "tr": "Couldn't change the shortcut key: {why}",
+  "en": "Couldn't change the shortcut key: {why}"
+ },
+ {
+  "id": "7ef48230",
+  "key": "Who is using this file?",
+  "tr": "Who is using this file?",
+  "en": "Who is using this file?"
+ },
+ {
+  "id": "7794ca10",
+  "key": "No process is using it (among the processes this user may see)",
+  "tr": "No process is using it (among the processes this user may see)",
+  "en": "No process is using it (among the processes this user may see)"
+ },
+ {
+  "id": "904e0a9d",
+  "key": "Only the first {n} files were checked; {m} more were not checked",
+  "tr": "Only the first {n} files were checked; {m} more were not checked",
+  "en": "Only the first {n} files were checked; {m} more were not checked"
+ },
+ {
+  "id": "7275fabd",
+  "key": "Restart HyperTask as administrator to also see elevated processes and processes of other users",
+  "tr": "Restart HyperTask as administrator to also see elevated processes and processes of other users",
+  "en": "Restart HyperTask as administrator to also see elevated processes and processes of other users"
+ },
+ {
+  "id": "86d75f27",
+  "key": "(not ended)",
+  "tr": "(not ended)",
+  "en": "(not ended)"
+ },
+ {
+  "id": "d9e3d1e5",
+  "key": "Checking who is using it failed: {error}",
+  "tr": "Checking who is using it failed: {error}",
+  "en": "Checking who is using it failed: {error}"
+ },
+ {
+  "id": "5f3c9d2a",
+  "key": "−{m} min",
+  "tr": "−{m} min",
+  "en": "−{m} min"
+ },
+ {
+  "id": "986145af",
+  "key": "Health",
+  "tr": "Health",
+  "en": "Health"
+ },
+ {
+  "id": "b720efe2",
+  "key": "Healthy",
+  "tr": "Healthy",
+  "en": "Healthy"
+ },
+ {
+  "id": "6cb4bdd3",
+  "key": "Failing",
+  "tr": "Failing",
+  "en": "Failing"
+ },
+ {
+  "id": "efd604d5",
+  "key": "Temperature",
+  "tr": "Temperature",
+  "en": "Temperature"
+ },
+ {
+  "id": "4b6a8fe6",
+  "key": "Percentage used",
+  "tr": "Percentage used",
+  "en": "Percentage used"
+ },
+ {
+  "id": "3d1fe9fb",
+  "key": "Available spare",
+  "tr": "Available spare",
+  "en": "Available spare"
+ },
+ {
+  "id": "218cad42",
+  "key": "Reallocated sectors",
+  "tr": "Reallocated sectors",
+  "en": "Reallocated sectors"
+ },
+ {
+  "id": "fd4974f7",
+  "key": "Replace Task Manager",
+  "tr": "Replace Task Manager",
+  "en": "Replace Task Manager"
+ },
+ {
+  "id": "bef6d6c5",
+  "key": "Restore Task Manager",
+  "tr": "Restore Task Manager",
+  "en": "Restore Task Manager"
+ },
+ {
+  "id": "ac8cd654",
+  "key": "Replace Windows' Task Manager with HyperTask? Ctrl+Shift+Esc and every other Task Manager start will open HyperTask instead. Windows will ask for administrator permission. You can restore the default any time from HyperTask.",
+  "tr": "Replace Windows' Task Manager with HyperTask? Ctrl+Shift+Esc and every other Task Manager start will open HyperTask instead. Windows will ask for administrator permission. You can restore the default any time from HyperTask.",
+  "en": "Replace Windows' Task Manager with HyperTask? Ctrl+Shift+Esc and every other Task Manager start will open HyperTask instead. Windows will ask for administrator permission. You can restore the default any time from HyperTask."
+ },
+ {
+  "id": "801fa5eb",
+  "key": "Restore Windows' Task Manager? Ctrl+Shift+Esc will open Windows' Task Manager again. Windows will ask for administrator permission.",
+  "tr": "Restore Windows' Task Manager? Ctrl+Shift+Esc will open Windows' Task Manager again. Windows will ask for administrator permission.",
+  "en": "Restore Windows' Task Manager? Ctrl+Shift+Esc will open Windows' Task Manager again. Windows will ask for administrator permission."
+ },
+ {
+  "id": "1cc12870",
+  "key": "HyperTask now opens in place of Windows' Task Manager",
+  "tr": "HyperTask now opens in place of Windows' Task Manager",
+  "en": "HyperTask now opens in place of Windows' Task Manager"
+ },
+ {
+  "id": "138872e5",
+  "key": "Windows' Task Manager is restored",
+  "tr": "Windows' Task Manager is restored",
+  "en": "Windows' Task Manager is restored"
+ },
+ {
+  "id": "7843e6bd",
+  "key": "The change was cancelled: Windows' Task Manager is unchanged",
+  "tr": "The change was cancelled: Windows' Task Manager is unchanged",
+  "en": "The change was cancelled: Windows' Task Manager is unchanged"
+ },
+ {
+  "id": "dfc76141",
+  "key": "Another program already replaces Task Manager ({value}): HyperTask won't overwrite it",
+  "tr": "Another program already replaces Task Manager ({value}): HyperTask won't overwrite it",
+  "en": "Another program already replaces Task Manager ({value}): HyperTask won't overwrite it"
+ },
+ {
+  "id": "1c4617e7",
+  "key": "The Task Manager replacement could not be changed",
+  "tr": "The Task Manager replacement could not be changed",
+  "en": "The Task Manager replacement could not be changed"
+ },
+ {
+  "id": "235542e6",
+  "key": "Open Windows Task Manager",
+  "tr": "Open Windows Task Manager",
+  "en": "Open Windows Task Manager"
+ },
+ {
+  "id": "677644e6",
+  "key": "Could not open Windows Task Manager: {why}.",
+  "tr": "Could not open Windows Task Manager: {why}.",
+  "en": "Could not open Windows Task Manager: {why}."
+ },
+ {
+  "id": "4a736240",
+  "key": "Windows Task Manager could not be started",
+  "tr": "Windows Task Manager could not be started",
+  "en": "Windows Task Manager could not be started"
+ },
+ {
+  "id": "58b1a409",
+  "key": "Windows Task Manager was not opened",
+  "tr": "Windows Task Manager was not opened",
+  "en": "Windows Task Manager was not opened"
+ },
+ {
+  "id": "0bc8ed1f",
+  "key": "Publisher",
+  "tr": "Publisher",
+  "en": "Publisher"
+ },
+ {
+  "id": "c67c8f52",
+  "key": "Command",
+  "tr": "Command",
+  "en": "Command"
+ },
+ {
+  "id": "75afe364",
+  "key": "All",
+  "tr": "All",
+  "en": "All"
+ },
+ {
+  "id": "d27384c1",
+  "key": "Current user",
+  "tr": "Current user",
+  "en": "Current user"
+ },
+ {
+  "id": "751f8114",
+  "key": "All users",
+  "tr": "All users",
+  "en": "All users"
+ },
+ {
+  "id": "610a5347",
+  "key": "Startup folders",
+  "tr": "Startup folders",
+  "en": "Startup folders"
+ },
+ {
+  "id": "cc200e59",
+  "key": "Unknown",
+  "tr": "Unknown",
+  "en": "Unknown"
+ },
+ {
+  "id": "8614a9ee",
+  "key": "Enable",
+  "tr": "Enable",
+  "en": "Enable"
+ },
+ {
+  "id": "fe508d03",
+  "key": "Disable",
+  "tr": "Disable",
+  "en": "Disable"
+ },
+ {
+  "id": "63890d31",
+  "key": "Show in folder",
+  "tr": "Show in folder",
+  "en": "Show in folder"
+ },
+ {
+  "id": "15a50b60",
+  "key": "Startup folder (you)",
+  "tr": "Startup folder (you)",
+  "en": "Startup folder (you)"
+ },
+ {
+  "id": "e64e168c",
+  "key": "Startup folder (all users)",
+  "tr": "Startup folder (all users)",
+  "en": "Startup folder (all users)"
+ },
+ {
+  "id": "128d4d49",
+  "key": "Once, at next sign-in",
+  "tr": "Once, at next sign-in",
+  "en": "Once, at next sign-in"
+ },
+ {
+  "id": "95762a2c",
+  "key": "Registry (all users)",
+  "tr": "Registry (all users)",
+  "en": "Registry (all users)"
+ },
+ {
+  "id": "1f6a9200",
+  "key": "Registry (you)",
+  "tr": "Registry (you)",
+  "en": "Registry (you)"
+ },
+ {
+  "id": "8cd67ba6",
+  "key": "file not found",
+  "tr": "file not found",
+  "en": "file not found"
+ },
+ {
+  "id": "b27f2dcc",
+  "key": "Search startup apps",
+  "tr": "Search startup apps",
+  "en": "Search startup apps"
+ },
+ {
+  "id": "2edd930f",
+  "key": "The startup list is slow to answer",
+  "tr": "The startup list is slow to answer",
+  "en": "The startup list is slow to answer"
+ },
+ {
+  "id": "63c81c00",
+  "key": "Nothing starts with Windows",
+  "tr": "Nothing starts with Windows",
+  "en": "Nothing starts with Windows"
+ },
+ {
+  "id": "78a6df3d",
+  "key": "Could not read the startup apps: {why}",
+  "tr": "Could not read the startup apps: {why}",
+  "en": "Could not read the startup apps: {why}"
+ },
+ {
+  "id": "66425e1d",
+  "key": "No startup apps match “{query}”",
+  "tr": "No startup apps match “{query}”",
+  "en": "No startup apps match “{query}”"
+ },
+ {
+  "id": "eacd8b07",
+  "key": "The {page} page isn't built yet",
+  "tr": "The {page} page isn't built yet",
+  "en": "The {page} page isn't built yet"
+ },
+ {
+  "id": "90817d38",
+  "key": "Sensors",
+  "tr": "Sensors",
+  "en": "Sensors"
+ },
+ {
+  "id": "b62b9fa8",
+  "key": "Graphics",
+  "tr": "Graphics",
+  "en": "Graphics"
+ },
+ {
+  "id": "d42b516c",
+  "key": "Drives",
+  "tr": "Drives",
+  "en": "Drives"
+ },
+ {
+  "id": "840ae12e",
+  "key": "Battery",
+  "tr": "Battery",
+  "en": "Battery"
+ },
+ {
+  "id": "e045ef67",
+  "key": "Processor",
+  "tr": "Processor",
+  "en": "Processor"
+ },
+ {
+  "id": "0b842512",
+  "key": "Fan",
+  "tr": "Fan",
+  "en": "Fan"
+ },
+ {
+  "id": "ed90e891",
+  "key": "Charge",
+  "tr": "Charge",
+  "en": "Charge"
+ },
+ {
+  "id": "a93a610f",
+  "key": "Power source",
+  "tr": "Power source",
+  "en": "Power source"
+ },
+ {
+  "id": "c749a5e6",
+  "key": "Power",
+  "tr": "Power",
+  "en": "Power"
+ },
+ {
+  "id": "123c3b05",
+  "key": "Voltage",
+  "tr": "Voltage",
+  "en": "Voltage"
+ },
+ {
+  "id": "64e86cbe",
+  "key": "Wear",
+  "tr": "Wear",
+  "en": "Wear"
+ },
+ {
+  "id": "08996688",
+  "key": "Charge cycles",
+  "tr": "Charge cycles",
+  "en": "Charge cycles"
+ },
+ {
+  "id": "02c08ad2",
+  "key": "Clock speed",
+  "tr": "Clock speed",
+  "en": "Clock speed"
+ },
+ {
+  "id": "8e02055d",
+  "key": "Not reported",
+  "tr": "Not reported",
+  "en": "Not reported"
+ },
+ {
+  "id": "c94d39a4",
+  "key": "This PC has no battery",
+  "tr": "This PC has no battery",
+  "en": "This PC has no battery"
+ },
+ {
+  "id": "d2f896e2",
+  "key": "needs a driver, not read",
+  "tr": "needs a driver, not read",
+  "en": "needs a driver, not read"
+ },
+ {
+  "id": "2bc4ae35",
+  "key": "Processor temperature",
+  "tr": "Processor temperature",
+  "en": "Processor temperature"
+ },
+ {
+  "id": "866c778e",
+  "key": "Fan speeds",
+  "tr": "Fan speeds",
+  "en": "Fan speeds"
+ },
+ {
+  "id": "2ad19ac2",
+  "key": "Voltages",
+  "tr": "Voltages",
+  "en": "Voltages"
+ },
+ {
+  "id": "41048996",
+  "key": "Not read",
+  "tr": "Not read",
+  "en": "Not read"
+ },
+ {
+  "id": "28e5de0b",
+  "key": "HyperTask never installs a driver, so these are left unread rather than guessed.",
+  "tr": "HyperTask never installs a driver, so these are left unread rather than guessed.",
+  "en": "HyperTask never installs a driver, so these are left unread rather than guessed."
+ },
+ {
+  "id": "c1764459",
+  "key": "On AC power",
+  "tr": "On AC power",
+  "en": "On AC power"
+ },
+ {
+  "id": "2838047d",
+  "key": "On battery",
+  "tr": "On battery",
+  "en": "On battery"
+ },
+ {
+  "id": "612cdfc5",
+  "key": "{w} W into the battery",
+  "tr": "{w} W into the battery",
+  "en": "{w} W into the battery"
+ },
+ {
+  "id": "f22edfda",
+  "key": "{w} W out of the battery",
+  "tr": "{w} W out of the battery",
+  "en": "{w} W out of the battery"
+ },
+ {
+  "id": "de9cb643",
+  "key": "{full} of {design} mWh",
+  "tr": "{full} of {design} mWh",
+  "en": "{full} of {design} mWh"
+ },
+ {
+  "id": "599df71e",
+  "key": "Startup type",
+  "tr": "Startup type",
+  "en": "Startup type"
+ },
+ {
+  "id": "616a6784",
+  "key": "Automatic",
+  "tr": "Automatic",
+  "en": "Automatic"
+ },
+ {
+  "id": "f819f303",
+  "key": "Manual",
+  "tr": "Manual",
+  "en": "Manual"
+ },
+ {
+  "id": "7119622b",
+  "key": "Boot or system",
+  "tr": "Boot or system",
+  "en": "Boot or system"
+ },
+ {
+  "id": "a13df853",
+  "key": "Startup type: Automatic",
+  "tr": "Startup type: Automatic",
+  "en": "Startup type: Automatic"
+ },
+ {
+  "id": "9a051062",
+  "key": "Startup type: Manual",
+  "tr": "Startup type: Manual",
+  "en": "Startup type: Manual"
+ },
+ {
+  "id": "22c3912c",
+  "key": "Startup type: Disabled",
+  "tr": "Startup type: Disabled",
+  "en": "Startup type: Disabled"
+ },
+ {
+  "id": "25db363e",
+  "key": "Connections",
+  "tr": "Connections",
+  "en": "Connections"
+ },
+ {
+  "id": "4a57ebd5",
+  "key": "Protocol",
+  "tr": "Protocol",
+  "en": "Protocol"
+ },
+ {
+  "id": "eef3b348",
+  "key": "Local address",
+  "tr": "Local address",
+  "en": "Local address"
+ },
+ {
+  "id": "5e23cdf7",
+  "key": "Remote address",
+  "tr": "Remote address",
+  "en": "Remote address"
+ },
+ {
+  "id": "400420d8",
+  "key": "Search connections",
+  "tr": "Search connections",
+  "en": "Search connections"
+ },
+ {
+  "id": "1dd4ab8a",
+  "key": "Listening",
+  "tr": "Listening",
+  "en": "Listening"
+ },
+ {
+  "id": "bd796d2d",
+  "key": "Established",
+  "tr": "Established",
+  "en": "Established"
+ },
+ {
+  "id": "97a6f30d",
+  "key": "Time wait",
+  "tr": "Time wait",
+  "en": "Time wait"
+ },
+ {
+  "id": "7054e2d4",
+  "key": "Close wait",
+  "tr": "Close wait",
+  "en": "Close wait"
+ },
+ {
+  "id": "411fce01",
+  "key": "Syn sent",
+  "tr": "Syn sent",
+  "en": "Syn sent"
+ },
+ {
+  "id": "a4c19c28",
+  "key": "Syn received",
+  "tr": "Syn received",
+  "en": "Syn received"
+ },
+ {
+  "id": "07bd21b8",
+  "key": "Fin wait 1",
+  "tr": "Fin wait 1",
+  "en": "Fin wait 1"
+ },
+ {
+  "id": "0abd2671",
+  "key": "Fin wait 2",
+  "tr": "Fin wait 2",
+  "en": "Fin wait 2"
+ },
+ {
+  "id": "663bdde4",
+  "key": "Closing",
+  "tr": "Closing",
+  "en": "Closing"
+ },
+ {
+  "id": "870f7df4",
+  "key": "Last ack",
+  "tr": "Last ack",
+  "en": "Last ack"
+ },
+ {
+  "id": "3201cae5",
+  "key": "Closed",
+  "tr": "Closed",
+  "en": "Closed"
+ },
+ {
+  "id": "0d5fa83f",
+  "key": "Delete TCB",
+  "tr": "Delete TCB",
+  "en": "Delete TCB"
+ },
+ {
+  "id": "bfcad864",
+  "key": "The connection list is slow to answer",
+  "tr": "The connection list is slow to answer",
+  "en": "The connection list is slow to answer"
+ },
+ {
+  "id": "0e1a524b",
+  "key": "No connections found",
+  "tr": "No connections found",
+  "en": "No connections found"
+ },
+ {
+  "id": "b293e14f",
+  "key": "Could not read the connections: {why}",
+  "tr": "Could not read the connections: {why}",
+  "en": "Could not read the connections: {why}"
+ },
+ {
+  "id": "4bcf1e83",
+  "key": "No connections match “{query}”",
+  "tr": "No connections match “{query}”",
+  "en": "No connections match “{query}”"
+ },
+ {
+  "id": "168b04be",
+  "key": "Freeze order",
+  "tr": "Freeze order",
+  "en": "Freeze order"
+ },
+ {
+  "id": "0c7694a2",
+  "key": "The rows stay where they are; their numbers keep changing",
+  "tr": "The rows stay where they are; their numbers keep changing",
+  "en": "The rows stay where they are; their numbers keep changing"
+ },
+ {
+  "id": "d0819545",
+  "key": "Freeze all",
+  "tr": "Freeze all",
+  "en": "Freeze all"
+ },
+ {
+  "id": "eafbd08c",
+  "key": "The numbers and the rows stand still until you press it again",
+  "tr": "The numbers and the rows stand still until you press it again",
+  "en": "The numbers and the rows stand still until you press it again"
+ }
+]

@@ -41,18 +41,8 @@ enabled = false
     [IO.File]::WriteAllText($config, $initial + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 }
 
-# Preserve a previously installed Nexus add-on. If this is the first build,
-# optionally import HyperTask from the old installation (no network required).
-$explorerData = Join-Path $data 'explorer'
-$addons = Join-Path $explorerData 'addons'
-New-Item -ItemType Directory -Path $addons -Force | Out-Null
-if (-not (Test-Path -LiteralPath (Join-Path $addons 'hypertask'))) {
-    foreach ($relative in @('rustyfiles-addons\hypertask', 'rustyfiles\addons\hypertask')) {
-        $source = Join-Path $env:LOCALAPPDATA $relative
-        if (Test-Path -LiteralPath (Join-Path $source 'installed.json')) {
-            Copy-Item -LiteralPath $source -Destination (Join-Path $addons 'hypertask') -Recurse
-            break
-        }
-    }
-}
+# Task Manager is part of Nexus.exe. Never import or launch a legacy add-on.
+# Preserve any existing data rather than deleting the user's old add-on.
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\nexus-task\LICENSE') -Destination (Join-Path $bundle 'LICENSE-HyperTask')
+New-Item -ItemType Directory -Path (Join-Path $data 'task-manager') -Force | Out-Null
 Write-Output $bundle

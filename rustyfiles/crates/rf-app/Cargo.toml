@@ -7,7 +7,7 @@ publish.workspace = true
 default-run = "rustyfiles"
 
 [features]
-nexus = ["dep:pixelperch"]
+nexus = ["dep:pixelperch", "dep:nexus-task"]
 
 [[bin]]
 name = "nexus"
@@ -64,6 +64,7 @@ unicode-segmentation = "1"
 [target.'cfg(windows)'.dependencies]
 # Native island/taskbar engine, linked into the same PE executable as GPUI.
 pixelperch = { path = "../../../PixelPerch", features = ["nexus"], optional = true }
+nexus-task = { path = "../nexus-task", optional = true }
 rf-win.workspace = true
 rf-elevate = { path = "../rf-elevate" }
 # installer and auto-update (GitHub Releases)

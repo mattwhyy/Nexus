@@ -42,6 +42,9 @@ fn hypertask_exe(addon: &Path, manifest: &[u8]) -> Option<PathBuf> {
 }
 
 pub fn task_manager() -> bool {
+    if cfg!(feature = "nexus") {
+        return open(&["--nexus-task-manager"]);
+    }
     let Some(exe) = std::env::current_exe().ok() else { return false };
     let addon = exe.with_file_name("data").join("explorer").join("addons").join("hypertask");
     std::fs::read(addon.join("installed.json")).ok()

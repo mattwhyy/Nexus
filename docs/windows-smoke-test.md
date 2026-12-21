@@ -25,3 +25,11 @@ Get-CimInstance Win32_Process |
 Check that the combined lockfile was updated and inspect the resulting executable's icon and ProductName. Try the Explorer restart command and verify it reopens the Explorer, not the native island.
 
 This checklist describes expected results, not verified results. This branch has not been built or GUI-tested on Windows.
+
+## Task Manager integration
+
+- Run `Nexus.exe --nexus-task-manager` with no installed HyperTask. Verify Processes, Performance, Services, Startup, Connections and Sensors, and inspect live CPU/RAM figures.
+- Open Task Manager from both the native taskbar and the Explorer system menu. A second request should bring the existing Nexus task-manager window forward, not start a persistent duplicate.
+- Restart Task Manager as administrator via its own button and confirm the elevated process still has the `--nexus-task-manager` role. Declining UAC must leave the original window open.
+- Close the window and confirm its process and collector exit. The original HyperTask shortcut and Windows IFEO replacement must remain untouched. Existing legacy add-on files are deliberately not deleted.
+- Check the task-manager crate with `cargo test -p nexus-task` from the rustyfiles directory. Verify `data/task-manager` is private to Nexus and the task manager follows Explorer appearance changes.
