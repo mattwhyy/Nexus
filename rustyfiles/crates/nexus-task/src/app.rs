@@ -12,7 +12,6 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
-use gpui_kit::gpui_base::Disableable as _;
 
 use crate::chart::flow::{ChartMode, Drawing, Flow, Frame};
 use crate::chart::sparkline::PathCache;
@@ -1130,7 +1129,6 @@ impl TaskManager {
         &self,
         toggle: bool,
         turn: f32,
-        shortcut: Option<String>,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1221,16 +1219,6 @@ impl TaskManager {
                 };
                 menu.item(open_real)
             });
-        let shortcut_tip: SharedString = match shortcut {
-            Some(key) => text::shortcut_key_is(&key).into(),
-            None => text::shortcut_key().into(),
-        };
-        let shortcut_button = Button::new("shortcut-key")
-            .icon(Icon::new(IconName::Info).path("icons/keyboard.svg"))
-            .ghost()
-            .small()
-            .tooltip(shortcut_tip)
-            .disabled(true);
         let elevate = (!self.elevated).then(|| {
             Button::new("elevate")
                 .icon(Icon::new(IconName::Info).path("icons/shield.svg"))
@@ -1239,7 +1227,7 @@ impl TaskManager {
                 .tooltip(text::run_as_admin())
                 .on_click(cx.listener(|this, _, window, cx| this.relaunch_elevated(window, cx)))
         });
-        let right = h_flex().gap_1().mr_2().child(task_manager).child(shortcut_button).children(elevate);
+        let right = h_flex().gap_1().mr_2().child(task_manager).children(elevate);
         h_flex().w_full().pr_1().justify_between().child(left).child(right).into_any_element()
     }
 }
@@ -1358,10 +1346,6 @@ impl Render for TaskManager {
             window.request_animation_frame();
         }
         let page_in = self.page_in.value(t);
-        let shortcut_label = match &self.shortcut {
-            Some(crate::win::shortcut::State::Ours(Some(key))) => Some(key.label()),
-            _ => None,
-        };
         let rail = rail::render(
             RailState {
                 page: self.page,
@@ -1421,7 +1405,7 @@ impl Render for TaskManager {
                 TitleBar::new()
                     .bg(p.titlebar_bg)
                     .border_color(p.divider)
-                    .child(self.title_bar(toggle, self.rail_turn.value(t), shortcut_label, &look, cx)),
+                    .child(self.title_bar(toggle, self.rail_turn.value(t), &look, cx)),
             )
             .child(
                 h_flex()
