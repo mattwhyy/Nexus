@@ -1,4 +1,4 @@
-//! Cloudtap's optional local companion protocol. No network service,
+//! Cloudtap's optional local companion protocol. No remote service,
  //! audio recording, Groq request or Windows master-volume write.
 use serde::{Deserialize,Serialize};
 use std::io::{BufRead,BufReader,Read,Write};
@@ -7,7 +7,7 @@ use std::sync::{Arc,Mutex,atomic::{AtomicBool,AtomicUsize,Ordering}};
 use std::time::{Duration,Instant,SystemTime,UNIX_EPOCH};
 
 pub(super) fn is_cloudtap(id:&str)->bool{
-    let name=id.rsplit(['\\','/']).next().unwrap_or(id);
+    let name=id.rsplit(['\\','/','!']).next().unwrap_or(id);
     name.eq_ignore_ascii_case("cloudtap")||name.eq_ignore_ascii_case("cloudtap.exe")
 }
 #[derive(Deserialize)]

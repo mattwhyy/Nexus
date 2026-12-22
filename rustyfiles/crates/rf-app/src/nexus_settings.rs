@@ -236,7 +236,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
         // Old title and separate clock switches no longer control that UI.
         if matches!(key,Some(("island","music_title")|("music","clock"))) { continue; }
         // Keep dependent options visible only where they have an effect.
-        if matches!(key,Some(("taskbar","hide"))) && cfg.taskbar.hiding() == pixelperch::config::BarHide::Off { continue; }
+        if matches!(key,Some(("taskbar","hide"))) && !native::taskbar_autohide(&cfg) { continue; }
         // Clock-first mode makes the old mutually exclusive thin-line/music settings ineffective.
         if cfg.island.always_clock && matches!(key, Some(("island", "dodge" | "idle" | "slim_h" | "music_line" | "music_title") | ("music", "clock"))) { continue; }
         if !crate::settings_nav::advanced_options() && !super::collecting() && matches!(key,

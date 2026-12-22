@@ -705,7 +705,7 @@ impl Panel for MusicPanel {
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        let moving = self.snap.as_ref().is_some_and(|s| s.playing) || self.spectrum.iter().any(|&v|v>0.02);
+        let moving = self.snap.as_ref().is_some_and(|s| s.playing) || self.spectrum.iter().chain(&self.companion_bands).any(|&v|v>0.02);
         let age = self.pressed.map(|(_, at)| now_ms().saturating_sub(at));
         frame_interval(moving, age).or_else(|| (self.open && self.snap.is_some()).then_some(300))
     }

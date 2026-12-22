@@ -32,6 +32,9 @@ pub mod nexus_settings {
     pub fn open_windows_search() {
         crate::controls::system::send_keys(&[crate::controls::system::VK_LWIN, b'S' as u16]);
     }
+    pub fn taskbar_autohide(cfg: &Config) -> bool {
+        cfg.taskbar.hiding() != crate::config::BarHide::Off
+    }
     pub fn explorer_pinned(cfg: &Config) -> bool {
         cfg.taskbar.pinned.as_ref().is_none_or(|list| list.iter().any(|e| crate::taskbar::pins::is_explorer_pin(e)))
     }
