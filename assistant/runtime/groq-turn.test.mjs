@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {prepare,runGroq,groqRound} from './groq-turn.mjs';
+const req={model:'qwen/qwen3.8-27b',messages:[{role:'user',content:'hi'}],tools:[{type:'namespace',name:'nexus',tools:[{type:'function',name:'start_timer',description:'Timer',parameters:{type:'object'}},{type:'function',name:'get_local_time'}]}]};
+const answer={data:{choices:[{finish_reason:'stop',message:{content:'Hello'}}],usage:{total_tokens:300}},remaining:99};
+const call={id:'a',type:'function',function:{name:'start_timer',arguments:'{"minutes":5}'}};
+const action={data:{choices:[{finish_reason:'tool_calls',message:{tool_calls:[call]}}],usage:{total_tokens:500}},remaining:98};
+test('plain text costs one request; reasoning disabled',async()=>{let n=0;const r=await runGroq(req,{round:async b=>{n++;assert.equal(b.reasoning_effort,'none');assert.equal(b.max_completion_tokens,1024);return answer},execute:()=>assert.fail()});assert.equal(n,1);assert.equal(r.tokens,300);assert.equal(r.remaining,99)});
+test('tool result round and count',async()=>{let n=0,k=0;const r=await runGroq(req,{round:async b=>{if(!n++)return action;assert.equal(b.messages.at(-1).role,'tool');return answer},execute:async c=>{k++;assert.equal(c.namespace,'nexus');return{ok:true}}});assert.equal(k,1);assert.equal(r.requests,2);assert.equal(r.tokens,800)});
+test('unknown or duplicate calls rejected',async()=>{for(const calls of [[call,call],[{...call,function:{name:'shell',arguments:'{}'}}]])await assert.rejects(runGroq(req,{round:async()=>({data:{choices:[{finish_reason:'tool_calls',message:{tool_calls:calls}}]}}),execute:()=>assert.fail()}))});
+test('historical images omitted; latest image supported only on Qwen',()=>{const image={role:'user',content:[{type:'input_text',text:'Explain'},{type:'input_image',image_url:'data:image/png;base64,AAAA'}]};const p=prepare({...req,messages:[image,{role:'assistant',content:'OK'},...req.messages]});assert(!JSON.stringify(p).includes('base64'));assert.equal(prepare({...req,messages:[image]}).messages.at(-1).content[1].type,'image_url');assert.throws(()=>prepare({...req,model:'openai/gpt-oss-120b',messages:[image]}))});
+test('rate limit stops without fallback',async()=>{let n=0;await assert.rejects(runGroq(req,{round:async()=>{n++;throw Error('429')},execute:()=>assert.fail()}));assert.equal(n,1)});
+test('HTTP 429 and endpoint',async()=>{const old=globalThis.fetch;try{globalThis.fetch=async(url,options)=>{assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');assert.equal(options.redirect,'error');return new Response('',{status:429})};await assert.rejects(groqRound('mock',{},undefined),/limit reached/)}finally{globalThis.fetch=old}});
+test('truncated action never executed',async()=>{await assert.rejects(runGroq(req,{round:async()=>({data:{choices:[{finish_reason:'length',message:{tool_calls:[call]}}]}}),execute:()=>assert.fail()}))});
