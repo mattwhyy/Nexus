@@ -515,9 +515,24 @@ impl Host {
         window_launch(self.first_window(g)?)
     }
 
+    // The Windows shell may cache the old executable name, including .exe.
+    // Use the player's display identity for both running and pinned buttons.
+    fn is_cloudtap_group(&self, g: &Group) -> bool {
+        let is_exe = |path: &str| std::path::Path::new(path).file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("cloudtap.exe"));
+        g.key.eq_ignore_ascii_case("cloudtap") || is_exe(&g.key)
+            || self.first_window(g).is_some_and(|w| is_exe(&w.exe))
+            || self.pin_entry(g).is_some_and(|entry| {
+                let keys = pins::keys_for(&entry);
+                keys.aumid.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("cloudtap"))
+                    || keys.exe.as_deref().is_some_and(is_exe)
+            })
+    }
+
     /// The app's name as Start shows it, else its window's title, else its
     /// program's.
     fn group_name(&self, g: &Group) -> String {
+        if self.is_cloudtap_group(g) { return "Cloudtap".into(); }
         if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
         if g.key.eq_ignore_ascii_case("Nexus.Settings") { return "Nexus Settings".into(); }
         if g.key.eq_ignore_ascii_case("Nexus.TaskManager") { return "Nexus Task Manager".into(); }
@@ -537,6 +552,7 @@ impl Host {
     /// The application's own display name for the menu's launch row (never a
     /// document or channel window title).
     fn app_menu_name(&self, g: &Group) -> String {
+        if self.is_cloudtap_group(g) { return "Cloudtap".into(); }
         if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
         if g.key.eq_ignore_ascii_case("Nexus.Settings") { return "Nexus Settings".into(); }
         if g.key.eq_ignore_ascii_case("Nexus.TaskManager") { return "Nexus Task Manager".into(); }
@@ -1088,6 +1104,7 @@ impl Host {
     /// The tip of app button `g`: its window's title, or how many it has.
     pub(super) fn task_tip(&self, i: usize, g: usize) -> String {
         let Some(group) = self.bar_groups(i).get(g).cloned() else { return String::new() };
+        if self.is_cloudtap_group(&group) { return "Cloudtap".into(); }
         let name = self.group_name(&group);
         match group.windows.as_slice() {
             [] => name,
