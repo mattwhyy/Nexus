@@ -602,7 +602,7 @@ pub fn accent_wash_amount(p: &Palette) -> f32 {
 }
 
 pub fn titlebar_h() -> Pixels {
-    if crate::settings::compact_window() { px(32.) } else { TITLEBAR_H }
+    if !crate::is_nexus_explorer() && crate::settings::compact_window() { px(32.) } else { TITLEBAR_H }
 }
 
 /// The address bar's row (`explorer`: the Windows File Explorer look, which keeps its own).

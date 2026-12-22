@@ -1372,8 +1372,9 @@ impl Render for TaskManager {
             .font_features(text::tabular_digits())
             .child(
                 TitleBar::new()
+                    .h(px(40.))
                     .bg(p.titlebar_bg)
-                    .border_color(p.divider)
+                    .border_color(gpui_kit::transparent_black())
                     .child(div().text_sm().child("Nexus Task Manager")),
             )
             .child(

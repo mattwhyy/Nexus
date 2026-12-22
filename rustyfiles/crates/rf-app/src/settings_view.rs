@@ -992,10 +992,8 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: impl Into<Sh
             .bg(crate::liquid::dropdown_fill(dark, false))
             .hover(move |s| s.bg(crate::liquid::dropdown_fill(dark, true)))
     } else {
-        base.rounded(theme::RADIUS_SM)
+        base.rounded(px(8.))
             .bg(p.hover)
-            .border_1()
-            .border_color(p.border)
             .hover(|s| s.bg(p.pressed))
     };
     styled
