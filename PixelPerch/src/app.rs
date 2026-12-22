@@ -285,7 +285,7 @@ fn live_middle(size: SizeClass, clock: bool) -> LiveMiddle {
 fn live_title_area(full: RectF) -> RectF {
     const GAP: f32 = 9.0;
     let x = full.x + LIVE_PAD + LIVE_ART + GAP;
-    let end = full.x + full.w - LIVE_PAD;
+    let end = full.x + full.w - LIVE_PAD - if cfg!(feature="nexus"){0.0}else{4.0+LIVE_BARS_W+GAP};
     RectF { x, w: (end - x).max(0.0), ..full }
 }
 
@@ -365,6 +365,30 @@ fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Op
     }
     if let Some(d) = dot {
         draw_indicator(p, &d, RectF { x: x + tw + gap + dw + 2.0, y: area.y, w: mark - 2.0, h: area.h }, 9.0, theme.accent);
+    }
+}
+
+/// With artwork present, keep the date even in a narrow pill. Use two
+/// compact lines only if the usual side-by-side clock cannot fit.
+fn draw_live_clock(p:&mut Painter,area:RectF,theme:&crate::config::Theme){
+    let time=clock::clock_text().0;
+    let day=clock::day_text();
+    let bold=TextStyle{size:IDLE_TEXT,weight:600,color:theme.text,..TextStyle::default()};
+    let soft=TextStyle{size:IDLE_TEXT,color:theme.subtext,..TextStyle::default()};
+    let tw=p.text_width(&time,&bold).ceil()+1.0;
+    let dw=p.text_width(&day,&soft).ceil()+1.0;
+    let (k,show)=idle_fit(area.w,tw,dw,0.0);
+    if show{draw_idle(p,area,theme,None,None);return}
+    if area.h>=25.0{
+        let t=TextStyle{size:(area.w/tw.max(1.0)).min(1.0)*IDLE_TEXT,align:Align::Center,..bold};
+        let d=TextStyle{size:(area.w/dw.max(1.0)).min(0.82)*IDLE_TEXT,align:Align::Center,..soft};
+        let h=area.h/2.0;
+        p.text(&time,RectF{y:area.y,h,..area},&t);
+        p.text(&day,RectF{y:area.y+h,h,..area},&d);
+    }else{
+        let k=k.min((area.w-2.0).max(1.0)/(tw+dw+IDLE_GAP));
+        let text=TextStyle{size:IDLE_TEXT*k,align:Align::Center,..bold};
+        p.text(&format!("{time}  {day}"),area,&text);
     }
 }
 
@@ -1137,7 +1161,7 @@ impl App {
                         if cfg!(feature="nexus") {
                             // Artwork is the only music indicator in the closed pill.
                             // The rest of the pill stays a clock and date.
-                            draw_idle(p,live_title_area(full),&theme,None,None);
+                            draw_live_clock(p,live_title_area(full),&theme);
                         } else {
                             match live_middle(size, clock_on) {
                                 LiveMiddle::Title => draw_live_title(p, live_title_area(full), l, &theme),
@@ -2905,7 +2929,8 @@ mod tests {
         let full = RectF { x: 12.0, y: 0.0, w: 326.0, h: 34.0 };
         let t = live_title_area(full);
         assert!(t.x >= full.x + LIVE_PAD + LIVE_ART, "after the cover");
-        assert!(t.x + t.w <= full.x + full.w - LIVE_PAD - LIVE_BARS_W, "before the bars");
+        let end=full.x+full.w-LIVE_PAD-if cfg!(feature="nexus"){0.0}else{LIVE_BARS_W};
+        assert!(t.x+t.w<=end, "before the reserved right edge");
         assert!(t.w > 200.0, "room for a title");
     }
 
