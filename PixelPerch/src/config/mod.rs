@@ -116,6 +116,8 @@ pub struct General {
     pub nexus_auto_update: bool,
     /// Replace Win+S and Ctrl+Shift+Esc while the Nexus shell runs.
     pub nexus_shortcuts: bool,
+    /// Replace the empty-desktop context menu while the Nexus taskbar runs.
+    pub nexus_desktop_menu: bool,
     /// The tray (notification area) icon. Off: the commands it offers stay on
     /// the dock's right-click menu.
     pub show_tray_icon: bool,
@@ -134,7 +136,7 @@ pub struct General {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_with_windows: true, updates: true, nexus_auto_update: false, nexus_shortcuts: cfg!(feature = "nexus"), show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false, shared_appearance: false }
+        Self { start_with_windows: true, updates: true, nexus_auto_update: false, nexus_shortcuts: cfg!(feature = "nexus"), nexus_desktop_menu: cfg!(feature = "nexus"), show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false, shared_appearance: false }
     }
 }
 
@@ -155,6 +157,8 @@ pub struct IslandCfg {
     /// How long the pointer must rest on the closed island before it opens.
     pub hover_delay_ms: u32,
     pub hide_in_fullscreen: bool,
+    /// Keep a readable clock in the resting island even over maximised windows.
+    pub always_clock: bool,
     pub dodge: Dodge,
     pub idle: Idle,
     pub slim_w: f32,
@@ -189,6 +193,7 @@ impl Default for IslandCfg {
             collapse_delay_ms: 350,
             hover_delay_ms: 250,
             hide_in_fullscreen: true,
+            always_clock: cfg!(feature = "nexus"),
             dodge: Dodge::Slim,
             idle: Idle::Clock,
             slim_w: 120.0,

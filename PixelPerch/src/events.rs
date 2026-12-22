@@ -41,6 +41,8 @@ pub const WM_APP_PINS: u32 = WM_APP + 13;
 pub const WM_APP_NET: u32 = WM_APP + 14;
 /// Session-only Nexus search/task manager keyboard shortcuts.
 pub const WM_APP_NEXUS_SHORTCUT: u32 = WM_APP + 15;
+/// A confirmed click on empty Explorer desktop space.
+pub const WM_APP_NEXUS_DESKTOP_MENU: u32 = WM_APP + 16;
 
 #[derive(Debug)]
 pub enum AppEvent {

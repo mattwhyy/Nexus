@@ -283,6 +283,10 @@ pub(super) enum MenuCmd {
     SetAutohide(bool),
     SetExplorerPin(bool),
     TaskManager,
+    DesktopNative(isize, i32, i32),
+    DesktopCommand(crate::window::desktop_menu::Command),
+    DesktopPage(isize, i32, i32, u8),
+    DesktopNew(bool),
     /// Start this program (one already running then shows itself).
     Start(String),
     /// Type with this keyboard layout.
@@ -717,6 +721,68 @@ impl Host {
         self.toggle_menu(i, MenuOf::Island, items, Some(anchor), flyout::MENU_W);
     }
 
+    /// Empty desktop space only; unsupported Explorer-specific commands remain
+    /// available through the original Windows menu.
+    pub(super) fn desktop_menu(&mut self, i: usize, view: isize, x: i32, y: i32) -> bool {
+        self.desktop_page(i, view, x, y, 0)
+    }
+
+    fn desktop_page(&mut self, i: usize, view: isize, x: i32, y: i32, page: u8) -> bool {
+        use crate::window::desktop_menu::Command as Desktop;
+        self.close_flyout();
+        self.drop_faded();
+        let row = |label: &str, glyph, cmd| MenuItem::item(label.into(), Some(glyph), None, false, cmd);
+        let back = || row("Back", '\u{E72B}', MenuCmd::DesktopPage(view, x, y, 0));
+        let action = |label, glyph, cmd| row(label, glyph, MenuCmd::DesktopCommand(cmd));
+        let items = match page {
+            1 => vec![
+                back(), MenuItem::separator(),
+                action("Large icons", '\u{ECA5}', Desktop::IconSize(96)),
+                action("Medium icons", '\u{ECA5}', Desktop::IconSize(48)),
+                action("Small icons", '\u{ECA5}', Desktop::IconSize(32)),
+                MenuItem::separator(),
+                action("Toggle auto arrange", '\u{E8A9}', Desktop::ToggleArrange),
+                action("Toggle align to grid", '\u{ECA5}', Desktop::ToggleGrid),
+            ],
+            2 => vec![
+                back(), MenuItem::separator(),
+                action("Name", '\u{E8CB}', Desktop::SortName),
+                action("Size", '\u{E8CB}', Desktop::SortSize),
+                action("Item type", '\u{E8CB}', Desktop::SortType),
+                action("Date modified", '\u{E8CB}', Desktop::SortDate),
+            ],
+            _ => vec![
+            row("View  ›", '\u{ECA5}', MenuCmd::DesktopPage(view, x, y, 1)),
+            row("Sort by  ›", '\u{E8CB}', MenuCmd::DesktopPage(view, x, y, 2)),
+            action("Refresh", GLYPH_REFRESH, Desktop::Refresh),
+            action("Paste", '\u{E77F}', Desktop::Paste),
+            MenuItem::item("New folder".into(), Some('\u{E8F4}'), None, false, MenuCmd::DesktopNew(true)),
+            MenuItem::item("New text file".into(), Some('\u{E8A5}'), None, false, MenuCmd::DesktopNew(false)),
+            MenuItem::separator(),
+            MenuItem::item("Display settings".into(), Some('\u{E7F4}'), None, false, MenuCmd::Start("ms-settings:display".into())),
+            MenuItem::item("Personalize".into(), Some('\u{E771}'), None, false, MenuCmd::Start("ms-settings:personalization".into())),
+            MenuItem::item("Nexus Settings".into(), Some(GLYPH_SETTINGS), None, false, MenuCmd::Run(TrayCommand::OpenSettings)),
+            MenuItem::separator(),
+            MenuItem::item("Show Windows context menu".into(), Some(GLYPH_OPEN), None, false, MenuCmd::DesktopNative(view, x, y)),
+            ],
+        };
+        let anchor = RectI { left: x, top: y, right: x + 1, bottom: y + 1 };
+        let kind = FlyoutKind::Menu(MenuOf::Desktop);
+        let kinds: Vec<MenuRowKind> = items.iter().map(|it| it.kind).collect();
+        let width = 270.0;
+        let (_, size) = flyout::menu_layout(&kinds, width);
+        match Flyout::open(&self.dev, &self.theme, kind, anchor, &self.bars[i].monitor, geometry::Side::Top, size) {
+            Ok(f) => {
+                let open = OpenFlyout { flyout: f, bar: i, anchor, rows: Vec::new(), items, menu_width: width, hover: None, tracking: false, tray: Vec::new() };
+                self.draw_menu(&open);
+                open.flyout.show();
+                self.replace_flyout(open);
+                true
+            }
+            Err(e) => { log::debug(&format!("desktop menu: {e}")); false }
+        }
+    }
+
     /// Right click on a tray icon whose app can't be reached for its own menu.
     pub(super) fn silent_menu(&mut self, i: usize, icon: &Icon, anchor: Option<RectI>) {
         let open = MenuItem::item(tr("Open").into(), Some(GLYPH_OPEN), None, false, MenuCmd::Start(icon.exe.clone()));
@@ -836,6 +902,17 @@ impl Host {
                 }
             }
             MenuCmd::Start(exe) => crate::controls::system::open(&exe),
+            MenuCmd::DesktopNative(view, x, y) => {
+                self.drop_faded();
+                crate::window::desktop_menu::native_menu(windows::Win32::Foundation::HWND(view as *mut _), x, y);
+            }
+            MenuCmd::DesktopCommand(command) => crate::window::desktop_menu::run_command(command),
+            MenuCmd::DesktopPage(view, x, y, page) => {
+                if !self.desktop_page(i, view, x, y, page) {
+                    crate::window::desktop_menu::native_menu(windows::Win32::Foundation::HWND(view as *mut _), x, y);
+                }
+            }
+            MenuCmd::DesktopNew(folder) => crate::window::desktop_menu::create_item(folder),
             MenuCmd::SetAutohide(on) => self.save("autohide", if on { "true" } else { "false" }),
             MenuCmd::SetExplorerPin(on) => {
                 let mut list = self.cfg.pinned.clone().unwrap_or_else(pins::import_windows_pins);

@@ -477,6 +477,15 @@ pub fn show_island_menu(monitor_id: &str, anchor: RectI) -> bool {
     }).unwrap_or(false)
 }
 
+/// Reuse the same themed, animated popup on the monitor of the desktop click.
+pub fn show_desktop_menu(view: HWND, x: i32, y: i32) -> bool {
+    enter(|slot| {
+        let Some(host) = slot.as_mut().filter(|h| h.mode == Mode::Real) else { return false };
+        let Some(i) = host.bars.iter().position(|b| b.monitor.rect.contains(x, y)) else { return false };
+        host.desktop_menu(i, view.0 as isize, x, y)
+    }).unwrap_or(false)
+}
+
 /// Window procedure hook for every taskbar window.
 pub fn route(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if BUSY.get() {

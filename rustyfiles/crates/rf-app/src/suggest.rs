@@ -430,6 +430,7 @@ pub(crate) fn open_folders_in_rustyfiles(dialogs: bool, cx: &mut App) {
 /// Whether Home shows Quick setup: not when it was closed, nor when it would be empty (on Linux, with running in the
 /// background on, nothing is left in it).
 pub fn quick_setup_shown(cx: &App) -> bool {
+    if crate::is_nexus_explorer() { return false; }
     let s = cx.global::<Settings>();
     !s.quick_setup_closed && !shown_items(s, &now()).is_empty()
 }
@@ -553,6 +554,7 @@ impl Tip {
 
 /// Something on screen showed that a tip would help (an archive browsed here, a hard disk walked without the helper).
 pub fn wanted(t: Tip, cx: &mut App) {
+    if crate::is_nexus_explorer() { return; }
     let s = cx.global::<Settings>();
     if s.tips_off || s.tips_done.iter().any(|d| d == t.key()) || s.tips_waiting.iter().any(|w| w == t.key()) {
         return;
@@ -562,6 +564,7 @@ pub fn wanted(t: Tip, cx: &mut App) {
 
 /// The tip's strip at the window's foot, when one is due.
 pub fn strip(p: &Palette, busy: bool, cx: &mut App) -> Option<AnyElement> {
+    if crate::is_nexus_explorer() { return None; }
     let p = *p;
     // Disk usage walked a hard disk the helper would have read (admin_helper::fast_tree)
     if crate::admin_helper::WOULD_HELP.swap(false, Relaxed) {

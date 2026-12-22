@@ -708,6 +708,7 @@ pub fn restart_to_update() {
 
 /// The one-time "star it on GitHub" strip: after a week and 30 starts, until answered.
 pub fn star_due(s: &crate::settings::Settings) -> bool {
+    if crate::is_nexus_explorer() { return false; }
     let now = chrono::Utc::now().timestamp_millis();
     !s.star_asked && s.first_start_ms > 0 && s.starts >= 30 && now - s.first_start_ms >= 7 * 24 * 3600 * 1000
 }
@@ -720,6 +721,7 @@ const DAY_MS: i64 = 24 * 3600 * 1000;
 /// The "buy me a coffee" strip: after two weeks and 40 starts, then again some weeks after each
 /// answer, until turned off. Never on the same day as the star strip.
 pub fn donate_due(s: &crate::settings::Settings) -> bool {
+    if crate::is_nexus_explorer() { return false; }
     donate_due_at(s, chrono::Utc::now().timestamp_millis())
 }
 
@@ -815,6 +817,7 @@ static FIRST_START_ASK: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// and Microsoft Defender's cloud named it Trojan:Win32/Malgent and removed it from people's downloads (issues 3698, 3746, 2422).
 /// The same registrations after a Yes in a window are the user's choice, and an automated run never gets there.
 pub fn ask_first_start(cx: &mut gpui_kit::App) {
+    if crate::is_nexus_explorer() { return; }
     if !FIRST_START_ASK.swap(false, std::sync::atomic::Ordering::Relaxed) {
         return;
     }

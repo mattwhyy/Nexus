@@ -166,6 +166,7 @@ pub fn pages() -> Vec<Page> {
                     },
                 ).apart(),
                 row(k!("Hide in fullscreen"), k!("Games and videos get the whole screen"), toggle("island", "hide_in_fullscreen", |c| c.island.hide_in_fullscreen)),
+                row("Always show clock", "Keep the time visible while idle, playing music or over maximised windows. Notifications and fullscreen hiding still take priority.", toggle("island", "always_clock", |c| c.island.always_clock)),
                 row(
                     k!("Over maximised windows"),
                     k!("Shrink to a thin line so it never covers tabs"),
@@ -595,6 +596,7 @@ pub fn pages() -> Vec<Page> {
         pages[0].rows.retain(|r| !matches!(r.control, Control::Toggle { table: "general", key: "updates", .. }));
         pages[0].rows.insert(1, row("Automatic updates", "Check for prebuilt Nexus updates once a day at startup; never compile automatically", toggle("general", "nexus_auto_update", |c| c.general.nexus_auto_update)));
         pages[0].rows.insert(2, row("Use Nexus keyboard shortcuts", "Win+S opens Nexus Search; Ctrl+Shift+Esc opens Nexus Task Manager. Turn off to restore Windows shortcuts.", toggle("general", "nexus_shortcuts", |c| c.general.nexus_shortcuts)));
+        pages[0].rows.insert(3, row("Desktop context menu", "Use Nexus on empty desktop space. Shift + right-click always opens the Windows menu. Requires the Nexus taskbar.", toggle("general", "nexus_desktop_menu", |c| c.general.nexus_desktop_menu)));
         if let Some(page) = pages.iter_mut().find(|p| p.title == k!("Taskbar")) {
             page.subtitle = "Nexus taskbar";
         }

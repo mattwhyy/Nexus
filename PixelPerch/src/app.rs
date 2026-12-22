@@ -37,7 +37,7 @@ use crate::popups::volume_keys::{self, VolumeKeys};
 use crate::setup::identity::Outcome;
 use crate::popups::{self as popup, PopupKind, PopupQueue};
 use crate::preview::{Preview, Signal};
-use crate::presence::{HoverDwell, Presence, catch_zone, hover_zone, presence, rest_size, unseen};
+use crate::presence::{HoverDwell, Presence, catch_zone, hover_zone, presence, unseen};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::search::panel::SearchAction;
@@ -223,6 +223,7 @@ pub struct App {
     caps_registered: bool,
     hotkeys: Hotkeys,
     nexus_shortcuts: Option<crate::window::keyhook::KeyHook>,
+    desktop_menu: Option<crate::window::desktop_menu::DesktopHook>,
     refused: Refused,
     preview: Option<Preview>,
     picker: Option<Picker>,
@@ -530,6 +531,7 @@ impl App {
             caps_registered: false,
             hotkeys: Hotkeys::default(),
             nexus_shortcuts: None,
+            desktop_menu: None,
             refused: Refused::default(),
             preview: None,
             picker: None,
@@ -640,6 +642,13 @@ impl App {
                 .inspect_err(|e| log::debug(&format!("Nexus keyboard shortcuts: {e}"))).ok();
         } else if !wanted {
             self.nexus_shortcuts = None;
+        }
+        let desktop = cfg!(feature = "nexus") && self.cfg.current.general.nexus_desktop_menu && taskbar::enabled();
+        if desktop && self.desktop_menu.is_none() {
+            self.desktop_menu = crate::window::desktop_menu::DesktopHook::start(hwnd)
+                .inspect_err(|e| log::debug(&format!("Nexus desktop menu: {e}"))).ok();
+        } else if !desktop {
+            self.desktop_menu = None;
         }
         let mut refused = Vec::new();
         for job in JOBS {
@@ -910,7 +919,7 @@ impl App {
     /// The size the island takes while closed.
     fn rest_size(&self) -> SizeClass {
         let island = &self.cfg.current.island;
-        rest_size(self.presence, self.is_live(), island.idle, island.music_line, island.music_title)
+        crate::presence::rest_size_with_clock(self.presence, self.is_live(), island)
     }
 
     /// Whether music started or ended while closed, for another size, or to
@@ -1048,7 +1057,7 @@ impl App {
         let glow = slim_glow(live.as_ref().map(|l| l.color), self.cfg.current.music.tint);
         // Without a picture there is no colour of its own to take.
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
-        let clock_on = self.cfg.current.music.clock;
+        let clock_on = self.cfg.current.music.clock || self.cfg.current.island.always_clock;
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let mut shapes = Vec::new();
@@ -1208,7 +1217,7 @@ impl App {
     fn shows_clock(&self) -> bool {
         let live = self.panels.iter().any(|p| p.live().is_some());
         self.size == SizeClass::Idle
-            || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && live_middle(self.size, self.cfg.current.music.clock) == LiveMiddle::Clock)
+            || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && live_middle(self.size, self.cfg.current.music.clock || self.cfg.current.island.always_clock) == LiveMiddle::Clock)
     }
 
     /// Use the panel rate again as soon as the tab marker settles.
@@ -2302,6 +2311,14 @@ impl App {
             WM_TIMER if wparam.0 == TIMER_PREVIEW => {
                 if let Some(p) = &mut self.preview {
                     p.on_timer();
+                }
+                Some(LRESULT(0))
+            }
+            crate::events::WM_APP_NEXUS_DESKTOP_MENU if cfg!(feature = "nexus") => {
+                let (x, y) = crate::window::desktop_menu::unpack(lparam);
+                let view = HWND(wparam.0 as *mut _);
+                if self.desktop_menu.is_none() || !taskbar::show_desktop_menu(view, x, y) {
+                    crate::window::desktop_menu::native_menu(view, x, y);
                 }
                 Some(LRESULT(0))
             }
