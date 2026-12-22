@@ -1,13 +1,16 @@
 # Shared Windows desktop update transaction (Nexus / Cloudtap).
 # The caller stages and validates the package and asks its own processes to
 # quit gracefully. Never kill a process, change user data, or reset Git.
+# Windows PowerShell 5.1 coerces $null to an empty string for a .NET
+# string parameter. NullString.Value passes a real null backup filename
+# to File.Replace; the independent rollback copies are kept in $Backup.
 function Restore-ProgramFiles([string]$Destination,[string]$Backup,[string[]]$Changed) {
     for ($i=$Changed.Count-1; $i -ge 0; $i--) {
         $rel=$Changed[$i]; $dest=Join-Path $Destination $rel; $old=Join-Path $Backup $rel
         if (Test-Path -LiteralPath $old -PathType Leaf) {
             $tmp="$dest.rollback-$PID"
             Copy-Item -LiteralPath $old -Destination $tmp -Force
-            if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp,$dest,$null) }
+            if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp,$dest,[System.Management.Automation.Language.NullString]::Value) }
             else { [IO.File]::Move($tmp,$dest) }
         } elseif (Test-Path -LiteralPath $dest -PathType Leaf) {
             Remove-Item -LiteralPath $dest -Force
@@ -32,7 +35,7 @@ function Install-ProgramFiles([string]$Stage,[string]$Destination,[string]$Backu
             $tmp="$dest.update-$PID"
             Copy-Item -LiteralPath $src -Destination $tmp -Force
             try {
-                if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp,$dest,$null) }
+                if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp,$dest,[System.Management.Automation.Language.NullString]::Value) }
                 else { [IO.File]::Move($tmp,$dest) }
             } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }
         }
