@@ -1611,6 +1611,16 @@ impl App {
             AppEvent::WifiChanged { name, connected } if self.cfg.current.popups.wifi => {
                 self.push_popup(PopupKind::Wifi { name, connected });
             }
+            event @ AppEvent::NexusAction { .. } => {
+                if let AppEvent::NexusAction { action, reply, .. } = &event {
+                    if self.panels.iter().any(|p| p.id() == action.panel()) {
+                        self.route_to_panels(&event);
+                    } else {
+                        let _ = reply.send(Err("Enable the corresponding Nexus tab first.".into()));
+                    }
+                }
+            }
+            AppEvent::AssistantImage(_) | AppEvent::AssistantNotice { .. } => self.route_to_panels(&e),
             AppEvent::Media(_)
             | AppEvent::Lyrics { .. }
             | AppEvent::Weather { .. }

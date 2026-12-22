@@ -89,6 +89,21 @@ impl Reminders {
         true
     }
 
+    /// Persist before reporting success, using the existing scheduler.
+    pub(crate) fn add_from_assistant(&mut self, what: &str, at: i64) -> Result<bool, String> {
+        if self.list.iter().any(|r| r.at == at && r.what == what) { return Ok(false); }
+        if at <= now() { return Err("Reminder time is no longer in the future.".into()); }
+        if self.list.len() >= MOST { return Err("The Nexus reminder calendar is full.".into()); }
+        let file = self.file.as_ref().ok_or_else(|| "Calendar storage unavailable.".to_string())?;
+        let mut next = self.list.clone();
+        let place = next.partition_point(|r| r.at <= at);
+        next.insert(place, Reminder { what: what.into(), at, said: false, seen: false });
+        kept::save(file, &next).map_err(|_| "Could not save the reminder.".to_string())?;
+        self.list = next;
+        self.wait();
+        Ok(true)
+    }
+
     pub fn remove(&mut self, at: i64, what: &str) {
         if let Some(i) = self.list.iter().position(|r| r.at == at && r.what == what) {
             self.list.remove(i);

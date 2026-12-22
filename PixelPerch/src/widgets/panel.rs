@@ -417,8 +417,19 @@ impl Panel for WidgetsPanel {
         true
     }
 
-    fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
+    fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         match e {
+            AppEvent::NexusAction { action: crate::ai::actions::LocalAction::StartTimer { minutes }, ticket, reply } => {
+                if !crate::ai::actions::begin(ticket) { return false; }
+                if matches!(self.timer.state, State::Running { .. } | State::Paused { .. }) {
+                    let _ = reply.send(Err("A timer is already active. Stop it in Widgets first.".into()));
+                    return false;
+                }
+                self.timer = self.timer.start(*minutes, now_ms());
+                timer::wait(self.timer, ctx.tx.clone());
+                let _ = reply.send(Ok(serde_json::json!({"started":true,"minutes":minutes})));
+                true
+            }
             AppEvent::Weather { place, answer } if *place == self.place => {
                 self.waiting = false;
                 match answer {

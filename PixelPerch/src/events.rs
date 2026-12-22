@@ -112,6 +112,9 @@ pub enum AppEvent {
     /// Select a region for ChatGPT; copy only after the user confirms the crop.
     AssistantScreenshot,
     AssistantOpen,
+    AssistantImage(crate::ai::bridge::Image),
+    AssistantNotice { id: u64, notice: crate::ai::bridge::Notice },
+    NexusAction { action: crate::ai::actions::LocalAction, ticket: std::sync::Arc<std::sync::atomic::AtomicU8>, reply: Sender<Result<serde_json::Value, String>> },
     /// The open tab is done (something was opened from it).
     CloseIsland,
     /// What looking for an update has found.

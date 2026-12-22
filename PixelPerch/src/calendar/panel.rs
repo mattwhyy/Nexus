@@ -455,6 +455,26 @@ impl Panel for CalendarPanel {
 
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
         match e {
+            AppEvent::NexusAction { action, ticket, reply } if action.panel() == PanelId::Calendar => {
+                use crate::ai::actions::{LocalAction, begin, format_local};
+                if !begin(ticket) { return false; }
+                let mut changed = false;
+                let result = match action {
+                    LocalAction::CreateReminder { what, at } => self.reminders.add_from_assistant(what, *at).map(|created| {
+                        changed = created;
+                        serde_json::json!({"created":created,"already_exists":!created,"title":what,"local_datetime":format_local(*at)})
+                    }),
+                    LocalAction::ListReminders { day } => {
+                        let reminders: Vec<_> = self.reminders.on(*day).into_iter().map(|r| serde_json::json!({
+                            "title":r.what,"local_datetime":format_local(r.at),"notified":r.said
+                        })).collect();
+                        Ok(serde_json::json!({"reminders":reminders}))
+                    }
+                    _ => Err("Invalid calendar action.".into()),
+                };
+                let _ = reply.send(result);
+                changed
+            }
             AppEvent::ReminderDue => self.say_due(remind::now()),
             AppEvent::CalendarsChanged => true,
             AppEvent::EventSoon { what, at } => {

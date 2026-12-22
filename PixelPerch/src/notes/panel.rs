@@ -227,8 +227,30 @@ impl Panel for NotesPanel {
         true
     }
 
-    fn on_event(&mut self, _e: &AppEvent, _ctx: &mut Ctx) -> bool {
-        false
+    fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
+        use crate::ai::actions::{LocalAction, begin};
+        let AppEvent::NexusAction { action: LocalAction::CreateNote { text }, ticket, reply } = e else { return false };
+        if !begin(ticket) { return false; }
+        if self.file.is_none() { self.load(data_dir().join("notes.json")); }
+        self.written();
+        let result = (|| {
+            if self.notes.iter().any(|n| n.text == *text) {
+                return Ok(serde_json::json!({"created":false,"already_exists":true}));
+            }
+            let mut next = tidied(&self.notes);
+            if next.len() >= MOST { return Err("The Nexus notes list is full.".into()); }
+            next.insert(0, Note { text: text.clone(), at_ms: now_unix_ms() });
+            let file = self.file.as_ref().ok_or_else(|| "Notes storage unavailable.".to_string())?;
+            kept::save(file, &next).map_err(|_| "Could not save the note.".to_string())?;
+            self.notes = next;
+            self.open_note(0);
+            self.dirty = false;
+            self.saved_at = tick_ms();
+            Ok(serde_json::json!({"created":true}))
+        })();
+        let changed = result.as_ref().is_ok_and(|r| r["created"] == true);
+        let _ = reply.send(result);
+        changed
     }
 
     /// Only until what was written is kept, or the question is gone.
