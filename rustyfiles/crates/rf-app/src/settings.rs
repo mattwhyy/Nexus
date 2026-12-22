@@ -26,7 +26,9 @@ fn constrain_nexus(s: &mut Settings) {
         s.dock_hypertask = true;
         // The native shell owns the notification-area identity and desktop.
         s.catch_explorer_windows = false;
+        s.hide_tray_icon = true;
         s.dock_bar_app_theme = true;
+        s.background_notice_due = false;
     }
 }
 

@@ -1923,7 +1923,9 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             p,
             L::Search,
             "HyperSearch",
-            Some(if s.run_in_background {
+            Some(if crate::is_nexus_explorer() {
+                "Search apps, files, folders, bookmarks and the web. Nexus keyboard shortcuts can open search even when Explorer is not running."
+            } else if s.run_in_background {
                 t!("Her yerden kısayolla: uygulamalar, dosyalar, klasörler, yer imleri ve web")
             } else {
                 t!("Her yerden kısayolla: uygulamalar, dosyalar, klasörler, yer imleri ve web. Pencere kapalıyken de çalışması için Gelişmiş'te arka planda çalışmayı açın")
@@ -2332,7 +2334,8 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         },
         cx,
     ));
-    // the suggestions (suggest.rs): Quick setup on Home, the tips' strip
+    // Upstream onboarding does not apply to the unified Nexus shell.
+    if !crate::is_nexus_explorer() {
     v.push(card(
         p,
         L::Wand,
@@ -2347,6 +2350,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("İşe yarayacağı anda pencerenin altında tek satırlık bir öneri: her biri bir kez, günde en fazla bir tane")),
         sw("tips", p, !s.tips_off, |s, v| s.tips_off = !v),
     ));
+    }
     part_at(v.len(), Sub::Tabs);
     v.push(card(
         p,
@@ -6814,6 +6818,11 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ]);
     part_at(out.len(), Sub::Performance);
+    if crate::is_nexus_explorer() {
+        out.push(card(p, L::Zap, "Keep File Explorer ready",
+            Some("Keep the separate Explorer process in memory after its windows close. Faster reopening, higher idle RAM use. Off is recommended to minimize background memory."),
+            sw("nexus-explorer-warm", p, s.run_in_background, |s, v| s.run_in_background = v)));
+    }
     out.extend(vec![
         card(
             p,

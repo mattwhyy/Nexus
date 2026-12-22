@@ -174,6 +174,8 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
         };
         if matches!(key, Some(("taskbar", "rustyfiles") | ("general", "updates" | "shared_appearance" | "windows_accent")
             | ("island", "opacity") | ("wallpapers", "daily") | ("preview", "enabled"))) { continue; }
+        // Clock-first mode makes the old mutually exclusive thin-line/music settings ineffective.
+        if cfg.island.always_clock && matches!(key, Some(("island", "dodge" | "idle" | "slim_h" | "music_line" | "music_title") | ("music", "clock"))) { continue; }
         if !crate::settings_nav::advanced_options() && !super::collecting() && matches!(key,
             Some(("island", "slim_h" | "radius_collapsed" | "radius_expanded" | "top_offset" | "music_line" | "reserve" | "collapse_delay_ms")
             | ("taskbar", "under" | "net_speed" | "desktop_line" | "wheel_volume" | "zoom" | "gap")
