@@ -157,7 +157,8 @@ fn shell_command(command: Command) -> windows::core::Result<()> {
                 let menu: IContextMenu = view.GetItemObject(SVGIO_BACKGROUND)?;
                 let popup = CreatePopupMenu()?;
                 let result = (|| {
-                    menu.QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL)?;
+                    // QueryContextMenu returns a raw HRESULT (success can be nonzero).
+                    menu.QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL).ok()?;
                     let info = CMINVOKECOMMANDINFO {
                         cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
                         hwnd: view.GetWindow()?,
