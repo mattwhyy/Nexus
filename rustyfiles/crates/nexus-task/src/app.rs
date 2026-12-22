@@ -271,6 +271,12 @@ pub struct TaskManager {
 
 impl TaskManager {
     pub fn new(theme_arg: Option<ThemePref>, saved: State, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::Foundation::{HWND, HANDLE};
+            use windows::Win32::UI::WindowsAndMessaging::SetPropW;
+            let _ = SetPropW(HWND(hwnd_of(window) as *mut _), windows::core::w!("Nexus.TaskManagerWindow"), Some(HANDLE(1usize as *mut _)));
+        }
         // the look first: the components created below read gpui-kit's theme. Until the watcher has read rustyfiles'
         // settings, the theme rustyfiles passed is used, so the first frame is already in the right colours.
         let mut sources = Sources::default();
@@ -1368,6 +1374,10 @@ impl Render for TaskManager {
                 TitleBar::new()
                     .bg(p.titlebar_bg)
                     .border_color(p.divider)
+                    .child(div().text_sm().child("Nexus Task Manager")),
+            )
+            .child(
+                div().h(px(36.)).flex_none().bg(p.titlebar_bg)
                     .child(self.title_bar(toggle, self.rail_turn.value(t), &look, cx)),
             )
             .child(

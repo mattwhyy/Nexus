@@ -142,7 +142,7 @@ impl NativeAssistant{
         let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
         if text.len()>4000 {self.status="Message too long.".into();return}
         if self.attachment.is_some()&&!model.starts_with("qwen/"){self.status="Select Qwen to send screenshots.".into();return}
-        if true&&self.history.len()>10{let drop=self.history.len()-10;self.history.drain(..drop);}
+        if self.history.len()>10{let drop=self.history.len()-10;self.history.drain(..drop);}
         let content=if let Some(a)=self.attachment.as_ref(){
             let png=match a.annotated_png(){Ok(p)=>p,Err(e)=>{self.status=e;return}};
             json!([{"type":"input_text","text":text},{"type":"input_image","image_url":bridge::image_url(&png)}])

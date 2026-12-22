@@ -99,16 +99,20 @@ fn nexus_resources(out: &std::path::Path, dir: &std::path::Path) {
     // Common Controls v6, asInvoker and SegmentHeap). Adding another here
     // causes CVT1100 / LNK1123. Nexus supplies only the icons and version.
     let native = dir.join("../../../PixelPerch/res");
-    let icon = native.join("pixelperch.ico");
+    let icon = native.join("nexus.ico");
+    let settings = native.join("nexus-settings.ico");
+    let task_manager = native.join("nexus-task-manager.ico");
     let directlook = dir.join("assets/directlook.ico");
     let explorer = native.join("explorer.ico");
-    for file in [&icon, &directlook, &explorer] {
+    for file in [&icon, &directlook, &explorer, &settings, &task_manager] {
         println!("cargo:rerun-if-changed={}", file.display());
     }
     let resource_path = |p: &std::path::Path| p.display().to_string().replace('\\', "/");
     let rc = format!(r#"1 ICON "{}"
 2 ICON "{}"
 3 ICON "{}"
+4 ICON "{}"
+5 ICON "{}"
 1 VERSIONINFO
 FILEVERSION 0,1,0,0
 PRODUCTVERSION 0,1,0,0
@@ -132,7 +136,7 @@ BEGIN
     VALUE "Translation", 0x0409, 0x04B0
   END
 END
-"#, resource_path(&icon), resource_path(&directlook), resource_path(&explorer));
+"#, resource_path(&icon), resource_path(&directlook), resource_path(&explorer), resource_path(&settings), resource_path(&task_manager));
     let rc_path = out.join("nexus.rc");
     std::fs::write(&rc_path, rc).expect("write Nexus resource script");
     embed_resource::compile_for(&rc_path, ["nexus"], embed_resource::NONE)

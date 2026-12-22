@@ -83,6 +83,12 @@ pub fn open_services_console() {
 /// usual UAC prompt. A standard (non-administrator) account never sees it: `taskmgr.exe` runs unelevated
 /// for it, so the direct start above succeeds.
 pub fn open_windows_task_manager() -> Result<(), OpenError> {
+    if matches!(crate::win::replace::replacement(), crate::win::replace::Replacement::Windows) {
+        let path: Vec<u16> = system_taskmgr_path().as_os_str().encode_wide().chain(Some(0)).collect();
+        let result = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(path.as_ptr()), None, None, SW_SHOWNORMAL) };
+        if result.0 as isize > 32 { return Ok(()); }
+        return Err(OpenError::Failed(format!("Windows returned shell error {}", result.0 as isize)));
+    }
     match start_task_manager() {
         Ok(()) => Ok(()),
         Err(Launch::ElevationRequired) => open_windows_task_manager_elevated(),
