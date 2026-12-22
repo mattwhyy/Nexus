@@ -8,6 +8,7 @@ pub mod session;
 pub mod timeline;
 mod spectrum;
 mod volume;
+mod cloudtap;
 
 /// What the music panel needs to know about the session being shown.
 #[derive(Clone, Debug, Default, PartialEq)]

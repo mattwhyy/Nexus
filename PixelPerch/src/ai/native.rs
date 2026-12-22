@@ -440,7 +440,7 @@ impl NativeAssistant{
         icon(p,'\u{E710}',NEW,false,idle,hits);
         if !connected{icon(p,'\u{E72C}',REFRESH,false,idle,hits);}
         let mut x=head.x+34.0;
-        p.text("Groq · Qwen 3.8 27B",RectF{x,y:head.y+2.0,w:if connected{(right-x-4.0).max(1.0)}else{(right-x-4.0).clamp(1.0,160.0)},h:27.0},&TextStyle{size:12.0,weight:600,color:t.text,..Default::default()});
+        p.text("AI Assistant",RectF{x,y:head.y+2.0,w:if connected{(right-x-4.0).max(1.0)}else{(right-x-4.0).clamp(1.0,160.0)},h:27.0},&TextStyle{size:12.0,weight:600,color:t.text,..Default::default()});
         if !connected {
             x+= (right-x-4.0).min(160.0);
             let free=(right-x-4.0).max(1.0);
@@ -535,9 +535,9 @@ pub(crate) fn orb_static(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba){
     draw_orb(p,x,y,r,c,0.35,false);
 }
 pub(crate) fn orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,active:bool){
-    // One 12-second period in both states. All motion is periodic at
+    // One 18-second period in both states. All motion is periodic at
     // integer multiples of TAU, so wrapping cannot jump or change speed.
-    let phase=(unsafe{GetTickCount64()}%12000) as f32/12000.0*std::f32::consts::TAU;
+    let phase=(unsafe{GetTickCount64()}%18000) as f32/18000.0*std::f32::consts::TAU;
     draw_orb(p,x,y,r,c,phase,active);
 }
 fn draw_orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,phase:f32,active:bool){
@@ -555,8 +555,8 @@ fn draw_orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,phase:f32,active:bool){
         let u=phase.cos()*r*0.92;let v=phase.sin()*r*0.39;
         p.circle(x+u*cs-v*sn,y+u*sn+v*cs,r*0.105,Rgba(226,237,255,190));
     };
-    ring(p,0.65+0.12*phase.sin(),phase,if active{210}else{155});
-    ring(p,-0.65+0.12*phase.cos(),-phase,if active{190}else{135});
+    ring(p,0.65+0.38*phase.sin()+0.22*(phase*2.0).cos(),phase,if active{210}else{155});
+    ring(p,-0.65+0.38*phase.cos()-0.22*(phase*2.0).sin(),-phase,if active{190}else{135});
     p.circle(x,y,r*(0.16+0.025*pulse),faint(c,230));
     p.circle(x,y,r*0.075,Rgba(238,240,255,220));
 }

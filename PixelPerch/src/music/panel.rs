@@ -206,14 +206,14 @@ fn draw_seek(p:&mut Painter,r:RectF,frac:f32,bands:&[f32],accent:Rgba){
         for (i,&level) in bands.iter().enumerate(){
             if level<0.02{continue}
             let x=x0+(i as f32+0.5)*step;
-            let h=3.0+25.0*level.clamp(0.0,1.0);
+            let h=3.0+(r.h-3.0)*level.clamp(0.0,1.0);
             let col=if x<=thumb{Rgba(accent.0,accent.1,accent.2,0x88)}
                 else{Rgba(theme.text.0,theme.text.1,theme.text.2,0x42)};
             p.round_rect(RectF{x:x-width/2.0,y:y-h/2.0,w:width,h},1.0,col);
         }
     }
-    p.stroke(&[v(x0,y),v(x1,y)],3.0,Rgba(theme.text.0,theme.text.1,theme.text.2,0x30));
-    if thumb>x0{p.stroke(&[v(x0,y),v(thumb,y)],3.0,accent);}
+    p.round_rect(RectF{x:x0,y:y-1.5,w:x1-x0,h:3.0},2.0,Rgba(theme.text.0,theme.text.1,theme.text.2,0x30));
+    if thumb>x0{p.round_rect(RectF{x:x0,y:y-1.5,w:thumb-x0,h:3.0},2.0,accent);}
     p.circle(thumb,y,5.25,Rgba(theme.tint.0,theme.tint.1,theme.tint.2,255));
     p.circle(thumb,y,4.0,accent);
 }
@@ -306,6 +306,9 @@ pub struct MusicPanel {
     /// Per-player Windows mixer worker, alive only while this tab is open.
     mixer: Option<super::volume::Mixer>,
     mixer_app: Option<String>,
+    companion: Option<super::cloudtap::Client>,
+    companion_ready: bool,
+    companion_bands: Vec<f32>,
     volume: Option<(f32, bool)>,
     volume_key: Option<String>,
     /// For while nothing plays.
@@ -335,6 +338,9 @@ impl MusicPanel {
             shown_pos: None,
             mixer: None,
             mixer_app: None,
+            companion: None,
+            companion_ready: false,
+            companion_bands: Vec::new(),
             volume: None,
             volume_key: None,
             last: None,
@@ -349,7 +355,7 @@ impl MusicPanel {
     }
 
     fn sync_capture(&mut self){
-        let want=self.snap.as_ref().filter(|s|self.open&&s.playing)
+        let want=self.snap.as_ref().filter(|s|self.open&&s.playing&&!super::cloudtap::is_cloudtap(&s.app_id))
             .map(|s|s.app_id.clone());
         if self.capture_app==want{return}
         self.capture=None;self.capture_app=want.clone();
@@ -360,11 +366,30 @@ impl MusicPanel {
         let want = self.snap.as_ref().filter(|_| self.open).map(|s| s.app_id.clone());
         if self.mixer_app != want {
             self.mixer = None;
+            self.companion = None;
+            self.companion_ready = false;
+            self.companion_bands.clear();
             self.mixer_app = want.clone();
             self.volume = None;
             self.volume_key = None;
             if let Some(id) = want {
-                self.mixer = super::volume::Mixer::start(id);
+                if super::cloudtap::is_cloudtap(&id) {
+                    self.companion = super::cloudtap::Client::start();
+                } else {
+                    self.mixer = super::volume::Mixer::start(id);
+                }
+            }
+        }
+        if let Some(client) = &self.companion {
+            if let Some(report) = client.report() {
+                self.companion_ready = report.is_some();
+                if let Some(r) = report {
+                    self.volume = Some((r.volume,r.muted));
+                    self.companion_bands = r.bands;
+                } else {
+                    self.volume = None;
+                    self.companion_bands.clear();
+                }
             }
         }
         if let Some(report) = self.mixer.as_ref().and_then(|m| m.report()) {
@@ -377,11 +402,21 @@ impl MusicPanel {
     fn draw_volume(&mut self, p: &mut Painter, r: RectF, accent: Rgba, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let y = r.y + r.h - 10.0;
+        let direct = self.companion.is_some();
+        let eq_w = if direct { 26.0 } else { 0.0 };
+        if direct {
+            let eq = RectF { x:r.x+r.w-24.0, y:y-12.0, w:24.0, h:24.0 };
+            self.icons.draw(p,Icon::Eq,eq.x+12.0,y,18.0,if self.companion_ready{theme.subtext}else{Rgba(theme.subtext.0,theme.subtext.1,theme.subtext.2,0x70)});
+            if self.companion_ready {
+                p.light_as(eq,8.0);
+                hits.push(HitRegion{rect:eq,action:Action::MusicEqualizer,drag:false});
+            }
+        }
         let Some((level, muted)) = self.volume else {
             // Reserve the same row while resolving the Windows audio
             // session. Do not offer a misleading system-volume slider.
             self.icons.draw(p,Icon::Volume,r.x+14.0,y,16.0,Rgba(theme.subtext.0,theme.subtext.1,theme.subtext.2,0x70));
-            p.text("Volume unavailable",RectF{x:r.x+32.0,y:y-10.0,w:r.w-36.0,h:20.0},
+            p.text(if direct{"Connect Cloudtap"}else{"Volume unavailable"},RectF{x:r.x+32.0,y:y-10.0,w:r.w-36.0-eq_w,h:20.0},
                 &TextStyle{size:10.5,color:theme.subtext,..Default::default()});
             return;
         };
@@ -390,7 +425,7 @@ impl MusicPanel {
         p.light_as(icon,8.0);
         hits.push(HitRegion { rect: icon, action: Action::ToggleMute, drag: false });
         let x = icon.x + icon.w + 8.0;
-        let bar = RectF { x, y: y - 6.0, w: r.x + r.w - 10.0 - x, h: 12.0 };
+        let bar = RectF { x, y: y - 6.0, w: (r.x + r.w - 10.0 - x - eq_w).max(1.0), h: 12.0 };
         let color=if muted{theme.subtext}else{accent};
         let x1=bar.x+bar.w;
         let at=bar.x+bar.w*level.clamp(0.0,1.0);
@@ -547,11 +582,18 @@ impl Panel for MusicPanel {
             (None, d) => pos as f32 / d as f32,
         };
         let seek_y = art.y + ART + SEEK_GAP;
-        let live=self.capture.as_ref().map(|c|c.levels()).unwrap_or([0.0;super::spectrum::BANDS]);
-        for (s,l) in self.spectrum.iter_mut().zip(live){
-            *s=if l>*s{l}else{(*s*0.82).max(l)};
+        if let Some(client)=&self.companion{
+            // Same density and FFT source as Cloudtap's 20-DIP timeline.
+            let n=((area.w/5.0) as usize).clamp(16,160);
+            client.set_bands(n);
+            draw_seek(p,RectF{x:area.x,y:seek_y,w:area.w,h:20.0},frac,&self.companion_bands,accent);
+        }else{
+            let live=self.capture.as_ref().map(|c|c.levels()).unwrap_or([0.0;super::spectrum::BANDS]);
+            for (s,l) in self.spectrum.iter_mut().zip(live){
+                *s=if l>*s{l}else{*s*0.82};
+            }
+            draw_seek(p,RectF{x:area.x,y:seek_y,w:area.w,h:20.0},frac,&self.spectrum,accent);
         }
-        draw_seek(p, RectF { x: area.x, y: seek_y, w: area.w, h: 0.0 }, frac, &self.spectrum, accent);
         if duration > 0 {
             hits.push(HitRegion {
                 rect: RectF { x: area.x, y: seek_y - 12.0, w: area.w, h: 24.0 },
@@ -597,8 +639,18 @@ impl Panel for MusicPanel {
                 self.drag = Some(f.clamp(0.0, 1.0));
                 true
             }
+            Action::MusicEqualizer => {
+                if self.companion_ready {
+                    if let Some(client)=&self.companion{client.equalizer();}
+                }
+                true
+            }
             Action::SetVolume(f) => {
-                if let (Some(mixer), Some(v)) = (&self.mixer, &mut self.volume) {
+                if let (Some(client),Some(v))=(&self.companion,&mut self.volume){
+                    let f=f.clamp(0.0,1.0);
+                    client.change(Some(f),Some(f<=0.0));
+                    *v=(f,f<=0.0);
+                }else if let (Some(mixer), Some(v)) = (&self.mixer, &mut self.volume) {
                     let f = f.clamp(0.0, 1.0);
                     // The drag handler only queues a coalesced request;
                     // Core Audio enumeration and writes run off the UI thread.
@@ -608,7 +660,10 @@ impl Panel for MusicPanel {
                 true
             }
             Action::ToggleMute => {
-                if let (Some(mixer), Some(v)) = (&self.mixer, &mut self.volume) {
+                if let (Some(client),Some(v))=(&self.companion,&mut self.volume){
+                    v.1=!v.1;
+                    client.change(None,Some(v.1));
+                }else if let (Some(mixer), Some(v)) = (&self.mixer, &mut self.volume) {
                     let m = !v.1;
                     mixer.change(None, m);
                     v.1 = m;
