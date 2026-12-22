@@ -12,3 +12,20 @@ test('historical images omitted; latest image supported only on Qwen',()=>{const
 test('rate limit stops without fallback',async()=>{let n=0;await assert.rejects(runGroq(req,{round:async()=>{n++;throw Error('429')},execute:()=>assert.fail()}));assert.equal(n,1)});
 test('HTTP 429 and endpoint',async()=>{const old=globalThis.fetch;try{globalThis.fetch=async(url,options)=>{assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');assert.equal(options.redirect,'error');return new Response('',{status:429})};await assert.rejects(groqRound('mock',{},undefined),/limit reached/)}finally{globalThis.fetch=old}});
 test('truncated action never executed',async()=>{await assert.rejects(runGroq(req,{round:async()=>({data:{choices:[{finish_reason:'length',message:{tool_calls:[call]}}]}}),execute:()=>assert.fail()}))});
+
+test('explicit action requires a tool; ordinary question does not',async()=>{
+ const actionReq={...req,messages:[{role:'user',content:'Actually create those three reminders in my Nexus calendar.'}]};
+ const r=await runGroq(actionReq,{round:async b=>{assert.equal(b.tool_choice,'required');assert.equal(b.parallel_tool_calls,true);return answer},execute:()=>assert.fail()});
+ assert.match(r.text,/No Nexus action was executed/);
+ await runGroq(req,{round:async b=>{assert.equal(b.tool_choice,'auto');return answer},execute:()=>assert.fail()});
+});
+test('clarification is a local no-op and costs only one request',async()=>{
+ const r=await runGroq({...req,messages:[{role:'user',content:'Set a timer'}]},{round:async b=>{
+ assert.equal(b.tool_choice,'required');
+ return {data:{choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'q',type:'function',function:{name:'ask_for_details',arguments:'{"question":"How many minutes?"}'}}]}}]}};
+ },execute:()=>assert.fail()});
+ assert.equal(r.text,'How many minutes?');assert.equal(r.requests,1);assert.equal(r.toolCalls,0);
+});
+test('parallel distinct actions execute once each',async()=>{
+ let n=0,k=0;const r=await runGroq({...req,messages:[{role:'user',content:'Start a timer'}]},{round:async b=>{if(!n++)return {data:{choices:[{finish_reason:'tool_calls',message:{tool_calls:[call,{...call,id:'b'}]}}]}};assert.equal(b.tool_choice,'auto');return answer},execute:async()=>{k++;return{ok:true}}});assert.equal(k,2);assert.equal(r.requests,2);
+});

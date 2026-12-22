@@ -28,7 +28,6 @@ const REMOVE_IMAGE:usize=9;
 const STOP:usize=10;
 const APPROVE:usize=11;
 const DENY:usize=12;
-const ACTIONS:usize=13;
 const DISCONNECT:usize=14;
 const PROVIDER:usize=15;
 
@@ -48,7 +47,6 @@ pub(super) struct NativeAssistant{
     selected:Option<usize>,
     active:Option<Active>,
     approval:Option<Approval>,
-    allow_actions:bool,
     input:TextBox,
     history:Vec<Value>,
     transcript:Vec<String>,
@@ -127,7 +125,7 @@ impl NativeAssistant{
         self.transcript.push(format!("You\n{text}{}",if content.is_array(){"\n[Selected screenshot attached]"}else{""}));
         self.history.push(json!({"role":"user","content":content}));
         self.input.set("");self.partial.clear();self.scroll=0.0;
-        self.begin(Operation::Turn{model,messages:self.history.clone(),allow_actions:self.allow_actions},ctx);
+        self.begin(Operation::Turn{model,messages:self.history.clone(),allow_actions:true},ctx);
     }
     fn stop(&mut self){
         if let Some(a)=&self.active{a.cancel.store(true,Ordering::Release);self.status="Stopping…".into()}
@@ -150,7 +148,7 @@ impl NativeAssistant{
                 match notice{
                     Notice::Delta(s)=>{if self.partial.len()<128_000{self.partial.push_str(s)}}
                     Notice::Approve{action,reply}=>{
-                        if !self.allow_actions||self.active.as_ref().is_some_and(|a|a.cancel.load(Ordering::Acquire)){let _=reply.send(false);}
+                        if self.active.as_ref().is_some_and(|a|a.cancel.load(Ordering::Acquire)){let _=reply.send(false);}
                         else{self.approval=Some(Approval{action:action.clone(),reply:reply.clone()});self.scroll=0.0;self.status="Review the local action (30 seconds).".into();}
                     }
                     Notice::ApprovalEnded=>{self.approval=None;self.scroll=0.0;}
@@ -181,6 +179,9 @@ impl NativeAssistant{
                                 if !text.is_empty(){
                                     self.history.push(json!({"role":"assistant","content":text}));
                                     self.transcript.push(format!("Assistant\n{text}"));
+                                    if value["toolCalls"].as_u64()==Some(0){
+                                        self.transcript.push("Nexus · No local actions executed.".into());
+                                    }
                                 }else{self.history.pop();self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
                                 self.partial.clear();
                                 if !self.chatgpt{
@@ -191,7 +192,7 @@ impl NativeAssistant{
                                             m["content"]=json!(format!("{text}\n[Earlier screenshot omitted]"));
                                         }
                                     }
-                                    self.status=format!("Groq · {} tokens · {} API req · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));
+                                    self.status=format!("Groq · {} tokens · {} API req · {} left · {} action calls",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()),value["toolCalls"].as_u64().unwrap_or(0));
                                 }else{self.status="Ready · ChatGPT plan".into();}
                                 self.scroll=0.0;
                             }
@@ -217,7 +218,7 @@ impl NativeAssistant{
     pub fn on_action(&mut self,id:usize,ctx:&mut Ctx)->bool{
         let idle=self.active.is_none();
         match id{
-            PROVIDER if idle=>{self.clear();self.chatgpt=!self.chatgpt;self.sharing=false;self.models.clear();self.selected=None;self.allow_actions=false;self.refresh(ctx)}
+            PROVIDER if idle=>{self.clear();self.chatgpt=!self.chatgpt;self.sharing=false;self.models.clear();self.selected=None;self.refresh(ctx)}
             SETUP if idle=>{self.status=match bridge::launch_setup(!self.chatgpt){Ok(())=>"Finish setup in PowerShell, then click Refresh.".into(),Err(e)=>e}}
             REFRESH if idle=>self.refresh(ctx),
             SIGN_IN if idle&&self.chatgpt&&bridge::runtime().is_some()=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::SignIn,ctx)}
@@ -230,10 +231,9 @@ impl NativeAssistant{
             REMOVE_IMAGE if idle=>{self.attachment=None;self.status="Screenshot removed.".into();}
             STOP=>self.stop(),
             APPROVE|DENY=>{
-                if let Some(p)=self.approval.take(){let _=p.reply.send(id==APPROVE&&self.allow_actions);self.status=if id==APPROVE{"Executing local action…"}else{"Action denied."}.into();self.scroll=0.0;}
+                if let Some(p)=self.approval.take(){let _=p.reply.send(id==APPROVE);self.status=if id==APPROVE{"Executing local action…"}else{"Action denied."}.into();self.scroll=0.0;}
             }
-            ACTIONS if idle=>{self.allow_actions=!self.allow_actions;self.status=if self.allow_actions{"Local actions enabled; every action requires confirmation."}else{"Local actions disabled."}.into();}
-            DISCONNECT if idle=>{self.clear();self.allow_actions=false;self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::Disconnect,ctx)}
+            DISCONNECT if idle=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::Disconnect,ctx)}
             _=>return false,
         }
         true
@@ -259,7 +259,7 @@ impl NativeAssistant{
         let t=p.theme.clone();
         let body=if let Some(a)=&self.approval{format!("Approve this Nexus action?\n\n{}\n\nOnly approve the details you requested.",a.action.description())}
         else if !self.sharing{if self.chatgpt {format!("{}\n\nSign in with ChatGPT to use your eligible plan.\nFirst-time setup: install Node.js 22.12+ if needed, select Setup, then Refresh.",self.status)}else{format!("{}\n\nCreate a free Groq account and API key at console.groq.com/keys. Do not upgrade or add payment. Select Connect key and enter it privately, then Refresh. No ChatGPT usage.",self.status)}}
-        else if self.transcript.is_empty()&&self.partial.is_empty(){"Ask anything, or enable Actions to create reminders, notes and timers.\n\nChats are kept in memory only. Attach only the screen region you want to share.".into()}
+        else if self.transcript.is_empty()&&self.partial.is_empty(){"Ask anything, or request reminders, notes and timers. Nexus actions are always available and require confirmation.\n\nChats are kept in memory only. Attach only the screen region you want to share.".into()}
         else{
             let mut s=self.transcript.join("\n\n");
             if !self.partial.is_empty(){s.push_str("\n\nAssistant\n");s.push_str(&self.partial)}
@@ -298,7 +298,7 @@ impl NativeAssistant{
             let model=self.selected.and_then(|i|self.models.get(i)).map_or("Select model",|m|m.label.as_str());
             if self.models.is_empty(){top(p,(area.w-310.0).clamp(72.0,170.0),"Refresh",REFRESH,true,idle,hits);}
             else{top(p,(area.w-310.0).clamp(72.0,170.0),model,MODEL,true,idle,hits);}
-            top(p,68.0,if self.allow_actions{"Actions on"}else{"Actions off"},ACTIONS,self.allow_actions,idle,hits);
+            top(p,68.0,"Actions",13,false,false,hits);
             top(p,38.0,"New",NEW,false,idle,hits);
             top(p,46.0,"Usage",USAGE,false,true,hits);
             top(p,if self.chatgpt{58.0}else{64.0},if self.chatgpt{"Sign out"}else{"Forget key"},DISCONNECT,false,idle,hits);
