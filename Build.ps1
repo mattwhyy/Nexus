@@ -91,7 +91,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update.ps1') -Destination (Join
 $assistant = Join-Path $bundle 'assistant'
 New-Item -ItemType Directory -Force -Path (Join-Path $assistant 'runtime') | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assistant\Install-AssistantRuntime.ps1') -Destination $assistant -Force
-foreach ($file in @('nexus-turn.mjs','nexus-worker.mjs','extend-devkit.mjs')) {
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assistant\Connect-Groq.ps1') -Destination $assistant -Force
+foreach ($file in @('nexus-turn.mjs','nexus-worker.mjs','extend-devkit.mjs','groq-turn.mjs','groq-worker.mjs')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "assistant\runtime\$file") -Destination (Join-Path $assistant 'runtime') -Force
 }
 $revision = & git -C $PSScriptRoot rev-parse HEAD

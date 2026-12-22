@@ -1,4 +1,4 @@
-//! Native island chat. No browser chat, API key, or persistent transcript.
+//! Native island chat. Optional DPAPI-protected Groq key; no persistent transcript.
 //! OAuth runs only after clicking Sign in; the local worker owns credentials.
 use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc};
 use serde_json::{Value,json};
@@ -30,6 +30,7 @@ const APPROVE:usize=11;
 const DENY:usize=12;
 const ACTIONS:usize=13;
 const DISCONNECT:usize=14;
+const PROVIDER:usize=15;
 
 struct Active{id:u64,cancel:Arc<AtomicBool>}
 struct Approval{action:LocalAction,reply:mpsc::Sender<bool>}
@@ -39,6 +40,7 @@ struct Model{slug:String,label:String}
 #[derive(Default)]
 pub(super) struct NativeAssistant{
     checked:bool,
+    chatgpt:bool,
     runtime_ready:bool,
     sharing:bool,
     account:String,
@@ -83,7 +85,7 @@ impl NativeAssistant{
     }
     fn begin(&mut self,op:Operation,ctx:&Ctx){
         if self.active.is_some(){return}
-        let (id,cancel,kind)=bridge::start(op,ctx.tx.clone());
+        let (id,cancel,kind)=bridge::start(op,ctx.tx.clone(),!self.chatgpt);
         self.active=Some(Active{id,cancel});
         self.status=match kind{
             Kind::Session=>"Checking connection…",Kind::SignIn=>"Complete sign-in in your browser…",
@@ -93,9 +95,9 @@ impl NativeAssistant{
     fn refresh(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
         self.checked=true;
-        self.runtime_ready=bridge::runtime().is_some();
+        self.runtime_ready=if self.chatgpt {bridge::runtime().is_some()} else {bridge::groq_runtime().is_some()};
         if !self.runtime_ready{
-            self.sharing=false;self.status="First-time setup: install Node.js 22.12+ if needed, then select Setup.".into();
+            self.sharing=false;self.status=if self.chatgpt {"First-time setup: install Node.js 22.12+ if needed, then select Setup."}else{"Groq needs Node.js 22.12+. Install it and restart Nexus."}.into();
         }else{self.begin(Operation::Session,ctx)}
     }
     fn clear(&mut self){
@@ -115,7 +117,10 @@ impl NativeAssistant{
         let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
         let text=self.input.text().trim().to_owned();
         if text.is_empty(){return}
-        if text.len()>32_000||self.history.len()>=38{self.status="Message or conversation too long. Start a new chat.".into();return}
+        if text.len()>if self.chatgpt {32_000}else{4000} {self.status="Message too long.".into();return}
+        if self.chatgpt&&self.history.len()>=38{self.status="Conversation too long. Start a new chat.".into();return}
+        if !self.chatgpt&&self.attachment.is_some()&&!model.starts_with("qwen/"){self.status="Select Qwen to send screenshots.".into();return}
+        if !self.chatgpt&&self.history.len()>10{let drop=self.history.len()-10;self.history.drain(..drop);}
         let content=if let Some(a)=self.attachment.take(){
             json!([{"type":"input_text","text":text},{"type":"input_image","image_url":bridge::image_url(&a.png)}])
         }else{json!(text)};
@@ -168,8 +173,8 @@ impl NativeAssistant{
                                     if identity.contains("astra")||identity.contains("codex"){return None}
                                     Some(Model{slug:slug.into(),label:label.into()})
                                 }).collect();
-                                self.selected=None;
-                                self.status=if self.models.is_empty(){"No supported models available."}else{"Select a model. Choose a lightweight option to conserve plan usage."}.into();
+                                self.selected=if !self.chatgpt&&!self.models.is_empty(){Some(0)}else{None};
+                                self.status=if self.models.is_empty(){"No supported models available."}else if !self.chatgpt {"Groq · Free-plan key required"}else{"Select a model. Choose a lightweight option to conserve plan usage."}.into();
                             }
                             Kind::Turn=>{
                                 let text=value["text"].as_str().unwrap_or("").trim();
@@ -177,7 +182,18 @@ impl NativeAssistant{
                                     self.history.push(json!({"role":"assistant","content":text}));
                                     self.transcript.push(format!("Assistant\n{text}"));
                                 }else{self.history.pop();self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
-                                self.partial.clear();self.status="Ready · ChatGPT plan".into();self.scroll=0.0;
+                                self.partial.clear();
+                                if !self.chatgpt{
+                                    // Do not retain or resend a previously submitted image.
+                                    for m in &mut self.history{
+                                        if let Some(parts)=m["content"].as_array(){
+                                            let text=parts.iter().filter_map(|p|p["text"].as_str()).collect::<Vec<_>>().join("\n");
+                                            m["content"]=json!(format!("{text}\n[Earlier screenshot omitted]"));
+                                        }
+                                    }
+                                    self.status=format!("Groq · {} tokens · {} API req · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));
+                                }else{self.status="Ready · ChatGPT plan".into();}
+                                self.scroll=0.0;
                             }
                         }
                     }
@@ -201,11 +217,12 @@ impl NativeAssistant{
     pub fn on_action(&mut self,id:usize,ctx:&mut Ctx)->bool{
         let idle=self.active.is_none();
         match id{
-            SETUP if idle=>{self.status=match bridge::launch_setup(){Ok(())=>"Finish setup in PowerShell, then click Refresh.".into(),Err(e)=>e}}
+            PROVIDER if idle=>{self.clear();self.chatgpt=!self.chatgpt;self.sharing=false;self.models.clear();self.selected=None;self.allow_actions=false;self.refresh(ctx)}
+            SETUP if idle=>{self.status=match bridge::launch_setup(!self.chatgpt){Ok(())=>"Finish setup in PowerShell, then click Refresh.".into(),Err(e)=>e}}
             REFRESH if idle=>self.refresh(ctx),
-            SIGN_IN if idle&&bridge::runtime().is_some()=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::SignIn,ctx)}
-            USAGE=>crate::controls::system::open("https://chatgpt.com/settings/usage"),
-            MODEL if idle&&!self.models.is_empty()=>{self.selected=Some(self.selected.map_or(0,|i|(i+1)%self.models.len()));self.status="Ready · ChatGPT plan. Check usage settings to disable credit use.".into();}
+            SIGN_IN if idle&&self.chatgpt&&bridge::runtime().is_some()=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::SignIn,ctx)}
+            USAGE=>crate::controls::system::open(if self.chatgpt{"https://chatgpt.com/settings/usage"}else{"https://console.groq.com/settings/limits"}),
+            MODEL if idle&&!self.models.is_empty()=>{self.selected=Some(self.selected.map_or(0,|i|(i+1)%self.models.len()));self.status=if self.chatgpt{"Ready · ChatGPT plan. Check usage settings to disable credit use."}else{"Groq · Use a Free-plan key. No automatic fallback."}.into();}
             NEW if idle=>{self.clear();self.status="New temporary local chat.".into()}
             INPUT if idle=>self.input.keys.focus(ctx.hwnd),
             SEND if idle=>self.send(ctx),
@@ -241,7 +258,7 @@ impl NativeAssistant{
     fn draw_transcript(&mut self,p:&mut Painter,r:RectF){
         let t=p.theme.clone();
         let body=if let Some(a)=&self.approval{format!("Approve this Nexus action?\n\n{}\n\nOnly approve the details you requested.",a.action.description())}
-        else if !self.sharing{format!("{}\n\nSign in with ChatGPT to use your eligible plan. No API key or separate API fallback.\nFirst-time setup: install Node.js 22.12+ if needed, select Setup, then Refresh. Manage app usage and any credit use through Usage.",self.status) }
+        else if !self.sharing{if self.chatgpt {format!("{}\n\nSign in with ChatGPT to use your eligible plan.\nFirst-time setup: install Node.js 22.12+ if needed, select Setup, then Refresh.",self.status)}else{format!("{}\n\nCreate a free Groq account and API key at console.groq.com/keys. Do not upgrade or add payment. Select Connect key and enter it privately, then Refresh. No ChatGPT usage.",self.status)}}
         else if self.transcript.is_empty()&&self.partial.is_empty(){"Ask anything, or enable Actions to create reminders, notes and timers.\n\nChats are kept in memory only. Attach only the screen region you want to share.".into()}
         else{
             let mut s=self.transcript.join("\n\n");
@@ -270,20 +287,21 @@ impl NativeAssistant{
         let mut top=|p:&mut Painter,w:f32,label:&str,id,primary,enabled,hits:&mut Vec<HitRegion>|{
             button(p,RectF{x,w,..head},label,id,primary,enabled,hits);x+=w+4.0;
         };
+        top(p,78.0,if self.chatgpt{"ChatGPT ›"}else{"Groq ›"},PROVIDER,false,idle,hits);
         if !connected{
-            top(p,76.0,"Setup",SETUP,false,idle,hits);
-            top(p,68.0,"Refresh",REFRESH,false,idle,hits);
-            top(p,132.0,"Sign in with ChatGPT",SIGN_IN,true,idle&&self.runtime_ready,hits);
-            top(p,58.0,"Usage",USAGE,false,true,hits);
-            if !idle{top(p,60.0,"Stop",STOP,false,true,hits);}
+            top(p,if self.chatgpt{58.0}else{102.0},if self.chatgpt{"Setup"}else{"Connect key"},SETUP,true,idle,hits);
+            top(p,58.0,"Refresh",REFRESH,false,idle,hits);
+            if self.chatgpt{top(p,132.0,"Sign in with ChatGPT",SIGN_IN,true,idle&&self.runtime_ready,hits);}
+            top(p,48.0,"Usage",USAGE,false,true,hits);
+            if !idle{top(p,46.0,"Stop",STOP,false,true,hits);}
         }else{
             let model=self.selected.and_then(|i|self.models.get(i)).map_or("Select model",|m|m.label.as_str());
-            top(p,(area.w-310.0).clamp(90.0,190.0),model,MODEL,true,idle,hits);
-            top(p,74.0,if self.allow_actions{"Actions on"}else{"Actions off"},ACTIONS,self.allow_actions,idle,hits);
-            top(p,45.0,"New",NEW,false,idle,hits);
-            top(p,50.0,"Usage",USAGE,false,true,hits);
-            top(p,65.0,"Sign out",DISCONNECT,false,idle,hits);
-            if self.models.is_empty(){top(p,58.0,"Refresh",REFRESH,false,idle,hits);}
+            if self.models.is_empty(){top(p,(area.w-310.0).clamp(72.0,170.0),"Refresh",REFRESH,true,idle,hits);}
+            else{top(p,(area.w-310.0).clamp(72.0,170.0),model,MODEL,true,idle,hits);}
+            top(p,68.0,if self.allow_actions{"Actions on"}else{"Actions off"},ACTIONS,self.allow_actions,idle,hits);
+            top(p,38.0,"New",NEW,false,idle,hits);
+            top(p,46.0,"Usage",USAGE,false,true,hits);
+            top(p,if self.chatgpt{58.0}else{64.0},if self.chatgpt{"Sign out"}else{"Forget key"},DISCONNECT,false,idle,hits);
         }
         let status=RectF{x:area.x,y:area.y+26.0,w:area.w,h:17.0};
         let status_text=if connected{format!("{} · {}",self.account,self.status)}else{self.status.clone()};
@@ -314,7 +332,7 @@ impl NativeAssistant{
         let capture=RectF{x:send.x-74.0,w:70.0,..footer};
         let input=RectF{w:(capture.x-footer.x-4.0).max(1.0),..footer};
         p.round_rect(input,9.0,faint(theme.text,0x17));
-        self.input.draw(p,input.inset(6.0),if connected{"Message Nexus Assistant…"}else{"Connect ChatGPT first"},12.0);
+        self.input.draw(p,input.inset(6.0),if connected{"Message Nexus Assistant…"}else{"Connect a provider first"},12.0);
         if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
         button(p,capture,"Capture",CAPTURE,false,idle,hits);
         button(p,send,if idle{"Send"}else{"Stop"},if idle{SEND}else{STOP},true,!idle||(connected&&self.selected.is_some()),hits);

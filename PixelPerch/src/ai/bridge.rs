@@ -1,5 +1,5 @@
 //! The native island talks to a local, on-demand DevKit child over stdio.
-//! The child owns all OAuth credentials. No API keys or alternate endpoints.
+//! Credentials stay in the local worker; Groq and ChatGPT never share credentials.
 use std::io::{BufRead,BufReader,Write};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -64,14 +64,24 @@ pub fn runtime()->Option<(PathBuf,PathBuf,PathBuf)>{
     let worker=dir.join("packages").join("local").join("dist").join("nexus-worker.mjs");
     (node.is_absolute()&&node.is_file()&&worker.is_file()).then_some((dir,node,worker))
 }
-pub fn launch_setup()->Result<(),String>{
-    let script=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("assistant").join("Install-AssistantRuntime.ps1"))).ok_or("Assistant setup files not found.")?;
+pub fn launch_setup(groq:bool)->Result<(),String>{
+    let script=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("assistant").join(if groq {"Connect-Groq.ps1"} else {"Install-AssistantRuntime.ps1"}))).ok_or("Assistant setup files not found.")?;
     if !script.is_file(){return Err("Assistant setup files missing; install the complete Nexus update.".into())}
     let ps=crate::controls::system::system32(r"WindowsPowerShell\v1.0\powershell.exe").ok_or("Windows PowerShell not found.")?;
     Command::new(ps).args(["-NoLogo","-NoProfile","-NoExit","-ExecutionPolicy","Bypass","-File"]).arg(script)
         .creation_flags(0x00000010).spawn().map(|_|()).map_err(|_|"Could not start assistant setup.".into())
 }
-pub fn start(op:Operation,tx:EventSender)->(u64,Arc<AtomicBool>,Kind){
+/// Groq only needs Node, not the DevKit. Reuse an existing installation when available.
+pub fn groq_runtime()->Option<(PathBuf,PathBuf,PathBuf)>{
+    let dir=std::env::current_exe().ok()?.parent()?.join("assistant").join("runtime");
+    let worker=dir.join("groq-worker.mjs");
+    if !worker.is_file(){return None}
+    let node=runtime().map(|(_,node,_)|node).or_else(|| {
+        ["ProgramFiles","ProgramW6432","ProgramFiles(x86)"].iter().filter_map(|v|std::env::var_os(*v)).map(|d|PathBuf::from(d).join("nodejs").join("node.exe")).find(|p|p.is_file())
+    }).or_else(|| std::env::var_os("PATH").and_then(|p|std::env::split_paths(&p).filter(|d|d.is_absolute()).map(|d|d.join("node.exe")).find(|p|p.is_file())))?;
+    Some((dir,node,worker))
+}
+pub fn start(op:Operation,tx:EventSender,groq:bool)->(u64,Arc<AtomicBool>,Kind){
     let id=NEXT.fetch_add(1,Ordering::Relaxed);
     let cancel=Arc::new(AtomicBool::new(false));
     let c=cancel.clone();
@@ -84,7 +94,7 @@ pub fn start(op:Operation,tx:EventSender)->(u64,Arc<AtomicBool>,Kind){
     };
     let reply=tx.clone();
     if std::thread::Builder::new().name("nexus-assistant".into()).spawn(move||{
-        let result=run(&request,&tx,id,&c,allowed,seconds);
+        let result=run(&request,&tx,id,&c,allowed,seconds,groq);
         emit(&tx,id,match result{Ok(value)=>Notice::Done{kind,value},Err(message)=>Notice::Failed{kind,message}});
     }).is_err(){emit(&reply,id,Notice::Failed{kind,message:"Could not start assistant thread.".into()});}
     (id,cancel,kind)
@@ -107,14 +117,14 @@ fn approved(tx:&EventSender,id:u64,cancel:&AtomicBool,action:&LocalAction)->bool
     emit(tx,id,Notice::ApprovalEnded);
     allow&&!cancel.load(Ordering::Acquire)
 }
-fn run(request:&Value,tx:&EventSender,id:u64,cancel:&AtomicBool,allowed:bool,seconds:u64)->Result<Value,String>{
-    let (dir,node,worker)=runtime().ok_or("Install the Nexus assistant runtime using Setup first.")?;
+fn run(request:&Value,tx:&EventSender,id:u64,cancel:&AtomicBool,allowed:bool,seconds:u64,groq:bool)->Result<Value,String>{
+    let (dir,node,worker)=if groq {groq_runtime()}else{runtime()}.ok_or("Assistant runtime unavailable. Install Node.js 22.12+ and restart Nexus.")?;
     if cancel.load(Ordering::Acquire){return Err("Request stopped.".into())}
     let mut command=Command::new(node);
     command.arg(worker).current_dir(dir).creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     for (name,_) in std::env::vars_os(){
         let key=name.to_string_lossy().to_ascii_uppercase();
-        if key.starts_with("OPENAI_")||matches!(key.as_str(),"ACCESS_TOKEN"|"NODE_OPTIONS"|"NODE_PATH"){command.env_remove(name);}
+        if key.starts_with("OPENAI_")||matches!(key.as_str(),"ACCESS_TOKEN"|"NODE_OPTIONS"|"NODE_PATH"|"GROQ_API_KEY"){command.env_remove(name);}
     }
     let mut child=Process(command.spawn().map_err(|_|"Could not start local assistant runtime.")?);
     let mut input=child.0.stdin.take().ok_or("Assistant input unavailable.")?;

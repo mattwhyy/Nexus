@@ -112,10 +112,12 @@ jobs:
       - name: Validate assistant helper
         shell: pwsh
         run: |
-          node --test assistant/runtime/nexus-turn.test.mjs
+          node --test assistant/runtime/nexus-turn.test.mjs assistant/runtime/groq-turn.test.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Assistant mock tests failed.' }
           node --check assistant/runtime/nexus-worker.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Assistant worker syntax check failed.' }
+          node --check assistant/runtime/groq-worker.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Groq worker syntax check failed.' }
           node --check assistant/runtime/extend-devkit.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Assistant DevKit extension syntax check failed.' }
       - name: Build Nexus

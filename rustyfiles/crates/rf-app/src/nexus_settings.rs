@@ -117,9 +117,9 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     }
     if index == 6 {
         out.push(card(p, L::Settings, "Nexus Assistant",
-            Some("Native temporary chat in the island. Complete the one-time Node.js runtime setup, then sign in with ChatGPT and authorize plan usage. Choose an eligible model and manage credit usage in ChatGPT settings. No API keys or paid API fallback."),
+            Some("Native temporary chat in the island. Default Groq provider uses a Free-plan key, encrypted locally. Stay on the Free plan; no automatic paid or ChatGPT fallback. Optional ChatGPT sign-in uses its own plan allowance."),
             button("nexus-assistant-models", p, "Usage", |_, cx| {
-                let r = std::process::Command::new("explorer.exe").arg("https://chatgpt.com/settings/usage").spawn().map(|_| ()).map_err(|e| e.to_string());
+                let r = std::process::Command::new("explorer.exe").arg("https://console.groq.com/settings/limits").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
         out.push(card(p, L::Settings, "Screenshots and privacy",
