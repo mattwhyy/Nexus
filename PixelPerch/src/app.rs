@@ -952,9 +952,27 @@ impl App {
         }
     }
 
+    // Reserve room once, keeping the window/surface stable during the
+    // assistant's vertical spring animations. Normal tabs retain their size.
+    fn frame_island(&self) -> crate::config::IslandCfg {
+        let mut cfg = self.cfg.current.island.clone();
+        if cfg!(feature = "nexus") && self.panels.iter().any(|p| p.id() == PanelId::Ai) {
+            cfg.expanded_h = cfg.expanded_h.max(self.monitor.rect.height() as f32 / self.monitor.scale * 0.4);
+        }
+        cfg
+    }
+    fn effective_island(&self, size: SizeClass) -> crate::config::IslandCfg {
+        let mut cfg = self.cfg.current.island.clone();
+        if size == SizeClass::Expanded && cfg!(feature = "nexus")
+            && let Some(h) = self.panels.get(self.active).and_then(|p| p.preferred_height()) {
+            let cap = self.monitor.rect.height() as f32 / self.monitor.scale * 0.4;
+            cfg.expanded_h = h.max(cfg.expanded_h).min(cap);
+        }
+        cfg
+    }
     /// The content surface is always expanded-size; the island clip reveals part of it.
     fn resize_content(&mut self) -> Result<()> {
-        let (w, h) = island_size_dip(&self.cfg.current.island, SizeClass::Expanded);
+        let (w, h) = island_size_dip(&self.frame_island(), SizeClass::Expanded);
         let s = self.monitor.scale;
         self.visual.resize_content(&self.dev, (w * s).ceil(), (h * s).ceil())
     }
@@ -965,14 +983,15 @@ impl App {
     /// the island springs to its new size and place inside it. The window
     /// moves only for another monitor or island settings.
     pub fn place(&mut self, size: SizeClass, animate: bool) -> Result<()> {
-        let island = &self.cfg.current.island;
+        let effective = self.effective_island(size);
+        let island = &effective;
         let scale = self.monitor.scale;
         let area = self.island_area();
         let target = island_rect(area, scale, island, size);
         let (radius, hang, shoulder) = shape_of(island, size, scale);
         let seen = !unseen(size, self.is_live(), island.idle);
         let tsize = Vector2 { x: target.width() as f32, y: target.height() as f32 };
-        let frame = frame_rect(area, scale, island);
+        let frame = frame_rect(area, scale, &self.frame_island());
         let moved = self.window_rect != frame;
         if moved {
             self.move_window(frame)?;
@@ -1009,7 +1028,7 @@ impl App {
 
     /// A bar came, went or moved: the island goes below it, or back up.
     fn follow_work_area(&mut self) {
-        let frame = frame_rect(self.island_area(), self.monitor.scale, &self.cfg.current.island);
+        let frame = frame_rect(self.island_area(), self.monitor.scale, &self.frame_island());
         if frame != self.window_rect
             && let Err(e) = self.place(self.size, false)
         {
@@ -1052,8 +1071,14 @@ impl App {
 
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
+        if self.size == SizeClass::Expanded {
+            let target = island_rect(self.island_area(), self.monitor.scale, &self.effective_island(self.size), self.size);
+            if target != self.target_rect {
+                if let Err(e) = self.place(self.size, true) { log::debug(&format!("assistant resize: {e}")); }
+            }
+        }
         let theme = self.cfg.current.active_theme().clone();
-        let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
+        let (cw, ch) = island_size_dip(&self.effective_island(self.size), self.size);
         // Draw inside the body: a hanging notch's shoulders take the outer columns.
         let sh = crate::layout::shoulder_dip(&self.cfg.current.island, self.size);
         let full = RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: ch };
@@ -1207,7 +1232,7 @@ impl App {
         if self.size != SizeClass::Expanded {
             self.hover.set_pointer(None);
         }
-        let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
+        let (cw, ch) = island_size_dip(&self.effective_island(self.size), self.size);
         self.hover.set_area(RectF { x: 0.0, y: 0.0, w: cw, h: ch });
         if !self.hover.sync(&self.hits) {
             return;

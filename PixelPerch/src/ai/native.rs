@@ -30,10 +30,18 @@ const APPROVE:usize=11;
 const DENY:usize=12;
 const DISCONNECT:usize=14;
 const PROVIDER:usize=15;
+const COPY:usize=16;
+const EDIT:usize=17;
+const REGENERATE:usize=18;
+const USAGE_DETAILS:usize=19;
+const PEN:usize=20;
+const HIGHLIGHT:usize=21;
+const UNDO_MARK:usize=22;
 
 struct Active{id:u64,cancel:Arc<AtomicBool>}
 struct Approval{action:LocalAction,reply:mpsc::Sender<bool>}
-struct Attachment{png:Vec<u8>,bitmap:Option<ID2D1Bitmap1>,width:u32,height:u32}
+struct Attachment{png:Vec<u8>,pixels:Vec<u8>,bitmap:Option<ID2D1Bitmap1>,width:u32,height:u32,strokes:Vec<Mark>}
+struct Mark{points:Vec<(f32,f32)>,highlight:bool}
 struct Model{slug:String,label:String}
 
 #[derive(Default)]
@@ -55,6 +63,15 @@ pub(super) struct NativeAssistant{
     attachment:Option<Attachment>,
     scroll:f32,
     scroll_max:f32,
+    desired_height:f32,
+    last_prompt:String,
+    last_answer:String,
+    replayable:bool,
+    usage_details:bool,
+    annotation:RectF,
+    pen:Option<bool>,
+    marking:bool,
+    last_usage:String,
 }
 
 impl Drop for NativeAssistant{
@@ -99,7 +116,7 @@ impl NativeAssistant{
         }else{self.begin(Operation::Session,ctx)}
     }
     fn clear(&mut self){
-        self.history.clear();self.transcript.clear();self.partial.clear();self.input.set("");self.attachment=None;self.scroll=0.0;
+        self.history.clear();self.transcript.clear();self.partial.clear();self.input.set("");self.attachment=None;self.scroll=0.0;self.desired_height=0.0;self.last_prompt.clear();self.last_answer.clear();self.replayable=false;self.pen=None;self.marking=false;
     }
     fn session(&mut self,value:&Value,ctx:&Ctx){
         self.sharing=value["sharing"].as_bool().unwrap_or(false)&&value["status"]=="connected";
@@ -111,17 +128,28 @@ impl NativeAssistant{
         }
     }
     fn send(&mut self,ctx:&Ctx){
-        if self.active.is_some()||!self.sharing{return}
-        let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
+        if self.active.is_some(){return}
         let text=self.input.text().trim().to_owned();
         if text.is_empty(){return}
+        if self.attachment.is_none() && let Some(action)=super::actions::offline_timer(&text) {
+            self.last_prompt=text.clone();self.replayable=false;self.last_answer.clear();
+            self.transcript.push(format!("You\n{text}"));
+            self.history.push(json!({"role":"user","content":text}));
+            self.input.set("");self.partial.clear();self.scroll=0.0;
+            self.begin(Operation::Local{action},ctx);
+            return
+        }
+        if !self.sharing{return}
+        let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
         if text.len()>if self.chatgpt {32_000}else{4000} {self.status="Message too long.".into();return}
         if self.chatgpt&&self.history.len()>=38{self.status="Conversation too long. Start a new chat.".into();return}
         if !self.chatgpt&&self.attachment.is_some()&&!model.starts_with("qwen/"){self.status="Select Qwen to send screenshots.".into();return}
         if !self.chatgpt&&self.history.len()>10{let drop=self.history.len()-10;self.history.drain(..drop);}
-        let content=if let Some(a)=self.attachment.take(){
-            json!([{"type":"input_text","text":text},{"type":"input_image","image_url":bridge::image_url(&a.png)}])
+        let content=if let Some(a)=self.attachment.as_ref(){
+            let png=match a.annotated_png(){Ok(p)=>p,Err(e)=>{self.status=e;return}};
+            json!([{"type":"input_text","text":text},{"type":"input_image","image_url":bridge::image_url(&png)}])
         }else{json!(text)};
+        self.last_prompt=text.clone();self.last_answer.clear();self.replayable=content.is_string();self.attachment=None;self.pen=None;self.marking=false;
         self.transcript.push(format!("You\n{text}{}",if content.is_array(){"\n[Selected screenshot attached]"}else{""}));
         self.history.push(json!({"role":"user","content":content}));
         self.input.set("");self.partial.clear();self.scroll=0.0;
@@ -136,7 +164,7 @@ impl NativeAssistant{
             AppEvent::AssistantImage(image)=>{
                 match crate::render::image::upload_pbgra(ctx.dev,image.width,image.height,&image.pixels) {
                     Ok(bitmap)=>{
-                        self.attachment=Some(Attachment{png:image.png.clone(),bitmap:Some(bitmap),width:image.width,height:image.height});
+                        self.attachment=Some(Attachment{png:image.png.clone(),pixels:image.pixels.clone(),bitmap:Some(bitmap),width:image.width,height:image.height,strokes:Vec::new()});self.pen=None;
                         self.status="Screenshot ready. It is sent only when you press Send.".into();
                     }
                     Err(_)=>self.status="Could not preview the screenshot; it was not attached.".into(),
@@ -153,6 +181,7 @@ impl NativeAssistant{
                     }
                     Notice::ApprovalEnded=>{self.approval=None;self.scroll=0.0;}
                     Notice::ActionResult{description,result}=>{
+                        self.replayable=false;
                         let actual=if result["ok"]==true{
                             if result["result"]["already_exists"]==true{"Already exists; nothing duplicated.".to_string()}
                             else if result["result"]["reminders"].is_array(){format!("Read {} reminder(s).",result["result"]["reminders"].as_array().map_or(0,Vec::len))}
@@ -177,9 +206,11 @@ impl NativeAssistant{
                             Kind::Turn=>{
                                 let text=value["text"].as_str().unwrap_or("").trim();
                                 if !text.is_empty(){
+                                    self.last_answer=text.to_string();
+                                    self.replayable &= value["toolCalls"].as_u64()==Some(0);
                                     self.history.push(json!({"role":"assistant","content":text}));
                                     self.transcript.push(format!("Assistant\n{text}"));
-                                    if value["toolCalls"].as_u64()==Some(0){
+                                    if value["toolCalls"].as_u64()==Some(0) && self.last_prompt.to_ascii_lowercase().contains("reminder"){
                                         self.transcript.push("Nexus · No local actions executed.".into());
                                     }
                                 }else{self.history.pop();self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
@@ -192,7 +223,8 @@ impl NativeAssistant{
                                             m["content"]=json!(format!("{text}\n[Earlier screenshot omitted]"));
                                         }
                                     }
-                                    self.status=format!("Groq · {} tokens · {} API req · {} left · {} action calls",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()),value["toolCalls"].as_u64().unwrap_or(0));
+                                    self.status=if value["local"]==true {"Local · zero AI requests".into()}else{"Ready".into()};
+                                    if value["local"]!=true{self.last_usage=format!("{} tokens · {} requests · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));}
                                 }else{self.status="Ready · ChatGPT plan".into();}
                                 self.scroll=0.0;
                             }
@@ -201,6 +233,7 @@ impl NativeAssistant{
                     Notice::Failed{kind,message}=>{
                         self.active=None;self.approval=None;
                         if *kind==Kind::Turn{
+                            self.replayable=false;
                             // Do not feed a failed action request back into another turn.
                             self.history.pop();
                             if !self.partial.is_empty(){self.transcript.push(format!("Assistant (partial)\n{}",self.partial))}
@@ -224,11 +257,26 @@ impl NativeAssistant{
             SIGN_IN if idle&&self.chatgpt&&bridge::runtime().is_some()=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::SignIn,ctx)}
             USAGE=>crate::controls::system::open(if self.chatgpt{"https://chatgpt.com/settings/usage"}else{"https://console.groq.com/settings/limits"}),
             MODEL if idle&&!self.models.is_empty()=>{self.selected=Some(self.selected.map_or(0,|i|(i+1)%self.models.len()));self.status=if self.chatgpt{"Ready · ChatGPT plan. Check usage settings to disable credit use."}else{"Groq · Use a Free-plan key. No automatic fallback."}.into();}
-            NEW if idle=>{self.clear();self.status="New temporary local chat.".into()}
+            NEW if idle=>{self.clear();self.status="New temporary local chat.".into();self.input.keys.focus(ctx.hwnd)}
+            COPY if !self.last_answer.is_empty()=>{let _=crate::clipboard::watch::write(ctx.hwnd,crate::clipboard::watch::Payload::Text(&self.last_answer));self.status="Copied response".into();}
+            EDIT if idle&&!self.last_prompt.is_empty()=>{self.input.set(&self.last_prompt);self.input.keys.focus(ctx.hwnd);self.status="Edit and send as a new message".into();}
+            REGENERATE if idle&&self.replayable&&self.sharing=>{
+                if let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone()){
+                    if self.history.last().is_some_and(|m|m["role"]=="assistant"){self.history.pop();}
+                    if self.transcript.last().is_some_and(|m|m.starts_with("Assistant\n")){self.transcript.pop();}
+                    self.partial.clear();self.scroll=0.0;self.replayable=false;
+                    self.begin(Operation::Turn{model,messages:self.history.clone(),allow_actions:false},ctx);
+                }
+            }
+            USAGE_DETAILS=>self.usage_details=!self.usage_details,
+            PEN if idle=>self.pen=if self.pen==Some(false){None}else{Some(false)},
+            HIGHLIGHT if idle=>self.pen=if self.pen==Some(true){None}else{Some(true)},
+            UNDO_MARK if idle=>{if let Some(a)=self.attachment.as_mut(){a.strokes.pop();}}
+
             INPUT if idle=>self.input.keys.focus(ctx.hwnd),
             SEND if idle=>self.send(ctx),
             CAPTURE if idle=>ctx.tx.send(AppEvent::AssistantScreenshot),
-            REMOVE_IMAGE if idle=>{self.attachment=None;self.status="Screenshot removed.".into();}
+            REMOVE_IMAGE if idle=>{self.attachment=None;self.pen=None;self.marking=false;self.status="Screenshot removed.".into();}
             STOP=>self.stop(),
             APPROVE|DENY=>{
                 if let Some(p)=self.approval.take(){let _=p.reply.send(id==APPROVE);self.status=if id==APPROVE{"Executing local action…"}else{"Action denied."}.into();self.scroll=0.0;}
@@ -250,7 +298,24 @@ impl NativeAssistant{
     pub fn on_key(&mut self,k:VIRTUAL_KEY)->bool{
         self.active.is_none()&&self.input.keys.active()&&self.input.on_key(k)
     }
-    pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.active.is_some()}
+    pub fn holds_open(&self)->bool{self.approval.is_some()||self.marking}
+    pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
+    pub fn tick_ms(&self)->Option<u32>{Some(if self.active.is_some()||self.marking{33}else{100})}
+    pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
+    pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
+        if self.active.is_some()||!self.annotation.contains(x,y){return false}
+        let Some(highlight)=self.pen else{return false};
+        let Some(a)=self.attachment.as_mut()else{return false};
+        if a.strokes.len()>=100{return false}
+        a.strokes.push(Mark{points:vec![((x-self.annotation.x)/self.annotation.w,(y-self.annotation.y)/self.annotation.h)],highlight});self.marking=true;true
+    }
+    pub fn on_press_move(&mut self,x:f32,y:f32){
+        if !self.marking{return}
+        if let Some(m)=self.attachment.as_mut().and_then(|a|a.strokes.last_mut()){
+            if m.points.len()<1500{m.points.push((((x-self.annotation.x)/self.annotation.w).clamp(0.0,1.0),((y-self.annotation.y)/self.annotation.h).clamp(0.0,1.0)));}
+        }
+    }
+    pub fn on_press_end(&mut self,let_go:bool)->bool{let was=std::mem::take(&mut self.marking);if was&&!let_go{if let Some(a)=self.attachment.as_mut(){a.strokes.pop();}}was}
     pub fn on_wheel(&mut self,delta:i32)->bool{
         let direction=if self.approval.is_some(){-1.0}else{1.0};
         self.scroll=(self.scroll+direction*delta as f32/120.0*45.0).clamp(0.0,self.scroll_max);true

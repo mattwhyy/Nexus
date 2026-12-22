@@ -116,6 +116,13 @@ impl Panel for AiPanel {
         cfg!(feature = "nexus") && self.native.on_key(key)
     }
 
+    fn preferred_height(&self) -> Option<f32> { if cfg!(feature = "nexus") { Some(self.native.preferred_height()) } else { None } }
+    fn tick_ms(&self) -> Option<u32> { if cfg!(feature = "nexus") { self.native.tick_ms() } else { None } }
+    fn on_press(&mut self, x:f32, y:f32, ctx:&mut Ctx)->bool { cfg!(feature = "nexus") && self.native.on_press(x,y,ctx) }
+    fn on_press_move(&mut self,x:f32,y:f32){ if cfg!(feature = "nexus") { self.native.on_press_move(x,y); } }
+    fn on_press_end(&mut self, let_go:bool, _ctx:&mut Ctx)->bool { cfg!(feature = "nexus") && self.native.on_press_end(let_go) }
+    fn smooth_wheel(&self)->bool { cfg!(feature = "nexus") }
+    fn set_scroll(&mut self, offset:f32){ if cfg!(feature = "nexus") { self.native.set_scroll(offset); } }
     fn holds_open(&self) -> bool {
         cfg!(feature = "nexus") && self.native.holds_open()
     }

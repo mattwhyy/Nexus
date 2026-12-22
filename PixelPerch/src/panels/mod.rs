@@ -170,6 +170,7 @@ pub trait Panel {
     }
     /// How often the open panel needs redrawing (e.g. a moving seek wave);
     /// `None` when it only changes on events.
+    fn preferred_height(&self) -> Option<f32> { None }
     fn tick_ms(&self) -> Option<u32> {
         None
     }
