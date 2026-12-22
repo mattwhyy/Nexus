@@ -38,7 +38,7 @@ async function request(req){
  if(req.op==='session')return{status:token?'connected':'disconnected',sharing:Boolean(token),identity:{name:'Groq'},...(!token?{error:{message:'Connect a Groq Free-plan API key.'}}:{})};
  if(!token)throw new NexusTurnError('key','Connect a Groq Free-plan API key first.');
  if(req.op==='models')return MODELS;
- if(req.op==='turn')return runGroq(req,{round:(body,s)=>groqRound(token,body,s),execute,signal,onDelta:text=>send({type:'delta',text})});
+ if(req.op==='turn')return runGroq(req,{round:(body,s,delta)=>groqRound(token,body,s,delta),execute,signal,onDelta:text=>send({type:'delta',text})});
  throw new NexusTurnError('operation','Unsupported Groq operation.');
 }
 const rl=createInterface({input:process.stdin,crlfDelay:Infinity,terminal:false});

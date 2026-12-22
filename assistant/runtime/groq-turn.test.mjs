@@ -29,3 +29,16 @@ test('clarification is a local no-op and costs only one request',async()=>{
 test('parallel distinct actions execute once each',async()=>{
  let n=0,k=0;const r=await runGroq({...req,messages:[{role:'user',content:'Start a timer'}]},{round:async b=>{if(!n++)return {data:{choices:[{finish_reason:'tool_calls',message:{tool_calls:[call,{...call,id:'b'}]}}]}};assert.equal(b.tool_choice,'auto');return answer},execute:async()=>{k++;return{ok:true}}});assert.equal(k,2);assert.equal(r.requests,2);
 });
+
+test('streamed tool arguments are assembled only after completion',async()=>{
+ const old=globalThis.fetch;
+ try{
+  const events=[{choices:[{delta:{tool_calls:[{index:0,id:'a',type:'function',function:{name:'start_timer',arguments:'{"min'}}]}}]},
+  {choices:[{delta:{tool_calls:[{index:0,function:{arguments:'utes":5}'}}]},finish_reason:'tool_calls'}]},
+  {choices:[],usage:{total_tokens:50}}];
+  globalThis.fetch=async(url,o)=>{assert.equal(JSON.parse(o.body).stream,true);return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'x-ratelimit-remaining-requests':'99'}})};
+  const r=await groqRound('mock',{},undefined);assert.equal(r.data.choices[0].message.tool_calls[0].function.arguments,'{"minutes":5}');assert.equal(r.data.usage.total_tokens,50);
+  globalThis.fetch=async()=>new Response('data: '+JSON.stringify(events[0])+'\n\n');
+  await assert.rejects(groqRound('mock',{},undefined),/interrupted/);
+ }finally{globalThis.fetch=old;}
+});

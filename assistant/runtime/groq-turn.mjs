@@ -52,7 +52,7 @@ export async function runGroq(req,{round,execute,signal,onDelta=()=>{},now}){
  for(let i=0;i<5;i++){
   signal?.throwIfAborted();
   const body={model:model.slug,messages,stream:false,temperature:0.2,max_completion_tokens:1024,reasoning_effort:model.vision?'none':'low',...(tools.length?{tools,tool_choice:requested&&i===0?'required':'auto',parallel_tool_calls:model.vision}:{})};
-  const r=await round(body,signal);requests++;tokens+=Number(r.data?.usage?.total_tokens)||0;
+  const r=await round(body,signal,requested&&i===0?()=>{}:onDelta);requests++;tokens+=Number(r.data?.usage?.total_tokens)||0;
   if(r.remaining!==null&&r.remaining!==undefined)remaining=r.remaining;
   signal?.throwIfAborted();
   const choice=r.data?.choices?.[0],m=choice?.message;
@@ -62,7 +62,7 @@ export async function runGroq(req,{round,execute,signal,onDelta=()=>{},now}){
   if(!calls.length){
    if(choice.finish_reason!=='stop')fail('incomplete','Missing tool call.');
    const text=requested&&count===0?'No Nexus action was executed. Please specify the reminder, note or timer you want to create.':typeof m.content==='string'?m.content:'';
-   onDelta(text);return{text,toolCalls:count,tokens,requests,remaining};
+   if(!r.streamed||requested&&i===0)onDelta(text);return{text,toolCalls:count,tokens,requests,remaining};
   }
   if(choice.finish_reason!=='tool_calls'||count+calls.length>4||i===4)fail('limit','Local action limit reached. Check Nexus.');
   const ids=new Set(seen);
@@ -91,19 +91,49 @@ export async function runGroq(req,{round,execute,signal,onDelta=()=>{},now}){
  }
  fail('limit','Local action limit reached.');
 }
-export async function groqRound(key,body,signal){
- const res=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal});
+export async function groqRound(key,body,signal,onDelta=()=>{}){
+ const res=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({...body,stream:true,stream_options:{include_usage:true}}),redirect:'error',signal});
  if(!res.ok){
   await res.body?.cancel().catch(()=>{});
   if(res.status===429)fail('rate_limit','Groq limit reached. Check Usage; no retry or paid fallback.');
   if(res.status===401||res.status===403)fail('auth','Groq key rejected. Check your Free-plan account and reconnect.');
   fail('http','Groq request failed (HTTP '+res.status+'). No automatic retry.');
  }
- const reader=res.body?.getReader();if(!reader)fail('response','Empty Groq response.');
- const parts=[];let total=0;
- try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>2*1024*1024)fail('response','Groq response too large.');parts.push(Buffer.from(value));}}
- finally{await reader.cancel().catch(()=>{});}
- let data;try{data=JSON.parse(Buffer.concat(parts).toString('utf8'))}catch{fail('response','Invalid Groq response.')}
  const header=res.headers.get('x-ratelimit-remaining-requests');
- return{data,remaining:header!==null&&/^\d+$/.test(header)?Number(header):null};
+ const remaining=header!==null&&/^\d+$/.test(header)?Number(header):null;
+ const reader=res.body?.getReader();if(!reader)fail('response','Empty Groq response.');
+ const decoder=new TextDecoder();let total=0,buffer='',content='',finish=null,usage={},done=false;
+ const calls=new Map();
+ function event(line){
+  if(!line.startsWith('data:'))return;
+  const raw=line.slice(5).trim();
+  if(raw==='[DONE]'){done=true;return}
+  let e;try{e=JSON.parse(raw)}catch{fail('response','Invalid Groq stream.')}
+  if(e.error)fail('response','Groq stream error.');
+  if(e.usage)usage=e.usage;else if(e.x_groq?.usage)usage=e.x_groq.usage;
+  const choice=e.choices?.[0];if(!choice)return;
+  if(choice.finish_reason)finish=choice.finish_reason;
+  const d=choice.delta??{};
+  if(typeof d.content==='string'){content+=d.content;onDelta(d.content);}
+  for(const part of d.tool_calls??[]){
+   if(!Number.isInteger(part.index)||part.index<0||part.index>3)fail('call','Invalid tool stream.');
+   const c=calls.get(part.index)??{id:'',type:'function',function:{name:'',arguments:''}};
+   if(part.type&&part.type!=='function')fail('call','Unsupported tool type.');
+   if(part.id)c.id+=part.id;if(part.function?.name)c.function.name+=part.function.name;
+   if(part.function?.arguments)c.function.arguments+=part.function.arguments;
+   if(c.id.length>64||c.function.name.length>100||c.function.arguments.length>8192)fail('call','Tool stream exceeds limits.');
+   calls.set(part.index,c);
+  }
+ }
+ try{
+  while(!done){
+   signal?.throwIfAborted();const r=await reader.read();if(r.done)break;
+   total+=r.value.length;if(total>2*1024*1024)fail('response','Groq response too large.');
+   buffer+=decoder.decode(r.value,{stream:true});
+   let n;while((n=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,n).replace(/\r$/,'');buffer=buffer.slice(n+1);event(line);if(done)break;}
+  }
+  signal?.throwIfAborted();
+  if(!done||!finish)fail('incomplete','Groq stream interrupted; no unfinished action executed.');
+  return{data:{choices:[{finish_reason:finish,message:{content,tool_calls:[...calls.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1])}}],usage},remaining,streamed:true};
+ }finally{await reader.cancel().catch(()=>{});}
 }
