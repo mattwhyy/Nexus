@@ -283,6 +283,9 @@ pub(super) enum MenuCmd {
     SetAutohide(bool),
     SetExplorerPin(bool),
     TaskManager,
+    DesktopNative(isize, i32, i32),
+    DesktopRefresh(isize),
+    DesktopNew(bool),
     /// Start this program (one already running then shows itself).
     Start(String),
     /// Type with this keyboard layout.
@@ -717,6 +720,38 @@ impl Host {
         self.toggle_menu(i, MenuOf::Island, items, Some(anchor), flyout::MENU_W);
     }
 
+    /// Empty desktop space only; unsupported Explorer-specific commands remain
+    /// available through the original Windows menu.
+    pub(super) fn desktop_menu(&mut self, i: usize, view: isize, x: i32, y: i32) -> bool {
+        self.close_flyout();
+        let items = vec![
+            MenuItem::item("Refresh".into(), Some(GLYPH_REFRESH), None, false, MenuCmd::DesktopRefresh(view)),
+            MenuItem::item("New folder".into(), Some('\u{E8F4}'), None, false, MenuCmd::DesktopNew(true)),
+            MenuItem::item("New text file".into(), Some('\u{E8A5}'), None, false, MenuCmd::DesktopNew(false)),
+            MenuItem::separator(),
+            MenuItem::item("Display settings".into(), Some('\u{E7F4}'), None, false, MenuCmd::Start("ms-settings:display".into())),
+            MenuItem::item("Personalize".into(), Some('\u{E771}'), None, false, MenuCmd::Start("ms-settings:personalization".into())),
+            MenuItem::item("Nexus Settings".into(), Some(GLYPH_SETTINGS), None, false, MenuCmd::Run(TrayCommand::OpenSettings)),
+            MenuItem::separator(),
+            MenuItem::item("Show Windows context menu".into(), Some(GLYPH_OPEN), None, false, MenuCmd::DesktopNative(view, x, y)),
+        ];
+        let anchor = RectI { left: x, top: y, right: x + 1, bottom: y + 1 };
+        let kind = FlyoutKind::Menu(MenuOf::Desktop);
+        let kinds: Vec<MenuRowKind> = items.iter().map(|it| it.kind).collect();
+        let width = 270.0;
+        let (_, size) = flyout::menu_layout(&kinds, width);
+        match Flyout::open(&self.dev, &self.theme, kind, anchor, &self.bars[i].monitor, geometry::Side::Top, size) {
+            Ok(f) => {
+                let open = OpenFlyout { flyout: f, bar: i, anchor, rows: Vec::new(), items, menu_width: width, hover: None, tracking: false, tray: Vec::new() };
+                self.draw_menu(&open);
+                open.flyout.show();
+                self.replace_flyout(open);
+                true
+            }
+            Err(e) => { log::debug(&format!("desktop menu: {e}")); false }
+        }
+    }
+
     /// Right click on a tray icon whose app can't be reached for its own menu.
     pub(super) fn silent_menu(&mut self, i: usize, icon: &Icon, anchor: Option<RectI>) {
         let open = MenuItem::item(tr("Open").into(), Some(GLYPH_OPEN), None, false, MenuCmd::Start(icon.exe.clone()));
@@ -836,6 +871,12 @@ impl Host {
                 }
             }
             MenuCmd::Start(exe) => crate::controls::system::open(&exe),
+            MenuCmd::DesktopNative(view, x, y) => {
+                self.drop_faded();
+                crate::window::desktop_menu::native_menu(windows::Win32::Foundation::HWND(view as *mut _), x, y);
+            }
+            MenuCmd::DesktopRefresh(view) => crate::window::desktop_menu::refresh(windows::Win32::Foundation::HWND(view as *mut _)),
+            MenuCmd::DesktopNew(folder) => crate::window::desktop_menu::create_item(folder),
             MenuCmd::SetAutohide(on) => self.save("autohide", if on { "true" } else { "false" }),
             MenuCmd::SetExplorerPin(on) => {
                 let mut list = self.cfg.pinned.clone().unwrap_or_else(pins::import_windows_pins);

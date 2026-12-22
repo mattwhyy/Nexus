@@ -72,6 +72,8 @@ pub enum MenuOf {
     Dock,
     /// The island's context menu uses the same native popup renderer.
     Island,
+    /// Empty Windows desktop space.
+    Desktop,
     /// Right click on a tray icon whose app can't be reached.
     Tray(TrayId),
     /// The keyboard languages.
@@ -289,7 +291,11 @@ impl Flyout {
         let s = mon.scale;
         let (w, h) = ((size_dip.0 * s).round() as i32, (size_dip.1 * s).round() as i32);
         let gap = (GAP * s).round() as i32;
-        let r = if matches!(kind, FlyoutKind::Menu(MenuOf::Task(_))) {
+        let r = if matches!(kind, FlyoutKind::Menu(MenuOf::Desktop)) {
+            let left = anchor.left.clamp(mon.rect.left, (mon.rect.right - w).max(mon.rect.left));
+            let top = if anchor.top + h <= mon.rect.bottom { anchor.top } else { (anchor.top - h).max(mon.rect.top) };
+            RectI { left, top, right: left + w, bottom: top + h }
+        } else if matches!(kind, FlyoutKind::Menu(MenuOf::Task(_))) {
             geometry::beside(anchor, w, h, mon.rect, gap, side)
         } else {
             geometry::flyout_rect(anchor, w, h, mon.rect, gap, side)
