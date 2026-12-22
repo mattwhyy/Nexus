@@ -17,7 +17,7 @@ struct Command {seq:u64,volume:Option<f32>,muted:Option<bool>,equalizer:bool}
 #[derive(Serialize)]
 struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>}
 #[derive(Clone,Deserialize)]
-pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>}
+pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool}
 #[derive(Default)]
 struct State {
     pending:Option<(Command,Instant)>,
@@ -96,11 +96,15 @@ fn run(shared:Arc<Shared>){
                 Some(mut r)=>{
                     if s.pending.is_some_and(|(cmd,_)|cmd.seq==r.ack){s.pending=None;}
                     if s.smoothed.len()!=n{s.smoothed=vec![0.0;n];}
-                    // Cloudtap's exact attack/release rule, once per frame.
-                    for (v,l) in s.smoothed.iter_mut().zip(r.bands.iter()){
-                        *v=if *l>*v{*l}else{*v*0.82};
+                    // Time-indexed frames must not be smoothed a second time.
+                    if r.saved {
+                        s.smoothed.clone_from(&r.bands);
+                    } else {
+                        for (v,l) in s.smoothed.iter_mut().zip(r.bands.iter()){
+                            *v=if *l>*v{*l}else{(*v*0.82).max(*l)};
+                        }
+                        r.bands=s.smoothed.clone();
                     }
-                    r.bands=s.smoothed.clone();
                     s.report=Some(Some(r));
                 }
                 None=>{s.report=Some(None);s.smoothed.clear();}
