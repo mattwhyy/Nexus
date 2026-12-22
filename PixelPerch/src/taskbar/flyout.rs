@@ -350,6 +350,7 @@ impl Flyout {
     /// Shows it, springing out of its button, and takes focus so a click
     /// elsewhere closes it.
     pub fn show(&self) {
+        if matches!(self.kind,FlyoutKind::Menu(MenuOf::Desktop)){crate::window::desktop_menu::menu_opened(self.hwnd);}
         if let Err(e) = self.visual.pop(self.origin, true) {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
         }
@@ -362,6 +363,7 @@ impl Flyout {
     /// Shrinks it back toward its button and fades it out; the owner drops
     /// it once that is over (`FADE_MS`).
     pub fn fade_out(&self) {
+        crate::window::desktop_menu::menu_closed(self.hwnd);
         if let Err(e) = self.visual.pop(self.origin, false) {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
         }
@@ -391,6 +393,7 @@ impl Flyout {
 
 impl Drop for Flyout {
     fn drop(&mut self) {
+        crate::window::desktop_menu::menu_closed(self.hwnd);
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }

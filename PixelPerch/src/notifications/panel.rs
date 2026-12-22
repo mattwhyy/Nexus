@@ -217,9 +217,14 @@ impl NotifPanel {
         p.text(title, RectF { w: tw + 2.0, ..r }, &t);
         let c = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
         p.text(&count.to_string(), RectF { x: r.x + (tw + 8.0).max(104.0), w: 40.0, ..r }, &c);
-        if count == 0 {
-            return;
+        let refresh_w=if cfg!(feature = "nexus"){30.0}else{0.0};
+        if refresh_w>0.0 {
+            let b=RectF{x:r.x+r.w-26.0,w:26.0,..r};
+            p.round_rect(b,r.h/2.0,Rgba(theme.text.0,theme.text.1,theme.text.2,0x14));
+            p.icon('\u{E72C}',b,13.0,theme.text);
+            hits.push(HitRegion{rect:b,action:Action::Notif(NotifAction::Refresh),drag:false});
         }
+        if count == 0 { return; }
         let armed = self.clear_armed.is_some_and(|t| tick_ms().saturating_sub(t) <= CLEAR_CONFIRM_MS);
         let (label, least, fg, bg) = if armed {
             (tr("Clear all?"), 84.0, DANGER, Rgba(DANGER.0, DANGER.1, DANGER.2, 0x33))
@@ -228,7 +233,7 @@ impl NotifPanel {
         };
         let st = TextStyle { size: 11.5, weight: 600, color: fg, align: Align::Center, ..TextStyle::default() };
         let w = (p.text_width(label, &st).ceil() + 22.0).max(least);
-        let b = RectF { x: r.x + r.w - w, w, ..r };
+        let b = RectF { x: r.x + r.w - w - refresh_w, w, ..r };
         p.round_rect(b, r.h / 2.0, bg);
         p.text(label, b, &st);
         hits.push(HitRegion { rect: b, action: Action::Notif(NotifAction::DismissAll), drag: false });
@@ -286,22 +291,6 @@ impl Panel for NotifPanel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         // Only what this drawing shows can be pressed.
         self.cards.clear();
-        // Keep access to Windows' original notification center even during
-        // registration or failure. The banner test is deliberately local.
-        let area = if cfg!(feature = "nexus") {
-            let theme = p.theme.clone();
-            let st = TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-            let buttons = [("Windows notifications", NotifAction::WindowsCenter),
-                ("Refresh", NotifAction::Refresh), ("Test banner", NotifAction::TestBanner)];
-            let w = (area.w - 12.0) / 3.0;
-            for (i, (label, action)) in buttons.into_iter().enumerate() {
-                let r = RectF { x: area.x + i as f32 * (w + 6.0), y: area.y + area.h - 26.0, w, h: 26.0 };
-                p.round_rect(r, 8.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
-                p.text(label, r, &st);
-                hits.push(HitRegion { rect: r, action: Action::Notif(action), drag: false });
-            }
-            RectF { h: (area.h - 34.0).max(0.0), ..area }
-        } else { area };
         match self.access {
             Access::NoIdentity => {
                 self.draw_message(p, RectF { h: area.h - 40.0, ..area }, tr("Notifications need your permission"), if cfg!(feature = "nexus") { "Windows asks once; Nexus then restarts" } else { tr("Windows asks once; PixelPerch then restarts") });
@@ -329,7 +318,8 @@ impl Panel for NotifPanel {
                 return;
             }
             Access::Waiting => {
-                return self.draw_message(p, area, "Checking notification access", "Grant Windows permission if asked. Use Refresh to check again.");
+                self.draw_head(p,RectF{h:HEAD_H,..area},0,hits);
+                return self.draw_message(p,RectF{y:area.y+HEAD_H,h:area.h-HEAD_H,..area},"Checking notification access","Grant Windows permission if asked. Use Refresh to check again.");
             }
             Access::Allowed => {}
         }
@@ -360,9 +350,17 @@ impl Panel for NotifPanel {
             }
         }
         p.pop_clip();
-        // Rows scrolled out of view must not take clicks.
-        hits.retain(|h| !matches!(h.action, Action::Notif(NotifAction::Open(_) | NotifAction::Dismiss(_) | NotifAction::Mute(_)))
-            || (h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h));
+        // The compositor draws hover from hit rectangles after the D2D
+        // clip is gone. Clip the interactive regions too, in both axes.
+        hits.retain_mut(|hit| {
+            if !matches!(hit.action,Action::Notif(NotifAction::Open(_)|NotifAction::Dismiss(_)|NotifAction::Mute(_))){return true}
+            let r=hit.rect;
+            let x=r.x.max(list.x);let y=r.y.max(list.y);
+            let w=(r.x+r.w).min(list.x+list.w)-x;
+            let h=(r.y+r.h).min(list.y+list.h)-y;
+            if w<=0.0||h<=0.0{return false}
+            hit.rect=RectF{x,y,w,h};true
+        });
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {

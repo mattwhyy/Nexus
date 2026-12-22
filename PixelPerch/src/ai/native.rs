@@ -138,6 +138,15 @@ impl NativeAssistant{
             self.begin(Operation::Local{action},ctx);
             return
         }
+        if self.attachment.is_none() && let Some(name)=super::actions::offline_app(&text) {
+            let name=name.to_owned();
+            self.last_prompt=text.clone();self.replayable=false;self.last_answer.clear();
+            self.transcript.push(format!("You\n{text}"));
+            self.history.push(json!({"role":"user","content":text}));
+            self.input.set("");self.partial.clear();self.scroll=0.0;
+            self.begin(Operation::LaunchApp{name},ctx);
+            return
+        }
         if !self.sharing{return}
         let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
         if text.len()>4000 {self.status="Message too long.".into();return}
@@ -294,7 +303,7 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
-    pub fn tick_ms(&self)->Option<u32>{Some(33)}
+    pub fn tick_ms(&self)->Option<u32>{Some(if self.active.is_some()||self.marking{33}else{66})}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
     pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
         if self.active.is_some()||!self.annotation.contains(x,y){return false}
@@ -323,9 +332,9 @@ impl NativeAssistant{
             items.push(("Review action".into(),format!("{}\n\nConfirm before Nexus executes this action.",a.action.description())));
         }else if self.transcript.is_empty()&&self.partial.is_empty(){
             let welcome=if self.sharing{
-                "Ask me anything. I can also create calendar reminders, notes and timers.\n\nTry **Set a 25-minute timer** — it runs locally with no API request.\n\nYour conversation stays here until you start a new chat."
+                "Ask me anything. I can also create calendar reminders, notes and timers.\n\nTry **Open Cloudtap** or **Set a 25-minute timer** — no AI requests.\n\nYour conversation stays here until you start a new chat."
             }else{
-                "Connect a **free Groq key** to start chatting. Use Connect key, then Refresh. Local timer commands work without an AI account."
+                "Connect a **free Groq key** to start chatting. Use Connect key, then Refresh. Local app and timer commands work without an AI account."
             };
             items.push(("Assistant".into(),welcome.into()));
         }else{
@@ -480,7 +489,7 @@ impl NativeAssistant{
         self.input.draw(p,input.inset(9.0),if connected{"Message Nexus…"}else{"Type a local timer command…"},12.0);
         if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
         icon_button(p,capture,'\u{E722}',CAPTURE,false,idle,hits);
-        let local=self.attachment.is_none()&&super::actions::offline_timer(self.input.text()).is_some();
+        let local=self.attachment.is_none()&&(super::actions::offline_timer(self.input.text()).is_some()||super::actions::offline_app(self.input.text()).is_some());
         icon_button(p,send,if idle{'\u{E724}'}else{'\u{E71A}'},if idle{SEND}else{STOP},true,!idle||local||(connected&&self.selected.is_some()),hits);
     }
 }
@@ -492,27 +501,34 @@ fn icon_button(p:&mut Painter,r:RectF,glyph:char,id:usize,primary:bool,enabled:b
     if enabled{hits.push(HitRegion{rect:r,action:Action::Ai(id),drag:false});}
 }
 
+pub(crate) fn orb_static(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba){
+    draw_orb(p,x,y,r,c,0.35,false);
+}
 pub(crate) fn orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,active:bool){
-    let period=if active{1800}else{5600};
-    let phase=(unsafe{GetTickCount64()}%period) as f32/period as f32*std::f32::consts::TAU;
-    for i in (0..4).rev(){p.circle(x,y,r*(0.95+i as f32*0.10),faint(c,6+i*3));}
-    p.circle(x,y,r*0.82,Rgba(c.0/5,c.1/5,c.2/5,245));
-    // Three independently rotating luminous elliptical field lines.
-    for i in 0..3{
-        let angle=phase*if i==1{-1.0}else{1.0}+i as f32*std::f32::consts::PI/3.0;
-        let (sn,cs)=angle.sin_cos();
-        let pts:Vec<_>=(0..=32).map(|j|{
-            let a=j as f32/32.0*std::f32::consts::TAU;
-            let u=a.cos()*r*0.92;let v=a.sin()*r*(0.30+i as f32*0.14);
+    // One 12-second period in both states. All motion is periodic at
+    // integer multiples of TAU, so wrapping cannot jump or change speed.
+    let phase=(unsafe{GetTickCount64()}%12000) as f32/12000.0*std::f32::consts::TAU;
+    draw_orb(p,x,y,r,c,phase,active);
+}
+fn draw_orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,phase:f32,active:bool){
+    let pulse=0.5+0.5*phase.sin();
+    p.circle(x,y,r*1.10,faint(c,12));
+    p.circle(x,y,r*0.86,Rgba(c.0/7,c.1/7,c.2/7,245));
+    let ring=|p:&mut Painter,tilt:f32,phase:f32,alpha:u8|{
+        let (sn,cs)=tilt.sin_cos();
+        let pts:Vec<_>=(0..=40).map(|j|{
+            let a=j as f32/40.0*std::f32::consts::TAU;
+            let u=a.cos()*r*0.92;let v=a.sin()*r*0.39;
             Vector2{x:x+u*cs-v*sn,y:y+u*sn+v*cs}
         }).collect();
-        p.stroke(&pts,(r*0.10).max(0.7),faint(c,140+i*45));
-        let a=phase*1.6+i as f32*2.0;
-        let u=a.cos()*r*0.92;let v=a.sin()*r*(0.30+i as f32*0.14);
-        p.circle(x+u*cs-v*sn,y+u*sn+v*cs,r*0.13,Rgba(235,244,255,235));
-    }
-    let pulse=0.16+0.07*(phase*2.0).sin();
-    p.circle(x,y,r*pulse,Rgba(245,248,255,240));
+        p.stroke(&pts,(r*0.095).max(0.65),faint(c,alpha));
+        let u=phase.cos()*r*0.92;let v=phase.sin()*r*0.39;
+        p.circle(x+u*cs-v*sn,y+u*sn+v*cs,r*0.105,Rgba(226,237,255,190));
+    };
+    ring(p,0.65+0.12*phase.sin(),phase,if active{210}else{155});
+    ring(p,-0.65+0.12*phase.cos(),-phase,if active{190}else{135});
+    p.circle(x,y,r*(0.16+0.025*pulse),faint(c,230));
+    p.circle(x,y,r*0.075,Rgba(238,240,255,220));
 }
 
 struct Block{layout:IDWriteTextLayout,height:f32,code:bool}

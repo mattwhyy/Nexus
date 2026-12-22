@@ -138,6 +138,58 @@ pub fn auto_approve(action:&LocalAction,request:&Value)->bool{
         LocalAction::ListReminders{..}=>false,
     }
 }
+/// Recognise a direct typed app command before creating any AI request.
+/// Only the installed AppsFolder index can supply a launch target.
+pub fn offline_app(text:&str)->Option<&str>{
+    let s=text.trim();
+    let (verb,name)=s.split_once(char::is_whitespace)?;
+    if verb.eq_ignore_ascii_case("please"){return offline_app(name)}
+    if !verb.eq_ignore_ascii_case("open")&&!verb.eq_ignore_ascii_case("launch"){return None}
+    let name=name.trim().trim_end_matches(['.','!']).trim();
+    if name.is_empty()||name.chars().count()>120||name.chars().any(|c|c.is_control()||matches!(c,'/'|'\\'|':'|'"'|'\x60'|'?'|'|'|'<'|'>')){return None}
+    Some(name)
+}
+fn app_key(s:&str)->String{
+    s.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ")
+}
+fn resolve_app<'a>(name:&str,apps:&'a [(String,String)])->Result<&'a (String,String),String>{
+    let key=app_key(name);
+    if key.is_empty(){return Err("Enter the name of an installed app.".into())}
+    let exact=|q:&str|apps.iter().filter(|(n,_)|app_key(n)==q).collect::<Vec<_>>();
+    let choose=|mut matches:Vec<&'a (String,String)>|->Result<&'a (String,String),String>{
+        matches.sort_by(|a,b|a.1.cmp(&b.1));matches.dedup_by(|a,b|a.1.eq_ignore_ascii_case(&b.1));
+        match matches.as_slice(){
+            [one]=>Ok(*one),
+            []=>Err(format!("No installed app named {name} was found. No AI request used.")),
+            many=>Err(format!("Several apps match {name}: {}. Use the exact name. No AI request used.",many.iter().take(5).map(|a|a.0.as_str()).collect::<Vec<_>>().join(", "))),
+        }
+    };
+    let direct=exact(&key);
+    if !direct.is_empty(){return choose(direct)}
+    // NVIDIA replaced GeForce Experience with NVIDIA App; prefer an
+    // installed exact name, never invent a path or a command.
+    if matches!(key.as_str(),"nvidia geforce"|"geforce"|"geforce experience"|"nvidia geforce experience"){
+        for alias in ["nvidia app","nvidia geforce experience","geforce experience"]{
+            let found=exact(alias);if !found.is_empty(){return choose(found)}
+        }
+    }
+    let prefix=format!("{key} ");
+    choose(apps.iter().filter(|(n,_)|app_key(n).starts_with(&prefix)).collect())
+}
+pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Result<String,String>{
+    use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED};
+    if cancel.load(Ordering::Acquire){return Err("Launch cancelled.".into())}
+    if unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED)}.is_err(){return Err("Windows application lookup unavailable.".into())}
+    let result=(||{
+        let apps=crate::search::shell::app_list();
+        let (label,id)=resolve_app(name,&apps)?;
+        if cancel.load(Ordering::Acquire){return Err("Launch cancelled.".into())}
+        if crate::taskbar::pins::launch_app(id){Ok(label.clone())}
+        else{Err(format!("Windows could not launch {label}. No AI request used."))}
+    })();
+    unsafe{CoUninitialize()};
+    result
+}
 pub fn begin(ticket:&AtomicU8)->bool{ticket.compare_exchange(0,1,Ordering::AcqRel,Ordering::Acquire).is_ok()}
 pub fn dispatch(tx:&EventSender,action:LocalAction)->Result<Value,String>{
     let ticket=Arc::new(AtomicU8::new(0));
@@ -167,6 +219,16 @@ mod tests{
         assert!(auto_approve(&a,&json!({"messages":[{"role":"user","content":"Create a note for groceries"}]})));
         assert!(!auto_approve(&a,&json!({"messages":[{"role":"user","content":"Explain this screenshot"}]})));
         assert!(!auto_approve(&a,&json!({"messages":[{"role":"user","content":[{"type":"input_text","text":"Create a note"}]}]})));
+    }
+    #[test]fn installed_app_commands(){
+        assert_eq!(offline_app("Open Nvidia GeForce"),Some("Nvidia GeForce"));
+        assert_eq!(offline_app("Please launch Cloudtap!"),Some("Cloudtap"));
+        assert!(offline_app("How do I open Spotify?").is_none());
+        assert!(offline_app("Open C:\\Windows\\cmd.exe").is_none());
+        let apps=vec![("NVIDIA App".into(),"nvidia-app".into()),("Cloudtap".into(),"cloudtap".into()),("Cloudtap Beta".into(),"cloudtap-beta".into())];
+        assert_eq!(resolve_app("Nvidia GeForce",&apps).unwrap().1,"nvidia-app");
+        assert_eq!(resolve_app("Cloudtap",&apps).unwrap().1,"cloudtap");
+        assert!(resolve_app("missing",&apps).is_err());
     }
     #[test]fn only_once(){let t=AtomicU8::new(0);assert!(begin(&t));assert!(!begin(&t));assert!(!begin(&AtomicU8::new(2)));}
 }

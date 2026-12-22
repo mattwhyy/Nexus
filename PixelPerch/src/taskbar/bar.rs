@@ -561,7 +561,9 @@ impl Bar {
         } else {
             self.visual.set_content_opacity(0.0)?;
         }
-        self.visual.set_shape(size_of_rect(pill), offset_in(pill, self.rect), pill.height() as f32 / 2.0, None, 0.0, animate)?;
+        // An edge-attached bar must not leave rounded gaps against the screen.
+        let hang=(self.hang.is_some()||self.full||self.gap<=0.0).then_some(edge_of(self.side));
+        self.visual.set_shape(size_of_rect(pill), offset_in(pill, self.rect), pill.height() as f32 / 2.0, hang, 0.0, animate)?;
         if !animate {
             self.clip(Some(pill));
         }

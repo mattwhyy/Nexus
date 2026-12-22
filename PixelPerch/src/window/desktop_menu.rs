@@ -23,6 +23,12 @@ pub fn diagnostic(message: &str) {
     let _ = std::fs::write(crate::config::data_dir().join("desktop-menu.log"), message);
 }
 static TARGET: AtomicIsize = AtomicIsize::new(0);
+static MENU: AtomicIsize = AtomicIsize::new(0);
+
+/// Track only the active desktop menu. A fading old window must never
+/// clear the identity of a newly opened menu.
+pub(crate) fn menu_opened(hwnd:HWND){MENU.store(hwnd.0 as isize,Ordering::Release);}
+pub(crate) fn menu_closed(hwnd:HWND){let _=MENU.compare_exchange(hwnd.0 as isize,0,Ordering::AcqRel,Ordering::Acquire);}
 static CHECK: Mutex<Option<mpsc::SyncSender<Query>>> = Mutex::new(None);
 thread_local! {
     static TAKEN: Cell<Option<(isize, i32, i32)>> = const { Cell::new(None) };
@@ -270,6 +276,15 @@ fn shell_command(command: Command) -> windows::core::Result<()> {
     }
 }
 unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code==HC_ACTION as i32 && matches!(wp.0 as u32,windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN|WM_RBUTTONDOWN) {
+        let m=unsafe{&*(lp.0 as *const MSLLHOOKSTRUCT)};
+        let menu=HWND(MENU.load(Ordering::Acquire) as *mut _);
+        if !menu.is_invalid() && !contains_point(menu,m.pt) {
+            unsafe{let _=PostMessageW(Some(menu),windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,WPARAM(0),LPARAM(0));}
+        }
+        // Never eat the outside click: ordinary desktop and application input
+        // continues, including Shift+right-click for the Windows menu.
+    }
     if code == HC_ACTION as i32 && matches!(wp.0 as u32, WM_RBUTTONDOWN | WM_RBUTTONUP) {
         let m = unsafe { &*(lp.0 as *const MSLLHOOKSTRUCT) };
         let pt = m.pt;

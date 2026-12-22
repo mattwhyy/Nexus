@@ -116,7 +116,7 @@ pub fn draw_tabs(p: &mut Painter, full: RectF, order: &[PanelId], active: PanelI
         if cfg!(feature = "nexus") && id == PanelId::Ai {
             let x=icon.x+icon.w*0.5;
             let y=icon.y+icon.h*0.5;
-            crate::ai::native::orb(p,x,y,7.5,if selected{theme.accent}else{color},selected);
+            crate::ai::native::orb_static(p,x,y,7.5,if selected{theme.accent}else{color});
         } else { p.icon(id.glyph(), icon, 15.0, color); }
         p.light_as(RectF { x: icon.x + 1.0, w: icon.w - 2.0, ..icon }, TAB_LIGHT_R);
         if selected {
