@@ -301,7 +301,7 @@ impl NativeAssistant{
     pub fn on_key(&mut self,k:VIRTUAL_KEY)->bool{
         self.active.is_none()&&self.input.keys.active()&&self.input.on_key(k)
     }
-    pub fn holds_open(&self)->bool{self.approval.is_some()||self.marking}
+    pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
     pub fn tick_ms(&self)->Option<u32>{Some(if self.active.is_some()||self.marking{33}else{150})}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
@@ -360,13 +360,15 @@ impl NativeAssistant{
         }
         let thinking=self.active.is_some()&&self.partial.is_empty()&&self.approval.is_none();
         if thinking{total+=32.0;}
+        let previous_max=self.scroll_max;
         self.scroll_max=(total-inner.h).max(0.0);
+        if self.approval.is_none()&&self.scroll>0.0{self.scroll+=(self.scroll_max-previous_max).max(0.0);}
         self.scroll=self.scroll.clamp(0.0,self.scroll_max);
         let offset=if self.approval.is_some(){self.scroll}else{self.scroll_max-self.scroll};
         // Native scrollbar uses absolute top offset, while chat scroll follows
         // the bottom by default.
         crate::ui::scroll::report(inner,offset,total,false);
-        self.desired_height=(total+154.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0}).max(250.0);
+        self.desired_height=(((total+154.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0})/24.0).ceil()*24.0).max(250.0);
         p.push_clip(inner);
         let mut y=inner.y-offset;
         for (user,action,role,blocks,w,h) in measured{
@@ -413,7 +415,7 @@ impl NativeAssistant{
             right-=29.0;
             icon_button(p,RectF{x:right,y:head.y+2.0,w:27.0,h:27.0},glyph,id,on,enabled,hits);
         };
-        icon(p,'\u{E713}',DISCONNECT,false,idle&&connected,hits);
+        icon(p,'\u{E8AC}',DISCONNECT,false,idle&&connected,hits);
         icon(p,'\u{E9D9}',USAGE_DETAILS,self.usage_details,true,hits);
         icon(p,'\u{E710}',NEW,false,idle,hits);
         if !connected{icon(p,'\u{E72C}',REFRESH,false,idle,hits);}

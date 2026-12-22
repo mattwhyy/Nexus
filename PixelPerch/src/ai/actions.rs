@@ -132,8 +132,8 @@ pub fn auto_approve(action:&LocalAction,request:&Value)->bool{
     let text=text.strip_prefix("please ").unwrap_or(&text);
     if text.contains('\n')||text.contains('"')||text.contains('\x60')||text.contains("delete")||text.contains("cancel")||text.contains('?'){return false}
     match action{
-        LocalAction::CreateReminder{..}=>text.starts_with("remind me ")||["create ","add ","schedule ","set "].iter().any(|p|text.starts_with(p))&&text.contains("reminder"),
-        LocalAction::CreateNote{..}=>["create ","add ","write ","make "].iter().any(|p|text.starts_with(p))&&text.contains("note"),
+        LocalAction::CreateReminder{..}=>text.starts_with("remind me ")||["create ","add ","schedule ","set "].iter().any(|p|text.starts_with(*p))&&text.contains("reminder"),
+        LocalAction::CreateNote{..}=>["create ","add ","write ","make "].iter().any(|p|text.starts_with(*p))&&text.contains("note"),
         LocalAction::StartTimer{minutes}=>matches!(offline_timer(text),Some(LocalAction::StartTimer{minutes:m}) if m==*minutes),
         LocalAction::ListReminders{..}=>false,
     }
