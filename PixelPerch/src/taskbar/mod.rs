@@ -826,8 +826,10 @@ impl Host {
         if self.bars[i].hiding.place() != Place::Out {
             return;
         }
+        let started=std::time::Instant::now();
         let scene = self.scene(i);
         self.bars[i].draw(&self.dev, &self.text, &self.theme, scene);
+        crate::diagnostics::draw(true,started.elapsed());
         if self.main_bar() == Some(i) {
             self.publish_tray_rects_for(Some(i));
         }

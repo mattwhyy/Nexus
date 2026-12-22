@@ -148,6 +148,7 @@ struct Found {
 thread_local! {
     /// Some while the pages are being built to list their settings (see [`collect`]).
     static COLLECT: std::cell::RefCell<Option<Vec<Found>>> = const { std::cell::RefCell::new(None) };
+    static SEARCH_INDEX: std::cell::RefCell<Option<(std::time::Instant,Vec<Found>)>> = const { std::cell::RefCell::new(None) };
     static COLLECT_AT: std::cell::Cell<(Sub, Option<&'static str>)> = const { std::cell::Cell::new((Sub::GeneralLanguage, None)) };
 }
 
@@ -1495,7 +1496,20 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
             }
         }
     } else {
-        let found = matching(collect(p, &s, cx), &query);
+        let all=SEARCH_INDEX.with(|cache|{
+            if let Some((at,rows))=cache.borrow().as_ref(){
+                if at.elapsed()<std::time::Duration::from_secs(3){return rows.clone();}
+            }
+            let rows=collect(p,&s,cx);
+            *cache.borrow_mut()=Some((std::time::Instant::now(),rows.clone()));
+            rows
+        });
+        let mut found = matching(all, &query);
+        let needle=rf_core::entry::fold_case(query.trim());
+        found.sort_by_key(|row|{
+            let title=rf_core::entry::fold_case(&row.title);
+            if title==needle{0}else if title.starts_with(&needle){1}else if title.contains(&needle){2}else{3}
+        });
         let mut rows: Vec<AnyElement> = Vec::new();
         if found.is_empty() {
             rows.push(div().py_4().text_sm().text_color(p.text_secondary).child(t!("Eşleşen ayar yok")).into_any_element());

@@ -13,6 +13,7 @@ mod notes;
 mod notifications;
 mod config;
 mod events;
+mod diagnostics;
 mod kept;
 mod layout;
 mod log;
@@ -31,6 +32,12 @@ pub mod nexus_settings {
     /// Called only on the explicit original-Windows search button.
     pub fn open_windows_search() {
         crate::controls::system::send_keys(&[crate::controls::system::VK_LWIN, b'S' as u16]);
+    }
+    pub fn performance_summary()->String{crate::diagnostics::summary()}
+    pub fn open_performance_log()->std::result::Result<(),String>{
+        let path=crate::diagnostics::path();
+        if !path.is_file(){return Err("Performance sample is not ready yet".into())}
+        std::process::Command::new("notepad.exe").arg(path).spawn().map(|_|()).map_err(|e|e.to_string())
     }
     pub fn taskbar_autohide(cfg: &Config) -> bool {
         cfg.taskbar.hiding() != crate::config::BarHide::Off

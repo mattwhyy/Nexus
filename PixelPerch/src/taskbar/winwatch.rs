@@ -141,7 +141,7 @@ pub fn describe(hwnd: HWND) -> Option<TaskWindow> {
 // Only migrate our own captions; arbitrary user file names stay intact.
 fn nexus_caption(title:&str)->String{
     [" - rustyfiles"," — rustyfiles"," - PixelPerch"," — PixelPerch"].iter()
-        .find_map(|suffix|title.strip_suffix(suffix).map(|name|format!("{name} - File Explorer")))
+        .find_map(|suffix|title.strip_suffix(*suffix).map(|name|format!("{name} - File Explorer")))
         .unwrap_or_else(||match title.to_ascii_lowercase().as_str(){
             "rustyfiles"=>"File Explorer".into(),"pixelperch"=>"Nexus".into(),_=>title.into()
         })

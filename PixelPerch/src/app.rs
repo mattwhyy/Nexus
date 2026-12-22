@@ -1102,6 +1102,7 @@ impl App {
 
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
+        let started=std::time::Instant::now();
         if self.size == SizeClass::Expanded {
             let target = island_rect(self.island_area(), self.monitor.scale, &self.effective_island(self.size), self.size);
             if target != self.target_rect {
@@ -1201,6 +1202,7 @@ impl App {
         self.apply_hover();
         self.sync_scrollbar(seen, false);
         self.update_tick();
+        crate::diagnostics::draw(false,started.elapsed());
     }
 
     /// Moves the scrollbar to the tab's thumb. It shows when the tab has been
@@ -1935,6 +1937,7 @@ impl App {
     /// Cursor poll: hover dwell opens the island; follows the cursor across
     /// monitors while closed; collapses if the cursor left without a leave event.
     fn on_poll(&mut self) {
+        crate::diagnostics::sample();
         let mut pt = POINT::default();
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
             return;

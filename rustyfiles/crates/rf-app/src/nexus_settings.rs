@@ -147,7 +147,12 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     let Some(page) = pages.get(index as usize) else { return out };
     let icon = crate::settings_nav::info(crate::settings_nav::Sub::NexusShell(index)).icon;
     let mut advanced = false;
-    if index == 0 {
+    if index==0 {
+        let diagnostic=native::performance_summary();
+        out.push(card(p,L::Activity,"Performance diagnostics",Some(&diagnostic),
+            button("nexus-performance-log",p,"Open log",|_,cx|{
+                report(native::open_performance_log(),cx);
+            })));
         out.push(card(p, L::Download, "Nexus updates",
             Some("Download a prebuilt update when available. Local compilation is optional. Your settings are retained."),
             button("nexus-update-now", p, "Update now", |_, cx| {
