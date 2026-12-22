@@ -223,6 +223,7 @@ pub struct App {
     caps_registered: bool,
     hotkeys: Hotkeys,
     nexus_shortcuts: Option<crate::window::keyhook::KeyHook>,
+    desktop_menu: Option<crate::window::desktop_menu::DesktopHook>,
     refused: Refused,
     preview: Option<Preview>,
     picker: Option<Picker>,
@@ -530,6 +531,7 @@ impl App {
             caps_registered: false,
             hotkeys: Hotkeys::default(),
             nexus_shortcuts: None,
+            desktop_menu: None,
             refused: Refused::default(),
             preview: None,
             picker: None,
@@ -640,6 +642,13 @@ impl App {
                 .inspect_err(|e| log::debug(&format!("Nexus keyboard shortcuts: {e}"))).ok();
         } else if !wanted {
             self.nexus_shortcuts = None;
+        }
+        let desktop = cfg!(feature = "nexus") && self.cfg.current.general.nexus_desktop_menu && taskbar::enabled();
+        if desktop && self.desktop_menu.is_none() {
+            self.desktop_menu = crate::window::desktop_menu::DesktopHook::start(hwnd)
+                .inspect_err(|e| log::debug(&format!("Nexus desktop menu: {e}"))).ok();
+        } else if !desktop {
+            self.desktop_menu = None;
         }
         let mut refused = Vec::new();
         for job in JOBS {
@@ -2302,6 +2311,14 @@ impl App {
             WM_TIMER if wparam.0 == TIMER_PREVIEW => {
                 if let Some(p) = &mut self.preview {
                     p.on_timer();
+                }
+                Some(LRESULT(0))
+            }
+            crate::events::WM_APP_NEXUS_DESKTOP_MENU if cfg!(feature = "nexus") => {
+                let (x, y) = crate::window::desktop_menu::unpack(lparam);
+                let view = HWND(wparam.0 as *mut _);
+                if self.desktop_menu.is_none() || !taskbar::show_desktop_menu(view, x, y) {
+                    crate::window::desktop_menu::native_menu(view, x, y);
                 }
                 Some(LRESULT(0))
             }
