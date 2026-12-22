@@ -154,7 +154,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                 report(native::open_performance_log(),cx);
             })));
         out.push(card(p, L::Download, "Nexus updates",
-            Some("Download a prebuilt update when available. Local compilation is optional. Your settings are retained."),
+            Some("Download and verify the newest published build, close Nexus safely, install and restart automatically. Settings are retained."),
             button("nexus-update-now", p, "Update now", |_, cx| {
                 let result = (|| -> Result<(), String> {
                     let exe = std::env::current_exe().map_err(|e| e.to_string())?;

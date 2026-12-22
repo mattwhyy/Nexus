@@ -12,6 +12,9 @@ $backup = Join-Path $root 'dist\.nexus-update-backup'
 $lock = $null
 $failed = $false
 $startAfter = $false
+$started = $false
+$changed = @()
+. (Join-Path $PSScriptRoot 'desktop-update-core.ps1')
 
 function Invoke-NexusGit([string[]]$Arguments) {
     $out = & git.exe -C $root @Arguments
@@ -133,7 +136,6 @@ try {
     # build; git itself refuses a merge that would overwrite it.
     $changes = @(Invoke-NexusGit @('status','--porcelain','--untracked-files=no') | Where-Object { $_ -notmatch '^ M rustyfiles/Cargo\.lock$' })
     if ($changes.Count -gt 0) { throw 'Local tracked source changes exist. Commit or stash them manually before updating.' }
-    if (-not $Interactive -and -not $Auto) { $startAfter = $true }
     Write-Host 'Checking for Nexus updates...'
     Invoke-NexusGit @('fetch','--no-tags','origin','nexus') | Out-Host
     $remote = Invoke-NexusGit @('rev-parse','FETCH_HEAD')
@@ -144,7 +146,6 @@ try {
     $installed = if (Test-Path -LiteralPath $revisionFile) { (Get-Content -LiteralPath $revisionFile -Raw).Trim() } else { '' }
     if ($installed -eq $remote) {
         Write-Host 'Nexus is up to date.'
-        if (-not $Interactive) { $startAfter = $true }
         return
     }
 
@@ -201,13 +202,9 @@ try {
         }
     }
     if (-not $prebuilt) {
-        if ($Auto) {
-            Write-Host 'No prebuilt release available for this revision. Skipping compilation at startup.'
+        if (-not $BuildFromSource) {
+            Write-Host 'No compatible published Nexus update yet. The current version will remain installed.'
             return
-        }
-        if ($Interactive -and -not $BuildFromSource) {
-            Write-Host 'No prebuilt release available for this commit yet.'
-            if ((Read-Host 'Build locally instead? [y/N]') -notmatch '^(y|yes)$') { return }
         }
         if ($local -ne $remote) { Invoke-NexusGit @('merge','--ff-only',$remote) | Out-Host }
         $target = $remote
@@ -226,45 +223,23 @@ try {
     $startAfter = $true
     Close-Nexus
     Assert-Stopped
-    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
-    New-Item -ItemType Directory -Path $backup | Out-Null
-
-    # Only update program files, never data. Keep the prior executable and
-    # sidecar files as a rollback if installation itself fails.
-    $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
-        $relative = $_.FullName.Substring($stage.Length + 1)
-        $relative -notmatch '^data\\' -and $relative -ne 'build-revision.txt'
-    })
-    $files += @(Get-Item -LiteralPath (Join-Path $stage 'build-revision.txt'))
-    $changed = New-Object 'System.Collections.Generic.List[string]'
+    # Use the same transaction as the Cloudtap local installer.
+    $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
+        $_.FullName.Substring($stage.Length + 1)
+    } | Where-Object { $_ -notmatch '^data[\\/]' -and $_ -ne 'build-revision.txt' })
+    $files += 'build-revision.txt'
+    $changed = @(Install-ProgramFiles $stage $bundle $backup $files)
     try {
-        foreach ($file in $files) {
-            $relative = $file.FullName.Substring($stage.Length + 1)
-            $dest = Join-Path $bundle $relative
-            $old = Join-Path $backup $relative
-            New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
-            if (Test-Path -LiteralPath $dest) {
-                New-Item -ItemType Directory -Path (Split-Path -Parent $old) -Force | Out-Null
-                Copy-Item -LiteralPath $dest -Destination $old
-            }
-            $changed.Add($relative)
-            if ($relative -eq 'Nexus.exe') {
-                # Atomic replace of the executable on the same volume.
-                [IO.File]::Replace($file.FullName, $dest, ($old + '.replace'))
-            } else {
-                Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
-            }
-        }
+        $null = Start-VerifiedProgram $exe @('--nexus-skip-update')
+        $started = $true
     } catch {
-        foreach ($relative in $changed) {
-            $dest = Join-Path $bundle $relative
-            $old = Join-Path $backup $relative
-            if (Test-Path -LiteralPath $old) { Copy-Item -LiteralPath $old -Destination $dest -Force -ErrorAction Continue }
-            else { Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue }
+        if (@(Running-Nexus).Count -eq 0) {
+            Restore-ProgramFiles $bundle $backup $changed
+            $changed = @()
         }
         throw
     }
-    Write-Host 'Nexus updated. Previous program files retained in dist\.nexus-update-backup.'
+    Write-Host 'Nexus updated and restarted. Previous program files retained for recovery.'
 } catch {
     $failed = $true
     $message = $_.Exception.Message
@@ -274,10 +249,9 @@ try {
         Add-Content -LiteralPath (Join-Path $data 'update-log.txt') -Value "$(Get-Date -Format o) $details" -ErrorAction SilentlyContinue
         Write-Host "Diagnostic log: $(Join-Path $data 'update-log.txt')"
     }
-    if ($Interactive) { [void](Read-Host 'Press Enter to close') }
 } finally {
     if ($lock) { $lock.Dispose() }
-    if ($startAfter -and (Test-Path -LiteralPath $exe)) {
+    if ($startAfter -and -not $started -and (Test-Path -LiteralPath $exe) -and @(Running-Nexus).Count -eq 0) {
         Start-Process -FilePath $exe -ArgumentList '--nexus-skip-update'
     }
 }

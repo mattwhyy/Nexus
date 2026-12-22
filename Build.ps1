@@ -87,6 +87,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\package\content\Asse
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Nexus-Identity.ps1') -Destination (Join-Path $bundle 'Nexus-Identity.ps1') -Force
 & (Join-Path $bundle 'Nexus-Identity.ps1') -EmbedOnly
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update.ps1') -Destination (Join-Path $bundle 'Update.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-core.ps1') -Destination $bundle -Force
 # Only public assistant setup sources, never local runtime data or credentials.
 $assistant = Join-Path $bundle 'assistant'
 New-Item -ItemType Directory -Force -Path (Join-Path $assistant 'runtime') | Out-Null
