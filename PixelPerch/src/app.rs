@@ -37,7 +37,7 @@ use crate::popups::volume_keys::{self, VolumeKeys};
 use crate::setup::identity::Outcome;
 use crate::popups::{self as popup, PopupKind, PopupQueue};
 use crate::preview::{Preview, Signal};
-use crate::presence::{HoverDwell, Presence, catch_zone, hover_zone, presence, rest_size, unseen};
+use crate::presence::{HoverDwell, Presence, catch_zone, hover_zone, presence, unseen};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
 use crate::search::panel::SearchAction;
@@ -910,7 +910,7 @@ impl App {
     /// The size the island takes while closed.
     fn rest_size(&self) -> SizeClass {
         let island = &self.cfg.current.island;
-        rest_size(self.presence, self.is_live(), island.idle, island.music_line, island.music_title)
+        crate::presence::rest_size_with_clock(self.presence, self.is_live(), island)
     }
 
     /// Whether music started or ended while closed, for another size, or to
@@ -1048,7 +1048,7 @@ impl App {
         let glow = slim_glow(live.as_ref().map(|l| l.color), self.cfg.current.music.tint);
         // Without a picture there is no colour of its own to take.
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
-        let clock_on = self.cfg.current.music.clock;
+        let clock_on = self.cfg.current.music.clock || self.cfg.current.island.always_clock;
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let mut shapes = Vec::new();
@@ -1208,7 +1208,7 @@ impl App {
     fn shows_clock(&self) -> bool {
         let live = self.panels.iter().any(|p| p.live().is_some());
         self.size == SizeClass::Idle
-            || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && live_middle(self.size, self.cfg.current.music.clock) == LiveMiddle::Clock)
+            || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && live_middle(self.size, self.cfg.current.music.clock || self.cfg.current.island.always_clock) == LiveMiddle::Clock)
     }
 
     /// Use the panel rate again as soon as the tab marker settles.

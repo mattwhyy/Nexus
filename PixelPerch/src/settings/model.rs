@@ -166,6 +166,7 @@ pub fn pages() -> Vec<Page> {
                     },
                 ).apart(),
                 row(k!("Hide in fullscreen"), k!("Games and videos get the whole screen"), toggle("island", "hide_in_fullscreen", |c| c.island.hide_in_fullscreen)),
+                row("Always show clock", "Keep the time visible while idle, playing music or over maximised windows. Notifications and fullscreen hiding still take priority.", toggle("island", "always_clock", |c| c.island.always_clock)),
                 row(
                     k!("Over maximised windows"),
                     k!("Shrink to a thin line so it never covers tabs"),
