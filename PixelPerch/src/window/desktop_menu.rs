@@ -7,9 +7,9 @@ use std::time::Duration;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_ListControlTypeId};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_F5};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetClassNameW, GetParent, GetShellWindow, GetWindowThreadProcessId, WindowFromPoint, PostMessageW, HC_ACTION, MSLLHOOKSTRUCT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU, WM_KEYDOWN, WM_KEYUP};
+use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetClassNameW, GetParent, GetShellWindow, GetWindowThreadProcessId, WindowFromPoint, PostMessageW, HC_ACTION, MSLLHOOKSTRUCT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU};
 use super::keyhook::KeyHook;
 use crate::events::WM_APP_NEXUS_DESKTOP_MENU;
 
@@ -103,11 +103,96 @@ pub fn native_menu(view: HWND, x: i32, y: i32) {
         unsafe { let _ = PostMessageW(Some(view), WM_CONTEXTMENU, WPARAM(view.0 as usize), pack(x, y)); }
     }
 }
-pub fn refresh(view: HWND) {
-    if desktop_view(view) {
-        unsafe {
-            let _ = PostMessageW(Some(view), WM_KEYDOWN, WPARAM(VK_F5.0 as usize), LPARAM(1));
-            let _ = PostMessageW(Some(view), WM_KEYUP, WPARAM(VK_F5.0 as usize), LPARAM(0xC0000001u32 as isize));
+/// Commands operate on Explorer's real desktop shell view, not simulated
+/// keypresses, registry values or an ordinary folder window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Refresh,
+    IconSize(i32),
+    ToggleArrange,
+    ToggleGrid,
+    SortName,
+    SortSize,
+    SortType,
+    SortDate,
+    Paste,
+}
+
+pub fn run_command(command: Command) {
+    std::thread::spawn(move || {
+        use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+        if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() { return; }
+        let result = shell_command(command);
+        unsafe { CoUninitialize() };
+        if let Err(e) = result { crate::log::debug(&format!("desktop {command:?}: {e}")); }
+    });
+}
+
+fn shell_command(command: Command) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::{CLSCTX_ALL, IServiceProvider};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Shell::{
+        IShellWindows, ShellWindows, SWC_DESKTOP, SWFO_NEEDDISPATCH, IShellBrowser,
+        SID_STopLevelBrowser, IFolderView2, FVM_ICON, FWF_AUTOARRANGE, FWF_SNAPTOGRID,
+        SORTCOLUMN, SORT_ASCENDING, IContextMenu, SVGIO_BACKGROUND, CMF_NORMAL,
+        CMINVOKECOMMANDINFO,
+    };
+    use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
+    use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu, SW_SHOWNORMAL};
+    use windows::core::{Interface, w, s};
+    unsafe {
+        // The same documented desktop-only lookup used by rf-win's desktop
+        // icon importer; it never targets an open Explorer folder.
+        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+        let mut hwnd = 0i32;
+        let dispatch = windows.FindWindowSW(&VARIANT::from(0i32), &VARIANT::default(), SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
+        let sp: IServiceProvider = dispatch.cast()?;
+        let browser: IShellBrowser = sp.QueryService(&SID_STopLevelBrowser)?;
+        let view = browser.QueryActiveShellView()?;
+        match command {
+            Command::Refresh => view.Refresh(),
+            Command::Paste => {
+                // Explorer interprets its own clipboard data, including
+                // copy versus move, shell items and conflict dialogs.
+                let menu: IContextMenu = view.GetItemObject(SVGIO_BACKGROUND)?;
+                let popup = CreatePopupMenu()?;
+                let result = (|| {
+                    menu.QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL)?;
+                    let info = CMINVOKECOMMANDINFO {
+                        cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+                        hwnd: view.GetWindow()?,
+                        lpVerb: s!("paste"),
+                        nShow: SW_SHOWNORMAL.0,
+                        ..Default::default()
+                    };
+                    menu.InvokeCommand(&info)
+                })();
+                let _ = DestroyMenu(popup);
+                result
+            }
+            _ => {
+                let fv: IFolderView2 = view.cast()?;
+                match command {
+                    Command::IconSize(size) => fv.SetViewModeAndIconSize(FVM_ICON, size),
+                    Command::ToggleArrange | Command::ToggleGrid => {
+                        let mask = if command == Command::ToggleArrange { FWF_AUTOARRANGE.0 as u32 } else { FWF_SNAPTOGRID.0 as u32 };
+                        let flags = fv.GetCurrentFolderFlags()?;
+                        fv.SetCurrentFolderFlags(mask, (flags ^ mask) & mask)
+                    }
+                    _ => {
+                        let property = match command {
+                            Command::SortName => w!("System.ItemNameDisplay"),
+                            Command::SortSize => w!("System.Size"),
+                            Command::SortType => w!("System.ItemTypeText"),
+                            _ => w!("System.DateModified"),
+                        };
+                        let mut sort = SORTCOLUMN::default();
+                        PSGetPropertyKeyFromName(property, &mut sort.propkey)?;
+                        sort.direction = SORT_ASCENDING;
+                        fv.SetSortColumns(&[sort])
+                    }
+                }
+            }
         }
     }
 }
