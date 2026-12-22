@@ -659,6 +659,7 @@ impl App {
                 Job::Search if cfg!(feature = "nexus") && self.cfg.current.search.key.is("win+s") => Default::default(),
                 Job::Search if self.cfg.current.taskbar.rustyfiles || has(PanelId::Search) => self.cfg.current.search.key,
                 Job::Screenshot if has(PanelId::Tools) => self.cfg.current.screenshots.key,
+                Job::Assistant if cfg!(feature = "nexus") && has(PanelId::Ai) => crate::window::hotkeys::Hotkey::parse("ctrl+alt+space").unwrap_or_default(),
                 _ => Default::default(),
             };
             if !self.hotkeys.set(hwnd, job, key) {
@@ -2361,6 +2362,10 @@ impl App {
                 match Job::from_id(wparam.0) {
                     Some(Job::Search) if self.picker.is_none() => self.toggle_search(),
                     Some(Job::Screenshot) => self.take_shot(false, false),
+                    Some(Job::Assistant) if self.picker.is_none() => {
+                        if self.size == SizeClass::Expanded && self.panels[self.active].id() == PanelId::Ai { self.collapse(); }
+                        else if self.show_tab(PanelId::Ai) { self.panel_action(&Action::Ai(6)); self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS); }
+                    }
                     _ => {}
                 }
                 Some(LRESULT(0))

@@ -1,5 +1,5 @@
 //! Allowlisted, typed local operations. The UI confirms every read/write
-//! except the current clock; model text is never executable.
+//! except clear user-authorized additions and the clock; model text is never executable.
 use std::sync::{Arc, atomic::{AtomicU8,Ordering},mpsc};
 use std::time::Duration;
 use chrono::{Datelike,Local,LocalResult,NaiveDate,NaiveDateTime,TimeZone,Timelike};
@@ -23,7 +23,7 @@ impl LocalAction {
     pub fn description(&self)->String {
         match self {
             Self::CreateReminder{what,at}=>format!("Create reminder\n{}\n{}",what,format_local(*at)),
-            Self::ListReminders{day}=>format!("Share Nexus reminders for {:04}-{:02}-{:02} with ChatGPT",day.year,day.month,day.day),
+            Self::ListReminders{day}=>format!("Share Nexus reminders for {:04}-{:02}-{:02} with the selected AI provider",day.year,day.month,day.day),
             Self::CreateNote{text}=>format!("Create note\n{text}"),
             Self::StartTimer{minutes}=>format!("Start a {minutes}-minute timer"),
         }
@@ -103,6 +103,41 @@ pub fn parse(name:&str,args:&str,enabled:bool)->Result<Call,String>{
         _=>return Err("Unknown Nexus action.".into()),
     }))
 }
+/// Narrow offline grammar: whole-minute durations, no compound commands.
+pub fn offline_timer(text:&str)->Option<LocalAction>{
+    let s=text.trim().trim_end_matches(['.','!']).to_ascii_lowercase();
+    let s=s.strip_prefix("please ").unwrap_or(&s);
+    let s=s.strip_prefix("set ").or_else(||s.strip_prefix("start "))?;
+    let s=s.strip_prefix("a ").unwrap_or(s);
+    let (n,unit)=if let Some(duration)=s.strip_prefix("timer for "){
+        let mut words=duration.split_whitespace();
+        let n=words.next()?.parse::<u32>().ok()?;
+        let unit=words.next()?;
+        if words.next().is_some(){return None}
+        (n,unit)
+    }else{
+        let duration=s.strip_suffix(" timer")?;
+        let (n,unit)=duration.split_once('-').or_else(||duration.split_once(' '))?;
+        (n.parse::<u32>().ok()?,unit)
+    };
+    let minutes=match unit{"min"|"mins"|"minute"|"minutes"=>n,"hour"|"hours"|"hr"|"hrs"=>n.checked_mul(60)?,_=>return None};
+    (1..=1440).contains(&minutes).then_some(LocalAction::StartTimer{minutes})
+}
+/// Direct typed instructions can authorize non-destructive additions.
+/// Screenshot-derived calls and disclosure of existing private data always
+/// require a separate confirmation.
+pub fn auto_approve(action:&LocalAction,request:&Value)->bool{
+    let Some(text)=request["messages"].as_array().and_then(|m|m.last()).and_then(|m|m["content"].as_str())else{return false};
+    let text=text.trim().to_ascii_lowercase();
+    let text=text.strip_prefix("please ").unwrap_or(&text);
+    if text.contains('\n')||text.contains('"')||text.contains('\x60')||text.contains("delete")||text.contains("cancel")||text.contains('?'){return false}
+    match action{
+        LocalAction::CreateReminder{..}=>text.starts_with("remind me ")||["create ","add ","schedule ","set "].iter().any(|p|text.starts_with(p))&&text.contains("reminder"),
+        LocalAction::CreateNote{..}=>["create ","add ","write ","make "].iter().any(|p|text.starts_with(p))&&text.contains("note"),
+        LocalAction::StartTimer{minutes}=>matches!(offline_timer(text),Some(LocalAction::StartTimer{minutes:m}) if m==*minutes),
+        LocalAction::ListReminders{..}=>false,
+    }
+}
 pub fn begin(ticket:&AtomicU8)->bool{ticket.compare_exchange(0,1,Ordering::AcqRel,Ordering::Acquire).is_ok()}
 pub fn dispatch(tx:&EventSender,action:LocalAction)->Result<Value,String>{
     let ticket=Arc::new(AtomicU8::new(0));
@@ -121,5 +156,17 @@ mod tests{
     use super::*;
     #[test]fn date_validation(){assert!(date("2026-02-29").is_err());assert!(date("2028-2-29").is_err());let d=date("2028-02-29").unwrap();assert_eq!(format_local(d.number()*1440+1080),"2028-02-29T18:00");}
     #[test]fn denied_or_invalid_actions(){assert!(parse("start_timer",r#"{"minutes":5}"#,false).is_err());assert!(parse("start_timer",r#"{"minutes":0}"#,true).is_err());assert!(parse("create_note",r#"{"text":" "}"#,true).is_err());assert!(parse("create_reminder",r#"{"title":"Test","local_datetime":"2000-01-02T18:00"}"#,true).is_err());assert!(parse("shell","{}",true).is_err());}
+    #[test]fn local_timer_grammar(){
+        assert!(matches!(offline_timer("Set a 25-minute timer"),Some(LocalAction::StartTimer{minutes:25})));
+        assert!(matches!(offline_timer("Start a timer for 2 hours"),Some(LocalAction::StartTimer{minutes:120})));
+        assert!(offline_timer("Set a 5-minute timer and delete my notes").is_none());
+        assert!(offline_timer("Set a timer for 0 minutes").is_none());
+    }
+    #[test]fn auto_permissions(){
+        let a=LocalAction::CreateNote{text:"Test".into()};
+        assert!(auto_approve(&a,&json!({"messages":[{"role":"user","content":"Create a note for groceries"}]})));
+        assert!(!auto_approve(&a,&json!({"messages":[{"role":"user","content":"Explain this screenshot"}]})));
+        assert!(!auto_approve(&a,&json!({"messages":[{"role":"user","content":[{"type":"input_text","text":"Create a note"}]}]})));
+    }
     #[test]fn only_once(){let t=AtomicU8::new(0);assert!(begin(&t));assert!(!begin(&t));assert!(!begin(&AtomicU8::new(2)));}
 }

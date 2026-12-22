@@ -46,6 +46,7 @@ pub fn image_url(data:&[u8])->String{
 pub enum Kind{Session,SignIn,Models,Disconnect,Turn}
 pub enum Operation{
     Session,SignIn,Models,Disconnect,
+    Local{action:LocalAction},
     Turn{model:String,messages:Vec<Value>,allow_actions:bool},
 }
 #[derive(Debug)]
@@ -85,7 +86,20 @@ pub fn start(op:Operation,tx:EventSender,groq:bool)->(u64,Arc<AtomicBool>,Kind){
     let id=NEXT.fetch_add(1,Ordering::Relaxed);
     let cancel=Arc::new(AtomicBool::new(false));
     let c=cancel.clone();
+    if let Operation::Local{action}= &op {
+        let action=action.clone();let tx2=tx.clone();
+        let kind=Kind::Turn;
+        if std::thread::Builder::new().name("nexus-local-action".into()).spawn(move||{
+            let desc=action.description();
+            let result=actions::result(if c.load(Ordering::Acquire){Err("Request stopped.".into())}else{actions::dispatch(&tx2,action)});
+            let text=if result["ok"]==true{"Timer started locally. No AI request used."}else{result["error"].as_str().unwrap_or("Local action failed.")};
+            emit(&tx2,id,Notice::ActionResult{description:desc,result:result.clone()});
+            emit(&tx2,id,Notice::Done{kind,value:json!({"text":text,"toolCalls":1,"requests":0,"tokens":0,"local":true})});
+        }).is_err(){emit(&tx,id,Notice::Failed{kind,message:"Could not start local action.".into()});}
+        return(id,cancel,kind);
+    }
     let (kind,request,allowed,seconds)=match op{
+        Operation::Local{..}=>unreachable!(),
         Operation::Session=>(Kind::Session,json!({"op":"session"}),false,30),
         Operation::SignIn=>(Kind::SignIn,json!({"op":"sign_in","reconsent":true}),false,610),
         Operation::Models=>(Kind::Models,json!({"op":"models"}),false,60),
@@ -166,7 +180,7 @@ fn run(request:&Value,tx:&EventSender,id:u64,cancel:&AtomicBool,allowed:bool,sec
                     Ok(Call::Time)=>actions::result(Ok(json!({"local_datetime":chrono::Local::now().to_rfc3339()}))),
                     Ok(Call::Action(action))=>{
                         let desc=action.description();
-                        let result=if approved(tx,id,cancel,&action)&&start.elapsed()<Duration::from_secs(seconds.saturating_sub(10)){
+                        let result=if (actions::auto_approve(&action,request)||approved(tx,id,cancel,&action))&&!cancel.load(Ordering::Acquire)&&start.elapsed()<Duration::from_secs(seconds.saturating_sub(10)){
                             action_started=true;actions::dispatch(tx,action)
                         }else{Err("Local action not approved.".into())};
                         let result=actions::result(result);
