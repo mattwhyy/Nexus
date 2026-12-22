@@ -91,6 +91,7 @@ const TIMER_KEYS: usize = 10;
 const TIMER_AREA: usize = 13;
 /// Windows has changed its colours: a look at the accent once they have settled.
 const TIMER_ACCENT: usize = 15;
+const TIMER_REST_CONTENT: usize = 16;
 const ACCENT_WAIT_MS: u32 = 300;
 /// A turn of the wheel is spread over frames, a frame every this long (ms).
 /// The timer runs only while a turn is still being given out.
@@ -983,6 +984,7 @@ impl App {
     /// the island springs to its new size and place inside it. The window
     /// moves only for another monitor or island settings.
     pub fn place(&mut self, size: SizeClass, animate: bool) -> Result<()> {
+        unsafe { let _ = KillTimer(Some(self.hwnd()), TIMER_REST_CONTENT); }
         let effective = self.effective_island(size);
         let island = &effective;
         let scale = self.monitor.scale;
@@ -1006,6 +1008,9 @@ impl App {
         self.area = area;
         self.keep_room();
         self.update_volume_keys();
+        if animate && !moved && size != SizeClass::Expanded && !size.is_popup() {
+            unsafe { SetTimer(Some(self.hwnd()), TIMER_REST_CONTENT, FADE_OUT_MS as u32, None); }
+        }
         Ok(())
     }
 
@@ -1053,6 +1058,7 @@ impl App {
 
     /// A shape animation finished: fade the closed island's content back in.
     fn finish_shrink(&mut self) {
+        unsafe { let _ = KillTimer(Some(self.hwnd()), TIMER_REST_CONTENT); }
         if let Err(e) = self.visual.settle_content() {
             log::debug(&format!("content settle failed: {e}"));
         }
@@ -2250,6 +2256,16 @@ impl App {
                 }
                 self.follow_work_area();
                 None
+            }
+            WM_TIMER if wparam.0 == TIMER_REST_CONTENT => {
+                unsafe { let _ = KillTimer(Some(self.hwnd()), TIMER_REST_CONTENT); }
+                if self.size != SizeClass::Expanded && !self.size.is_popup() {
+                    let _ = self.visual.settle_content();
+                    self.redraw();
+                    let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
+                    self.update_bars();
+                }
+                Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_IDLE => {
                 // The next minute (redrawing sets the timer again).

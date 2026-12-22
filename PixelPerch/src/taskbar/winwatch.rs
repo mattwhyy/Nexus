@@ -125,8 +125,10 @@ pub fn describe(hwnd: HWND) -> Option<TaskWindow> {
         && std::env::current_exe().is_ok_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&exe));
     let explorer = ours && unsafe { !GetPropW(hwnd, w!("Nexus.ExplorerWindow")).is_invalid() };
     let settings = ours && unsafe { !GetPropW(hwnd, w!("Nexus.SettingsWindow")).is_invalid() };
+    let task_manager = ours && (unsafe { !GetPropW(hwnd, w!("Nexus.TaskManagerWindow")).is_invalid() } || title_of(hwnd) == "Nexus Task Manager");
     let aumid = if explorer { Some(super::pins::EXPLORER_ID.into()) }
         else if settings { Some("Nexus.Settings".into()) }
+        else if task_manager { Some("Nexus.TaskManager".into()) }
         else { aumid_of(hwnd).or_else(|| process_aumid(pid)) };
     Some(TaskWindow { hwnd: hwnd.0 as isize, title: title_of(hwnd), aumid, exe })
 }

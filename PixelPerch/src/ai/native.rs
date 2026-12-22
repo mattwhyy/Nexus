@@ -19,9 +19,7 @@ use crate::ui::textbox::TextBox;
 
 const SETUP:usize=0;
 const REFRESH:usize=1;
-const SIGN_IN:usize=2;
 const USAGE:usize=3;
-const MODEL:usize=4;
 const NEW:usize=5;
 const INPUT:usize=6;
 const SEND:usize=7;
@@ -31,7 +29,6 @@ const STOP:usize=10;
 const APPROVE:usize=11;
 const DENY:usize=12;
 const DISCONNECT:usize=14;
-const PROVIDER:usize=15;
 const COPY:usize=16;
 const EDIT:usize=17;
 const REGENERATE:usize=18;
@@ -112,9 +109,9 @@ impl NativeAssistant{
     fn refresh(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
         self.checked=true;
-        self.runtime_ready=if false {bridge::runtime().is_some()} else {bridge::groq_runtime().is_some()};
+        self.runtime_ready=bridge::groq_runtime().is_some();
         if !self.runtime_ready{
-            self.sharing=false;self.status=if false {"First-time setup: install Node.js 22.12+ if needed, then select Setup."}else{"Groq needs Node.js 22.12+. Install it and restart Nexus."}.into();
+            self.sharing=false;self.status="Groq needs Node.js 22.12+. Install it and restart Nexus.".into();
         }else{self.begin(Operation::Session,ctx)}
     }
     fn clear(&mut self){
@@ -122,11 +119,11 @@ impl NativeAssistant{
     }
     fn session(&mut self,value:&Value,ctx:&Ctx){
         self.sharing=value["sharing"].as_bool().unwrap_or(false)&&value["status"]=="connected";
-        self.account=value["identity"]["email"].as_str().or_else(||value["identity"]["name"].as_str()).unwrap_or("ChatGPT").to_string();
+        self.account=value["identity"]["email"].as_str().or_else(||value["identity"]["name"].as_str()).unwrap_or("Groq").to_string();
         self.models.clear();self.selected=None;
         if self.sharing{self.begin(Operation::Models,ctx)}
         else{
-            self.status=value["error"]["message"].as_str().unwrap_or("Sign in with ChatGPT and allow plan usage. No API key is needed.").to_string();
+            self.status=value["error"]["message"].as_str().unwrap_or("Connect a Groq Free-plan API key.").to_string();
         }
     }
     fn send(&mut self,ctx:&Ctx){
@@ -143,9 +140,8 @@ impl NativeAssistant{
         }
         if !self.sharing{return}
         let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
-        if text.len()>if false {32_000}else{4000} {self.status="Message too long.".into();return}
-        if false&&self.history.len()>=38{self.status="Conversation too long. Start a new chat.".into();return}
-        if true&&self.attachment.is_some()&&!model.starts_with("qwen/"){self.status="Select Qwen to send screenshots.".into();return}
+        if text.len()>4000 {self.status="Message too long.".into();return}
+        if self.attachment.is_some()&&!model.starts_with("qwen/"){self.status="Select Qwen to send screenshots.".into();return}
         if true&&self.history.len()>10{let drop=self.history.len()-10;self.history.drain(..drop);}
         let content=if let Some(a)=self.attachment.as_ref(){
             let png=match a.annotated_png(){Ok(p)=>p,Err(e)=>{self.status=e;return}};
@@ -198,11 +194,10 @@ impl NativeAssistant{
                             Kind::Models=>{
                                 self.models=value.as_array().into_iter().flatten().filter_map(|m|{
                                     let slug=m["slug"].as_str()?;let label=m["displayName"].as_str()?;
-                                    let identity=format!("{slug} {label}").to_ascii_lowercase();
                                     if slug!="qwen/qwen3.8-27b"{return None}
                                     Some(Model{slug:slug.into(),label:label.into()})
                                 }).collect();
-                                self.selected=if true&&!self.models.is_empty(){Some(0)}else{None};
+                                self.selected=if !self.models.is_empty(){Some(0)}else{None};
                                 self.status=if self.models.is_empty(){"Qwen is unavailable."}else{""}.into();
                             }
                             Kind::Turn=>{
@@ -217,7 +212,7 @@ impl NativeAssistant{
                                     }
                                 }else{self.history.pop();self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
                                 self.partial.clear();
-                                if true{
+                                {
                                     // Do not retain or resend a previously submitted image.
                                     for m in &mut self.history{
                                         if let Some(parts)=m["content"].as_array(){
@@ -227,7 +222,7 @@ impl NativeAssistant{
                                     }
                                     self.status.clear();
                                     if value["local"]!=true{self.last_usage=format!("{} tokens · {} requests · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));}
-                                }else{self.status="Ready · ChatGPT plan".into();}
+                                }
                                 self.scroll=0.0;
                             }
                         }
@@ -255,7 +250,7 @@ impl NativeAssistant{
         match id{
             SETUP if idle=>{self.status=match bridge::launch_setup(true){Ok(())=>"Finish setup in PowerShell, then click Refresh.".into(),Err(e)=>e}}
             REFRESH if idle=>self.refresh(ctx),
-            USAGE=>crate::controls::system::open(if false{"https://chatgpt.com/settings/usage"}else{"https://console.groq.com/settings/limits"}),
+            USAGE=>crate::controls::system::open("https://console.groq.com/settings/limits"),
             NEW if idle=>{self.clear();self.status="New chat · previous conversation cleared".into();self.input.keys.focus(ctx.hwnd)}
             COPY if !self.last_answer.is_empty()=>{let _=crate::clipboard::watch::write(ctx.hwnd,crate::clipboard::watch::Payload::Text(&self.last_answer));self.status="Copied response".into();}
             EDIT if idle&&!self.last_prompt.is_empty()=>{self.input.set(&self.last_prompt);self.input.keys.focus(ctx.hwnd);self.status="Edit and send as a new message".into();}
@@ -329,8 +324,6 @@ impl NativeAssistant{
         }else if self.transcript.is_empty()&&self.partial.is_empty(){
             let welcome=if self.sharing{
                 "Ask me anything. I can also create calendar reminders, notes and timers.\n\nTry **Set a 25-minute timer** — it runs locally with no API request.\n\nYour conversation stays here until you start a new chat."
-            }else if false{
-                "Connect ChatGPT using Setup and Sign in, or switch to Groq. Your plan allowance applies."
             }else{
                 "Connect a **free Groq key** to start chatting. Use Connect key, then Refresh. Local timer commands work without an AI account."
             };

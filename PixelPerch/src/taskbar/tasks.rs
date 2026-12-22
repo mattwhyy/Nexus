@@ -81,8 +81,9 @@ pub fn matches_pin(w: &TaskWindow, p: &PinKeys) -> bool {
     let by_id = matches!((p.aumid.as_deref(), w.aumid.as_deref()), (Some(a), Some(b)) if same(a, b));
     // Never let a generic Nexus.exe pin absorb its Explorer role (or vice
     // versa): the same binary also hosts Settings, menus and Task Manager.
-    if w.aumid.as_deref().is_some_and(super::pins::is_explorer_id)
-        || p.aumid.as_deref().is_some_and(super::pins::is_explorer_id) {
+    let nexus_role = |id:&str| super::pins::is_explorer_id(id) || id.eq_ignore_ascii_case("Nexus.Settings") || id.eq_ignore_ascii_case("Nexus.TaskManager");
+    if w.aumid.as_deref().is_some_and(nexus_role)
+        || p.aumid.as_deref().is_some_and(nexus_role) {
         return by_id;
     }
     // A browser's installed web app runs from the browser's program but is

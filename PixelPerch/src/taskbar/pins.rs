@@ -305,6 +305,9 @@ pub fn is_explorer_id(id: &str) -> bool {
 }
 
 pub fn keys_for(entry: &str) -> PinKeys {
+    if cfg!(feature = "nexus") && entry.eq_ignore_ascii_case("nexus:task-manager") {
+        return PinKeys { aumid: Some("Nexus.TaskManager".into()), exe: None };
+    }
     if cfg!(feature = "nexus") && entry.eq_ignore_ascii_case("nexus:settings") {
         return PinKeys { aumid: Some("Nexus.Settings".into()), exe: None };
     }
@@ -406,6 +409,9 @@ fn current_path(p: &str) -> String {
 
 /// Opens a pin (or a new window of an app). False when it couldn't.
 pub fn launch(entry: &str) -> bool {
+    if cfg!(feature = "nexus") && entry.eq_ignore_ascii_case("nexus:task-manager") {
+        return std::env::current_exe().ok().is_some_and(|p|std::process::Command::new(p).arg("--nexus-task-manager").spawn().is_ok());
+    }
     if is_explorer_pin(entry) { return crate::controls::rustyfiles::open(&[]); }
     if cfg!(feature = "nexus") && entry.eq_ignore_ascii_case("nexus:settings") {
         return crate::controls::rustyfiles::open(&["--settings=appearance/theme"]);

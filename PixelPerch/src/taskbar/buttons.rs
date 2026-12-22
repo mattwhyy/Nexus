@@ -262,6 +262,7 @@ fn uses_window_icon(program_has_icon: bool, named: bool, custom: bool) -> bool {
 fn window_launch(w: &TaskWindow) -> Option<String> {
     if w.aumid.as_deref().is_some_and(pins::is_explorer_id) { return Some(pins::EXPLORER_PIN.into()); }
     if cfg!(feature = "nexus") && w.aumid.as_deref() == Some("Nexus.Settings") { return Some("nexus:settings".into()); }
+    if cfg!(feature = "nexus") && w.aumid.as_deref() == Some("Nexus.TaskManager") { return Some("nexus:task-manager".into()); }
     match w.aumid.as_deref() {
         Some(id) if id.contains('!') || tasks::is_web_app(id) => Some(pins::entry_for_window(w)),
         _ if !w.exe.is_empty() => Some(w.exe.clone()),
@@ -468,6 +469,7 @@ impl Host {
     fn icon_sources(&self, g: &Group) -> Vec<String> {
         if pins::is_explorer_id(&g.key) { return vec![pins::EXPLORER_PIN.into()]; }
         if g.key.eq_ignore_ascii_case("Nexus.Settings") { return vec!["nexus:settings".into()]; }
+        if g.key.eq_ignore_ascii_case("Nexus.TaskManager") { return vec!["nexus:task-manager".into()]; }
         let own = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         match self.first_window(g) {
             Some(w) => {
@@ -496,6 +498,7 @@ impl Host {
     fn group_name(&self, g: &Group) -> String {
         if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
         if g.key.eq_ignore_ascii_case("Nexus.Settings") { return "Nexus Settings".into(); }
+        if g.key.eq_ignore_ascii_case("Nexus.TaskManager") { return "Nexus Task Manager".into(); }
         let shell = self
             .pin_entry(g)
             .into_iter()
@@ -514,6 +517,7 @@ impl Host {
     fn app_menu_name(&self, g: &Group) -> String {
         if pins::is_explorer_id(&g.key) { return "File Explorer".into(); }
         if g.key.eq_ignore_ascii_case("Nexus.Settings") { return "Nexus Settings".into(); }
+        if g.key.eq_ignore_ascii_case("Nexus.TaskManager") { return "Nexus Task Manager".into(); }
         let shell = self
             .pin_entry(g)
             .into_iter()
