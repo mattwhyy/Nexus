@@ -357,24 +357,33 @@ pub fn key_id(key: &str) -> u32 {
 }
 
 /// Looks `key` up in the active non-Turkish language (None when missing).
+/// Rebrand known UI strings only, not filenames, translation keys, or license files.
+fn nexus_brand(text: &'static str) -> &'static str {
+    static NEXUS: OnceLock<bool> = OnceLock::new();
+    let enabled = *NEXUS.get_or_init(|| std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("Nexus.exe"))).unwrap_or(false));
+    if !enabled || !(text.contains("rustyfiles") || text.contains("RustyFiles") || text.contains("HyperTask") || text.contains("PixelPerch")) { return text; }
+    static BRAND: LazyLock<parking_lot::Mutex<HashMap<&'static str, &'static str>>> = LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
+    *BRAND.lock().entry(text).or_insert_with(|| Box::leak(text.replace("rustyfiles", "Nexus File Explorer").replace("RustyFiles", "Nexus File Explorer").replace("HyperTask", "Nexus Task Manager").replace("PixelPerch", "Nexus").into_boxed_str()))
+}
+
 fn lookup(key: &str) -> Option<&'static str> {
-    match active() {
+    (match active() {
         Lang::Tr | Lang::System => None,
         Lang::En => EN.get(key).copied(),
         Lang::Other(i) => table(i).and_then(|t| t.get(&key_id(key)).copied()).or_else(|| EN.get(key).copied()),
-    }
+    }).map(nexus_brand)
 }
 
 /// Translates a Turkish literal. Missing entries fall back to English, then to the Turkish text.
 pub fn t(tr: &'static str) -> &'static str {
     if is_tr() {
-        return tr;
+        return nexus_brand(tr);
     }
     match lookup(tr) {
         Some(s) => s,
         None => {
             log::debug!("i18n: missing text for {tr:?}");
-            tr
+            nexus_brand(tr)
         }
     }
 }
@@ -384,7 +393,7 @@ pub fn t(tr: &'static str) -> &'static str {
 /// "Geri al" in Polish).
 pub fn t_tip(tr: &'static str) -> String {
     if is_tr() {
-        return tr.to_string();
+        return nexus_brand(tr).to_string();
     }
     if let Some(s) = lookup(tr) {
         return s.to_string();
@@ -398,11 +407,11 @@ pub fn t_tip(tr: &'static str) -> String {
 /// Inline pair for the rare Turkish word that needs two different English translations
 /// (e.g. "Açık" = "Light" theme vs "On" toggle). Other languages key it by the English text.
 pub fn tx(tr: &'static str, en: &'static str) -> &'static str {
-    match active() {
+    nexus_brand(match active() {
         Lang::Tr | Lang::System => tr,
         Lang::En => en,
         Lang::Other(i) => table(i).and_then(|t| t.get(&key_id(&format!("en:{en}"))).copied()).unwrap_or(en),
-    }
+    })
 }
 
 /// Translates a dynamic string that may be a known Turkish text (error messages from the

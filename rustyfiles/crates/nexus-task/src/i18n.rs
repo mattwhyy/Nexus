@@ -120,10 +120,15 @@ fn english(key: &'static str) -> &'static str {
 
 /// The text of `key` in the active language. Missing texts fall back to English, then to the key.
 pub fn tr(key: &'static str) -> &'static str {
-    match ACTIVE.get().and_then(|a| a.table.as_ref()) {
+    let text = match ACTIVE.get().and_then(|a| a.table.as_ref()) {
         Some(table) => table.get(&key_id(key)).copied().unwrap_or_else(|| english(key)),
         None => english(key),
-    }
+    };
+    // Preserve translation keys and locale ids; only rebrand the UI text.
+    if !text.contains("HyperTask") && !text.contains("hypertask") { return text; }
+    static BRAND: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let mut cache = BRAND.get_or_init(|| std::sync::Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    *cache.entry(text).or_insert_with(|| Box::leak(text.replace("HyperTask", "Nexus Task Manager").replace("hypertask", "Nexus Task Manager").into_boxed_str()))
 }
 
 /// Puts values into a text's `{name}` placeholders.

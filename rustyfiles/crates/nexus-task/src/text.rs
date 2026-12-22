@@ -263,7 +263,7 @@ pub fn expand_rail() -> &'static str {
 
 /// The add-on's own cost, shown so its frugality can be checked at a glance.
 pub fn own_usage(cpu: &str, memory: &str) -> String {
-    fill(t!("Nexus Task Manager: {cpu} CPU, {memory}"), &[("cpu", cpu), ("memory", memory)])
+    fill(t!("HyperTask: {cpu} CPU, {memory}"), &[("cpu", cpu), ("memory", memory)])
 }
 
 pub fn stale_data(secs: u64) -> String {
@@ -435,7 +435,7 @@ pub fn confirm_end_selected_trees(rows: usize, processes: usize) -> String {
         &[("rows", &rows.to_string()), ("n", &processes.to_string())],
     )
 }
-/// Appended to a batch's result when Windows' own processes (or Nexus Task Manager itself) were in it.
+/// Appended to a batch's result when Windows' own processes (or HyperTask itself) were in it.
 pub fn left_alone(n: usize) -> String {
     fill(t!("{n} protected processes were left alone."), &[("n", &n.to_string())])
 }
@@ -486,7 +486,7 @@ pub fn service_did_not_stop() -> &'static str {
     t!("the service did not stop within 30 seconds")
 }
 
-// The Task Manager replacement (gelenmedya/hypertask#1): Nexus Task Manager in place of Windows' Task Manager for
+// The Task Manager replacement (gelenmedya/hypertask#1): HyperTask in place of Windows' Task Manager for
 // Ctrl+Shift+Esc and every other `taskmgr` start. The registry write needs administrator rights, so enabling
 // and disabling both ask through the UAC prompt; the state shown is read live, never a stored guess.
 pub fn replace_task_manager() -> &'static str {
@@ -497,13 +497,13 @@ pub fn restore_task_manager() -> &'static str {
     t!("Restore Task Manager")
 }
 pub fn confirm_replace_task_manager() -> &'static str {
-    t!("Replace Windows' Task Manager with Nexus Task Manager? Ctrl+Shift+Esc and every other Task Manager start will open Nexus Task Manager instead. Windows will ask for administrator permission. You can restore the default any time from Nexus Task Manager.")
+    t!("Replace Windows' Task Manager with HyperTask? Ctrl+Shift+Esc and every other Task Manager start will open HyperTask instead. Windows will ask for administrator permission. You can restore the default any time from HyperTask.")
 }
 pub fn confirm_restore_task_manager() -> &'static str {
     t!("Restore Windows' Task Manager? Ctrl+Shift+Esc will open Windows' Task Manager again. Windows will ask for administrator permission.")
 }
 pub fn task_manager_replaced() -> &'static str {
-    t!("Nexus Task Manager now opens in place of Windows' Task Manager")
+    t!("HyperTask now opens in place of Windows' Task Manager")
 }
 pub fn task_manager_restored() -> &'static str {
     t!("Windows' Task Manager is restored")
@@ -514,7 +514,7 @@ pub fn replacement_cancelled() -> &'static str {
 }
 /// Another program (Process Explorer, a debugger) already owns the replacement: offered, never overwritten.
 pub fn replacement_other(value: &str) -> String {
-    fill(t!("Another program already replaces Task Manager ({value}): Nexus Task Manager won't overwrite it"), &[("value", value)])
+    fill(t!("Another program already replaces Task Manager ({value}): HyperTask won't overwrite it"), &[("value", value)])
 }
 pub fn replacement_failed() -> &'static str {
     t!("The Task Manager replacement could not be changed")
@@ -551,7 +551,7 @@ pub fn already_ended_all() -> &'static str {
 }
 /// Appended to a message after a space.
 pub fn restart_as_admin_hint() -> &'static str {
-    t!("Restart Nexus Task Manager as administrator (the button at the bottom of the sidebar).")
+    t!("Restart HyperTask as administrator (the button at the bottom of the sidebar).")
 }
 
 pub fn already_ended(name: &str) -> String {
@@ -619,11 +619,11 @@ pub fn no_process_using() -> &'static str {
 /// elevated ones, so an empty answer is not proof that nobody holds the file.
 /// Appended wherever the empty answer is shown.
 pub fn not_seen_hint() -> &'static str {
-    t!("Restart Nexus Task Manager as administrator to also see elevated processes and processes of other users")
+    t!("Restart HyperTask as administrator to also see elevated processes and processes of other users")
 }
 
 /// Shown next to a holder the dialog will not end: a critical system process,
-/// the Idle/System pseudo-processes, or Nexus Task Manager itself.
+/// the Idle/System pseudo-processes, or HyperTask itself.
 pub fn not_endable_note() -> &'static str {
     t!("(not ended)")
 }
@@ -908,7 +908,7 @@ pub fn reset_columns() -> &'static str {
 // The shortcut key (issue 1)
 /// The Start menu shortcut's comment, shown in its tooltip.
 pub fn shortcut_description() -> &'static str {
-    t!("Opens Nexus Task Manager from anywhere")
+    t!("Opens HyperTask from anywhere")
 }
 pub fn shortcut_key() -> &'static str {
     t!("Shortcut key")
@@ -917,7 +917,7 @@ pub fn shortcut_key_is(key: &str) -> String {
     fill(t!("Shortcut key: {key}"), &[("key", key)])
 }
 pub fn shortcut_explained() -> &'static str {
-    t!("Press the keys that should open Nexus Task Manager: Ctrl and Alt with a letter, a digit or F1 to F12. Nexus Task Manager puts itself in the Start menu with them, so they work while it is closed too.")
+    t!("Press the keys that should open HyperTask: Ctrl and Alt with a letter, a digit or F1 to F12. HyperTask puts itself in the Start menu with them, so they work while it is closed too.")
 }
 pub fn shortcut_press() -> &'static str {
     t!("Press the keys…")
@@ -926,7 +926,7 @@ pub fn shortcut_needs_ctrl_alt() -> &'static str {
     t!("Use Ctrl and Alt with a letter, a digit or F1 to F12")
 }
 pub fn shortcut_taken(key: &str) -> String {
-    fill(t!("Another program already uses {key}, so it may not open Nexus Task Manager"), &[("key", key)])
+    fill(t!("Another program already uses {key}, so it may not open HyperTask"), &[("key", key)])
 }
 pub fn save() -> &'static str {
     t!("Save")
@@ -1089,7 +1089,7 @@ pub fn sensor_unread() -> &'static str {
     t!("Not read")
 }
 pub fn sensor_no_drivers() -> &'static str {
-    t!("Nexus Task Manager never installs a driver, so these are left unread rather than guessed.")
+    t!("HyperTask never installs a driver, so these are left unread rather than guessed.")
 }
 pub fn sensor_on_ac() -> &'static str {
     t!("On AC power")

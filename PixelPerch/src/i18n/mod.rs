@@ -248,10 +248,16 @@ fn table(lang: Lang) -> &'static HashMap<&'static str, &'static str> {
 
 /// `key` in the current language; `key` itself when there is no translation.
 pub fn tr(key: &str) -> &str {
-    match current() {
+    let text = match current() {
         Lang::En => key,
         lang => table(lang).get(key).copied().unwrap_or(key),
-    }
+    };
+    if !cfg!(feature = "nexus") || !text.contains("PixelPerch") { return text; }
+    // Only the known application-name strings are replaced; dynamic user
+    // names and paths stay unchanged.
+    static BRAND: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, &'static str>>> = std::sync::OnceLock::new();
+    let mut cache = BRAND.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    *cache.entry(text.to_owned()).or_insert_with(|| Box::leak(text.replace("PixelPerch", "Nexus").into_boxed_str()))
 }
 
 /// `key` in the current language with its `{}` filled by `args`, in order.

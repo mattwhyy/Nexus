@@ -292,7 +292,7 @@ pub(super) fn about_page(p: &Palette) -> Vec<AnyElement> {
             button("nexus-copy-build", p, "Copy build", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied_revision.clone())))),
         card(p, L::Settings, "Updates", Some("Manage Nexus updates and startup in General."),
             button("nexus-about-updates", p, "General", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::NexusShell(0)), cx))),
-        card(p, L::Folder, "Open source credits", Some("Includes PixelPerch, rustyfiles, HyperTask, GPUI and Inal Sans. License notices are included in the Nexus installation folder."),
+        card(p, L::Folder, "Open source credits", Some("Third-party source and font license notices are included in the Nexus installation folder."),
             button("nexus-licenses", p, "Open folder", move |_, cx| {
                 let r = dir.as_ref().ok_or_else(|| "Installation folder unavailable".to_string())
                     .and_then(|d| std::process::Command::new("explorer.exe").arg(d).spawn().map(|_| ()).map_err(|e| e.to_string()));
