@@ -727,7 +727,7 @@ impl App {
         if let Picked::Part(shot) = end {
             if assistant {
                 match capture::copy_for_chat(&shot, self.hwnd()) {
-                    Ok(()) => crate::ai::panel::open_compact_chat(),
+                    Ok(()) => self.open_assistant(),
                     Err(e) => {
                         log::debug(&format!("assistant capture failed: {e}"));
                         self.note(tools::panel::GLYPH_TROUBLE, "Couldn't copy screenshot", "Try capturing the area again");
@@ -736,6 +736,12 @@ impl App {
             } else {
                 capture::save(shot, self.tx.clone());
             }
+        }
+    }
+
+    fn open_assistant(&mut self) {
+        if !crate::ai::panel::open_compact_chat() {
+            self.note(tools::panel::GLYPH_TROUBLE, "Couldn't open compact chat", "Brave, Edge or Chrome must be installed.");
         }
     }
 
@@ -1495,7 +1501,7 @@ impl App {
                     if capture {
                         self.tx.send(AppEvent::AssistantScreenshot);
                     } else {
-                        crate::ai::panel::open_compact_chat();
+                        self.open_assistant();
                     }
                     return;
                 }
@@ -1550,6 +1556,10 @@ impl App {
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
+            }
+            AppEvent::AssistantOpen => {
+                self.collapse();
+                self.open_assistant();
             }
             AppEvent::AssistantScreenshot => {
                 self.collapse();

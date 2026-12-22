@@ -111,6 +111,7 @@ pub enum AppEvent {
     Screenshot { whole: bool },
     /// Select a region for ChatGPT; copy only after the user confirms the crop.
     AssistantScreenshot,
+    AssistantOpen,
     /// The open tab is done (something was opened from it).
     CloseIsland,
     /// What looking for an update has found.

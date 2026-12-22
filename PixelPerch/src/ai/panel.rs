@@ -47,22 +47,58 @@ fn tile(i: usize, n: usize, area: RectF) -> RectF {
 // Nexus neither injects scripts nor reads cookies, credentials or prompts.
 const CHAT_URL: &str = "https://chatgpt.com/?temporary-chat=true";
 
-/// Open a small standalone browser app window directly into a conversation.
-/// No launcher panel, API keys, model forcing, or automatic submissions.
-pub(crate) fn open_compact_chat() {
-    for browser in [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"] {
-        for var in ["ProgramFiles(x86)", "ProgramFiles", "ProgramW6432", "LOCALAPPDATA"] {
-            let Some(root) = std::env::var_os(var) else { continue };
-            let exe = std::path::PathBuf::from(root).join(browser);
-            if exe.is_file() && std::process::Command::new(exe)
+/// Find a registered browser without assuming its install directory. Read
+/// App Paths only (no registry writes or URL-association changes).
+fn registered_browser(name: &str) -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_RT_REG_EXPAND_SZ, RegGetValueW};
+    use windows::core::{HSTRING, PCWSTR};
+    let key = HSTRING::from(format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}"));
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut size = 0u32;
+        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+        if unsafe { RegGetValueW(hive, &key, PCWSTR::null(), flags, None, None, Some(&mut size)) }.ok().is_err()
+            || !(2..=65536).contains(&size) { continue; }
+        let mut buf = vec![0u16; size.div_ceil(2) as usize];
+        if unsafe { RegGetValueW(hive, &key, PCWSTR::null(), flags, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) }.ok().is_ok() {
+            let text = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
+            let path = std::path::PathBuf::from(text.trim().trim_matches('"'));
+            if path.is_file() { return Some(path); }
+        }
+    }
+    None
+}
+
+fn browser_candidates(name: &str, relative: &str) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = registered_browser(name).into_iter().collect();
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA"] {
+        if let Some(root) = std::env::var_os(var) {
+            let path = std::path::PathBuf::from(root).join(relative);
+            if !paths.contains(&path) && path.is_file() { paths.push(path); }
+        }
+    }
+    paths
+}
+
+/// Launch the official ChatGPT page ONLY in Chromium app-window mode.
+/// Brave is preferred to reuse the user's regular signed-in browser profile.
+/// Never fall back to ShellExecute(URL), which would open an ordinary tab.
+pub(crate) fn open_compact_chat() -> bool {
+    for (name, relative) in [
+        ("brave.exe", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ("msedge.exe", r"Microsoft\Edge\Application\msedge.exe"),
+        ("chrome.exe", r"Google\Chrome\Application\chrome.exe"),
+    ] {
+        for exe in browser_candidates(name, relative) {
+            match std::process::Command::new(&exe)
                 .arg(format!("--app={CHAT_URL}"))
-                .args(["--new-window", "--window-size=540,720"])
-                .spawn().is_ok() {
-                return;
+                .args(["--window-size=540,720", "--new-window"])
+                .spawn() {
+                Ok(_) => return true,
+                Err(e) => crate::log::debug(&format!("assistant {name}: {e}")),
             }
         }
     }
-    system::open(CHAT_URL);
+    false
 }
 
 // Only shown if the tab was reached by scrolling rather than a direct click.
@@ -147,8 +183,7 @@ impl Panel for AiPanel {
             if let Action::Ai(i) = a {
                 match *i {
                     0 => {
-                        ctx.tx.send(AppEvent::CloseIsland);
-                        open_compact_chat();
+                        ctx.tx.send(AppEvent::AssistantOpen);
                     }
                     1 => ctx.tx.send(AppEvent::AssistantScreenshot),
                     _ => {}
