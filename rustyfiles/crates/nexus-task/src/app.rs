@@ -1165,7 +1165,7 @@ impl TaskManager {
             .gap_2()
             .children(rail_button)
             // the program's icon, the one the taskbar shows
-            .child(img(logo()).size(px(16.)).flex_none())
+            .child(Icon::new(IconName::Info).path("icons/activity.svg").small().text_color(p.accent))
             // the name as rustyfiles writes its own: lower case, bold
             .child(div().text_sm().font_weight(FontWeight::BOLD).child(text::app_wordmark()));
 

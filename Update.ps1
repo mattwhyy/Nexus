@@ -1,9 +1,9 @@
 [CmdletBinding()]
-param([switch]$Auto, [switch]$Interactive, [int]$ParentPid = 0, [switch]$BuildFromSource)
+param([switch]$Auto, [switch]$Interactive, [int]$ParentPid = 0, [switch]$BuildFromSource, [string]$InstallRoot)
 
 $ErrorActionPreference = 'Stop'
 # Supports both repo-root and bundled copies. The clone is never replaced.
-$root = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Build.ps1')) { $PSScriptRoot } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
+$root = if ($InstallRoot) { (Resolve-Path -LiteralPath $InstallRoot).Path } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Build.ps1')) { $PSScriptRoot } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
 $bundle = Join-Path $root 'dist\Nexus'
 $exe = Join-Path $bundle 'Nexus.exe'
 $data = Join-Path $bundle 'data'
@@ -26,16 +26,80 @@ function Get-NexusDownload([string]$Uri, [string]$Path, [int]$Timeout = 120) {
     if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE): $Uri" }
 }
 function Running-Nexus {
-    # Conservative: an inaccessible Nexus process might be elevated. Never
-    # force-close it or replace an executable while a role may be using it.
-    @(Get-Process -Name Nexus -ErrorAction SilentlyContinue | Where-Object {
-        try { -not $_.Path -or $_.Path -ieq $exe } catch { $true }
+    # Never close another install or a process whose image cannot be verified.
+    $session = (Get-Process -Id $PID).SessionId
+    @(Get-CimInstance Win32_Process -Filter "Name='Nexus.exe'" | Where-Object {
+        $_.SessionId -eq $session -and $_.ExecutablePath -and $_.ExecutablePath -ieq $exe
     })
 }
 function Assert-Stopped {
-    if (@(Running-Nexus).Count -gt 0) {
-        throw 'Nexus is still running. Close its Explorer, Task Manager and Settings windows, then quit the island. No process has been terminated.'
+    $left = @(Running-Nexus)
+    if ($left.Count -gt 0) {
+        throw "Nexus did not finish shutting down (PIDs: $($left.ProcessId -join ', ')). No process was force-terminated. Finish pending file operations or close elevated windows and retry."
     }
+    try {
+        $probe = [IO.File]::Open($exe, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        $probe.Dispose()
+    } catch { throw 'The installed Nexus executable is still locked or not writable. Close any elevated Nexus windows and retry.' }
+}
+function Close-Nexus {
+    if (-not ('NexusUpdateNative' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+public static class NexusUpdateNative {
+    public delegate bool EnumProc(IntPtr h, IntPtr p);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr p);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+    [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetNamedPipeServerProcessId(SafePipeHandle h,out uint pid);
+    public static void Close(uint[] pids) {
+        HashSet<uint> ids=new HashSet<uint>(pids);
+        EnumWindows(delegate(IntPtr h,IntPtr unused) {
+            uint pid; GetWindowThreadProcessId(h,out pid);
+            if(!ids.Contains(pid)) return true;
+            StringBuilder cls=new StringBuilder(128); GetClassName(h,cls,cls.Capacity);
+            if(cls.ToString()=="NexusOverlay") PostMessage(h,0x800B,IntPtr.Zero,IntPtr.Zero);
+            else if(IsWindowVisible(h)) PostMessage(h,0x0010,IntPtr.Zero,IntPtr.Zero);
+            return true;
+        },IntPtr.Zero);
+    }
+}
+'@
+    }
+    Write-Host 'Closing Nexus safely and waiting for pending operations...'
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    do {
+        $processes = @(Running-Nexus)
+        if ($processes.Count -eq 0) { Assert-Stopped; return }
+        $ids = [uint32[]]@($processes.ProcessId)
+        [NexusUpdateNative]::Close($ids)
+        # Explorer can stay resident with no windows. Its existing search
+        # pipe supports a graceful quit, including waiting for file copies.
+        # Verify the server PID is this installation before writing anything.
+        try {
+            foreach ($path in [IO.Directory]::GetFiles('\\.\pipe\','nexus-explorer-*-search-*')) {
+                $name = $path.Substring('\\.\pipe\'.Length)
+                $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', $name, [IO.Pipes.PipeDirection]::Out)
+                try {
+                    $pipe.Connect(150)
+                    $server = [uint32]0
+                    if ([NexusUpdateNative]::GetNamedPipeServerProcessId($pipe.SafePipeHandle,[ref]$server) -and $ids -contains $server) {
+                        $bytes = [Text.Encoding]::UTF8.GetBytes(([string][char]1) + "quit" + [char]10)
+                        $pipe.Write($bytes,0,$bytes.Length)
+                        $pipe.Flush()
+                    }
+                } catch {} finally { $pipe.Dispose() }
+            }
+        } catch {}
+        Start-Sleep -Milliseconds 750
+    } while ([DateTime]::UtcNow -lt $deadline)
+    Assert-Stopped
 }
 
 try {
@@ -53,7 +117,6 @@ try {
     if ($Auto) {
         $startAfter = $true
         Set-Content -LiteralPath (Join-Path $data 'update-last-check.txt') -Value ([DateTime]::UtcNow.ToString('o')) -Encoding Ascii
-        Assert-Stopped
         # Do not let an unattended sign-in wait for a Git credentials prompt.
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
@@ -63,7 +126,7 @@ try {
     # build; git itself refuses a merge that would overwrite it.
     $changes = @(Invoke-NexusGit @('status','--porcelain','--untracked-files=no') | Where-Object { $_ -notmatch '^ M rustyfiles/Cargo\.lock$' })
     if ($changes.Count -gt 0) { throw 'Local tracked source changes exist. Commit or stash them manually before updating.' }
-    if (-not $Interactive -and -not $Auto) { Assert-Stopped; $startAfter = $true }
+    if (-not $Interactive -and -not $Auto) { $startAfter = $true }
     Write-Host 'Checking for Nexus updates...'
     Invoke-NexusGit @('fetch','--no-tags','origin','nexus') | Out-Host
     $remote = Invoke-NexusGit @('rev-parse','FETCH_HEAD')
@@ -151,12 +214,11 @@ try {
     if (-not (Test-Path -LiteralPath $newExe)) { throw 'Build did not produce Nexus.exe.' }
     if ((Get-Content -LiteralPath (Join-Path $stage 'build-revision.txt') -Raw).Trim() -ne $target) { throw 'Built revision does not match the selected release.' }
 
-    if ($Interactive) {
-        Write-Host 'Update ready. Close all Nexus Explorer, Task Manager and Settings windows and quit Nexus normally.'
-        [void](Read-Host 'Press Enter to install and restart, or Ctrl+C to cancel')
-    }
-    Assert-Stopped
+    # The Update now click authorizes a graceful restart. Only stop after
+    # verification succeeds, so downloads do not interrupt the desktop.
     $startAfter = $true
+    Close-Nexus
+    Assert-Stopped
     if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
     New-Item -ItemType Directory -Path $backup | Out-Null
 

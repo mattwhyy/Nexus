@@ -97,7 +97,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                     use std::os::windows::process::CommandExt;
                     // Keep even startup, parsing and execution-policy errors visible.
                     // Do not change the user's PowerShell execution policy.
-                    std::process::Command::new(ps).args(["-NoProfile", "-NoExit", "-File"]).arg(script).arg("-Interactive")
+                    std::process::Command::new(ps).args(["-NoProfile", "-File"]).arg(script).arg("-Interactive")
                         .creation_flags(0x00000010) // CREATE_NEW_CONSOLE
                         .spawn().map(|_| ()).map_err(|e| e.to_string())
                 })();
@@ -117,15 +117,15 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     }
     if index == 6 {
         out.push(card(p, L::Settings, "Nexus Assistant",
-            Some("Native temporary chat in the island. Default Groq provider uses a Free-plan key, encrypted locally. Stay on the Free plan; no automatic paid or ChatGPT fallback. Optional ChatGPT sign-in uses its own plan allowance."),
+            Some("Native chat powered only by Groq Qwen 3.8 27B. Your Free-plan key is encrypted locally. No ChatGPT usage or automatic paid fallback."),
             button("nexus-assistant-models", p, "Usage", |_, cx| {
                 let r = std::process::Command::new("explorer.exe").arg("https://console.groq.com/settings/limits").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
         out.push(card(p, L::Settings, "Screenshots and privacy",
-            Some("Select Capture or Shift-click Assistant. Review the region in the native chat and press Send only when ready. Enable Actions to create reminders, notes and timers. Each local action requires confirmation; the local transcript is not saved."),
+            Some("Select Capture or Shift-click Assistant. Review the marked region before sending. Actions are always available; sensitive requests require approval. Chat is kept in memory only."),
             button("nexus-assistant-temporary", p, "Connection guide", |_, cx| {
-                let r = std::process::Command::new("explorer.exe").arg("https://learn.chatgpt.com/docs/sign-in-with-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
+                let r = std::process::Command::new("explorer.exe").arg("https://console.groq.com/keys").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
         return out;
@@ -160,7 +160,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                 report(result, cx);
             })));
         out.push(card(p, L::Settings, "Island-only banners",
-            Some("In Windows notification settings, disable banners for each app but keep its notifications and notification center enabled. Then turn on the island's Pop up when Windows' banners are off."),
+            Some("Keep Windows notifications enabled so Nexus can read them. Turn on Do not disturb and remove unwanted priority exceptions, or turn off individual apps' banners while keeping Notification Center enabled. Enable Pop up when Windows' banners are off in Nexus."),
             button("nexus-notification-windows", p, "Windows notifications", |_, cx| {
                 let result = std::process::Command::new("explorer.exe").arg("ms-settings:notifications").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(result, cx);
