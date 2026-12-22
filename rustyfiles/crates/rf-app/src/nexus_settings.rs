@@ -69,6 +69,69 @@ pub(super) fn shared_card(p: &Palette) -> AnyElement {
         }))
 }
 
+// Semantic icons for individual controls, rather than repeating the
+// category glyph dozens of times. Use the existing toolkit icon family.
+fn row_icon(control: &Control, fallback: L) -> L {
+    let (table,key) = match control {
+        Control::Toggle{table,key,..}|Control::Choice{table,key,..}|Control::Slider{table,key,..}=>(*table,*key),
+        Control::Language=>return L::Languages,
+        Control::Panel(name)=>return match *name {
+            "music"=>L::Activity, "ai"=>L::Sparkles, "calendar"=>L::CalendarClock,
+            "todo"=>L::ListChecks, "notes"=>L::FileText, "widgets"=>L::LayoutGrid,
+            "tools"=>L::Wrench, "shelf"=>L::Archive, "clipboard"=>L::Copy,
+            "notifications"=>L::Bell, "search"=>L::Search, "taskmgr"=>L::Gauge,
+            "controls"=>L::SlidersHorizontal, "wallpaper"=>L::Image, "screentime"=>L::Clock,
+            _=>fallback,
+        },
+        _=>return fallback,
+    };
+    match (table,key) {
+        ("general","start_with_windows")=>L::Power,
+        ("general","follow")|("taskbar","monitors"|"apps"|"tray")=>L::Monitor,
+        ("general","show_tray_icon")=>L::Inbox,
+        ("island","hide_in_fullscreen"|"dodge")=>L::Maximize2,
+        ("island","always_clock")|("taskbar","clock")=>L::Clock,
+        ("island","reserve")|("taskbar","under")=>L::Layers,
+        ("island","shape")|("taskbar","shape")=>L::AppWindow,
+        ("island","solid")=>L::Square,
+        ("island","collapsed_w"|"expanded_w")|("taskbar","width"|"collapsed_width")=>L::ArrowLeftRight,
+        ("island","collapsed_h"|"expanded_h"|"slim_h")|("taskbar","height"|"collapsed_height")=>L::ArrowUpDown,
+        ("island","radius_collapsed"|"radius_expanded"|"top_offset")|("taskbar","gap"|"edge")=>L::Ruler,
+        ("island","hover_delay_ms"|"collapse_delay_ms")=>L::MousePointer,
+        ("popups","duration_ms")=>L::Clock,
+        ("popups","volume")|("taskbar","sound"|"wheel_volume")=>L::Volume2,
+        ("popups","mic")|("taskbar","mic")=>L::Activity,
+        ("popups","caps_lock")=>L::Keyboard,
+        ("popups","brightness")=>L::SunMoon,
+        ("popups","bluetooth"|"bluetooth_gone")=>L::Link,
+        ("popups","wifi")|("taskbar","network"|"net_speed")=>L::Network,
+        ("popups","notifications")|("notifications","enabled"|"without_banners")|("taskbar","badges")=>L::Bell,
+        ("taskbar","enabled")=>L::PanelBottom,
+        ("taskbar","autohide"|"hide")=>L::EyeOff,
+        ("taskbar","start_logo"|"start")=>L::LayoutGrid,
+        ("taskbar","search")|("search","key")=>L::Search,
+        ("taskbar","language")=>L::Languages,
+        ("taskbar","battery")=>L::Power,
+        ("taskbar","quick")=>L::SlidersHorizontal,
+        ("taskbar","desktop"|"desktop_line")=>L::Monitor,
+        ("taskbar","zoom"|"icons")=>L::Maximize2,
+        ("taskbar","speed")=>L::Gauge,
+        ("screenshots","key"|"copy")=>L::Image,
+        ("widgets","units")=>L::SunMoon,
+        ("taskmgr","rows")=>L::Rows3,
+        ("taskmgr","sort")=>L::ArrowDownWideNarrow,
+        ("music","lyrics")=>L::ScrollText,
+        ("music","tint")=>L::Palette,
+        ("music","icons_only")=>L::LayoutGrid,
+        ("calendar","notes")=>L::CalendarClock,
+        ("clipboard","enabled")=>L::Copy,
+        ("clipboard","paste_on_click")=>L::ClipboardPaste,
+        ("clipboard","capture_private")=>L::Lock,
+        ("clipboard","max_items")=>L::Archive,
+        _=>fallback,
+    }
+}
+
 pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if let Some(e) = error_row(p) { out.push(e); }
@@ -85,7 +148,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     let icon = crate::settings_nav::info(crate::settings_nav::Sub::NexusShell(index)).icon;
     let mut advanced = false;
     if index == 0 {
-        out.push(card(p, L::Settings, "Nexus updates",
+        out.push(card(p, L::Download, "Nexus updates",
             Some("Download a prebuilt update when available. Local compilation is optional. Your settings are retained."),
             button("nexus-update-now", p, "Update now", |_, cx| {
                 let result = (|| -> Result<(), String> {
@@ -104,11 +167,6 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                 report(result, cx);
             })));
     }
-    if index == 1 {
-        out.push(card(p, L::Palette, "Universal appearance",
-            Some("The island no longer has a separate theme or opacity. Change the app-wide appearance here."),
-            button("nexus-global-appearance", p, "Appearance", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::AppearanceTheme), cx))));
-    }
     if index == 4 {
         let on = native::explorer_pinned(&cfg);
         out.push(card(p, L::Folder, "Pin File Explorer",
@@ -116,13 +174,13 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
             switch("nexus-pin-explorer", p, on, move |_, cx| report(native::set_explorer_pinned(!on), cx))));
     }
     if index == 6 {
-        out.push(card(p, L::Settings, "Nexus Assistant",
+        out.push(card(p, L::Sparkles, "AI Assistant",
             Some("Native chat powered only by Groq Qwen 3.8 27B. Your Free-plan key is encrypted locally. No ChatGPT usage or automatic paid fallback."),
             button("nexus-assistant-models", p, "Usage", |_, cx| {
                 let r = std::process::Command::new("explorer.exe").arg("https://console.groq.com/settings/limits").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
-        out.push(card(p, L::Settings, "Screenshots and privacy",
+        out.push(card(p, L::ShieldCheck, "Screenshots and privacy",
             Some("Select Capture or Shift-click Assistant. Review the marked region before sending. Actions are always available; sensitive requests require approval. Chat is kept in memory only."),
             button("nexus-assistant-temporary", p, "Connection guide", |_, cx| {
                 let r = std::process::Command::new("explorer.exe").arg("https://console.groq.com/keys").spawn().map(|_| ()).map_err(|e| e.to_string());
@@ -131,8 +189,8 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
         return out;
     }
     if index == 10 {
-        out.push(card(p, L::Settings, "Notification status",
-            Some("Open the listener's diagnostics to check Windows permission and the number of notifications returned. The island's Notifications tab has a local Test banner and a Windows notifications button."),
+        out.push(card(p, L::Activity, "Notification status",
+            Some("Open the listener's diagnostics to check Windows permission and the number of notifications returned. Refresh the island's Notifications tab to check the listener."),
             button("nexus-notification-status", p, "Open status", |_, cx| {
                 let result = (|| -> Result<(), String> {
                     let file = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("data").join("notification-status.txt");
@@ -141,7 +199,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                 })();
                 report(result, cx);
             })));
-        out.push(card(p, L::Settings, "Set up notifications",
+        out.push(card(p, L::Bell, "Set up notifications",
             Some("Register Nexus's local identity. If PowerShell says the downloaded script is not signed, review Nexus-Identity.ps1, then unblock only that file in Windows Properties if you trust it. Keep your execution policy unchanged. Setup logs to data/notification-setup.log."),
             button("nexus-setup-notifications", p, "Set up", |_, cx| {
                 let result = (|| -> Result<(), String> {
@@ -153,13 +211,13 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                 })();
                 report(result, cx);
             })));
-        out.push(card(p, L::Settings, "Notification access",
-            Some("Open the island's Notifications tab and select Set up. Windows must grant access to the locally signed Nexus identity. Restart Nexus after registration."),
+        out.push(card(p, L::Lock, "Notification access",
+            Some("Windows must grant access to the locally signed Nexus identity. Restart Nexus after registration."),
             button("nexus-notification-privacy", p, "Windows privacy", |_, cx| {
                 let result = std::process::Command::new("explorer.exe").arg("ms-settings:privacy-notifications").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(result, cx);
             })));
-        out.push(card(p, L::Settings, "Island-only banners",
+        out.push(card(p, L::Bell, "Island-only banners",
             Some("Keep Windows notifications enabled so Nexus can read them. Turn on Do not disturb and remove unwanted priority exceptions, or turn off individual apps' banners while keeping Notification Center enabled. Enable Pop up when Windows' banners are off in Nexus."),
             button("nexus-notification-windows", p, "Windows notifications", |_, cx| {
                 let result = std::process::Command::new("explorer.exe").arg("ms-settings:notifications").spawn().map(|_| ()).map_err(|e| e.to_string());
@@ -174,6 +232,11 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
         };
         if matches!(key, Some(("taskbar", "rustyfiles") | ("general", "updates" | "shared_appearance" | "windows_accent")
             | ("island", "opacity") | ("wallpapers", "daily") | ("preview", "enabled"))) { continue; }
+        // The closed Nexus music pill always uses artwork, time and date.
+        // Old title and separate clock switches no longer control that UI.
+        if matches!(key,Some(("island","music_title")|("music","clock"))) { continue; }
+        // Keep dependent options visible only where they have an effect.
+        if matches!(key,Some(("taskbar","hide"))) && cfg.taskbar.hiding() == pixelperch::config::BarHide::Off { continue; }
         // Clock-first mode makes the old mutually exclusive thin-line/music settings ineffective.
         if cfg.island.always_clock && matches!(key, Some(("island", "dodge" | "idle" | "slim_h" | "music_line" | "music_title") | ("music", "clock"))) { continue; }
         if !crate::settings_nav::advanced_options() && !super::collecting() && matches!(key,
@@ -235,7 +298,9 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
             // data actions. Keep the existing working native editors reachable.
             _ => { advanced = true; continue; }
         };
-        out.push(card(p, icon, row.label, desc, control));
+        let row_icon = row_icon(&row.control, icon);
+        let label = if row.label=="Use PixelPerch's taskbar" {"Use Nexus taskbar"} else {row.label};
+        out.push(card(p, row_icon, label, desc, control));
     }
     if advanced && (crate::settings_nav::advanced_options() || matches!(index, 6 | 7 | 8 | 9 | 10 | 11)) {
         out.push(advanced_card(p));
@@ -274,8 +339,6 @@ pub(super) fn task_page(p: &Palette) -> Vec<AnyElement> {
         select_box("nexus-task-chart", p, label, move |_| options.iter().map(|&(v, l)| {
             Choice::new(l, current == v, move |_, cx| report(set_chart_mode(v), cx))
         }).collect())));
-    out.push(card(p, L::Palette, "Task Manager appearance", Some("Uses the shared theme, font, colours and HyperGlass settings."),
-        button("nexus-task-theme", p, "Appearance", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::AppearanceTheme), cx))));
     out.push(card(p, L::AppWindow, "Nexus Task Manager", Some("Process list, performance, startup, services, connections and sensors."),
         button("nexus-open-task", p, "Open", |_, cx| launch(&["--nexus-task-manager"], cx))));
     out
@@ -288,9 +351,9 @@ pub(super) fn about_page(p: &Palette) -> Vec<AnyElement> {
         .map(|s| s.trim().chars().take(12).collect::<String>()).unwrap_or_else(|| "Local build".into());
     let copied_revision = revision.clone();
     let mut out = vec![
-        card(p, L::Settings, "Nexus", Some(&revision),
+        card(p, L::Info, "Nexus", Some(&revision),
             button("nexus-copy-build", p, "Copy build", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied_revision.clone())))),
-        card(p, L::Settings, "Updates", Some("Manage Nexus updates and startup in General."),
+        card(p, L::Download, "Updates", Some("Manage Nexus updates and startup in General."),
             button("nexus-about-updates", p, "General", |_, cx| super::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::NexusShell(0)), cx))),
         card(p, L::Folder, "Open source credits", Some("Third-party source and font license notices are included in the Nexus installation folder."),
             button("nexus-licenses", p, "Open folder", move |_, cx| {

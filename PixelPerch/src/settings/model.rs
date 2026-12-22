@@ -511,7 +511,7 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: k!("AI"),
             glyph: '\u{E99A}',
-            subtitle: if cfg!(feature = "nexus") { "Sign in and manage your plan in the Assistant tab" } else { k!("Which assistants the AI tab shows") },
+            subtitle: if cfg!(feature = "nexus") { "Connect Groq and manage the local assistant" } else { k!("Which assistants the AI tab shows") },
             colour: Rgba(0x6E, 0x5B, 0xF0, 0xFF),
             rows: if cfg!(feature = "nexus") { Vec::new() } else { vec![
                 row(k!("Assistants"), k!("Click one to show or hide it in the AI tab"), Control::AiAssistants),

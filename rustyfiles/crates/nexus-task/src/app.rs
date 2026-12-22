@@ -1167,13 +1167,9 @@ impl TaskManager {
                 .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_rail(cx)))
         });
-        let left = h_flex()
-            .gap_2()
-            .children(rail_button)
-            // the program's icon, the one the taskbar shows
-            .child(svg().path("icons/activity.svg").size(px(16.)).text_color(p.text_secondary))
-            // the name as rustyfiles writes its own: lower case, bold
-            .child(div().text_sm().font_weight(FontWeight::BOLD).child(text::app_wordmark()));
+        // The real caption already contains the window title. Keep this
+        // row for interactive controls, not a second title or wordmark.
+        let left = h_flex().gap_2().children(rail_button);
 
         let task_manager = Button::new("windows-task-manager")
             .icon(Icon::new(IconName::Info).path("icons/external-link.svg"))

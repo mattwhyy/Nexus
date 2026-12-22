@@ -16,7 +16,11 @@ pub fn apply_to_kit(look: &Look, colors: &mut ThemeColor) {
     colors.ring = p.accent;
     colors.primary = p.accent;
     colors.primary_foreground = p.accent_text;
-    colors.danger = p.danger;
+    // Match Explorer/Settings' caption close treatment in every theme.
+    // The palette's pastel error text is not the Windows close-button fill.
+    colors.danger = gpui_kit::rgb(0xC42B1C).into();
+    colors.danger_active = gpui_kit::rgb(0xB3271A).into();
+    colors.danger_foreground = gpui_kit::white();
     colors.secondary = p.tile_bg;
     colors.secondary_hover = p.tile_hover;
     colors.accent = p.hover;
@@ -54,6 +58,16 @@ mod tests {
         let mut colors = ThemeColor::default();
         apply_to_kit(&look, &mut colors);
         assert_eq!(colors.popover.a, 1.0);
+    }
+
+    #[test]
+    fn close_button_matches_explorer_in_dark_mode() {
+        let look = resolve(&Sources::default(), true);
+        let mut colors = ThemeColor::default();
+        apply_to_kit(&look, &mut colors);
+        assert_eq!(colors.danger, hex(0xC42B1C));
+        assert_eq!(colors.danger_active, hex(0xB3271A));
+        assert_eq!(colors.danger_foreground, gpui_kit::white());
     }
 
     #[test]
