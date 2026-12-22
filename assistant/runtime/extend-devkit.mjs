@@ -1,0 +1,11 @@
+import {readFile,writeFile,copyFile} from 'node:fs/promises';
+import {resolve,dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const dist=join(resolve(process.argv[2]??'.'),'packages','local','dist'),path=join(dist,'index.js');
+let code=await readFile(path,'utf8');
+const anchor=/async streamResponse\(options\)\s*\{/g;
+if(code.includes('async nexusTurn(')||[...code.matchAll(anchor)].length!==1||!code.includes('async function authenticated('))throw new Error('Unexpected DevKit output.');
+code='import {runTurn,streamRound,NexusTurnError} from "./nexus-turn.mjs";\nimport {apiError as nexusApiError} from "./errors.js";\n'+code.replace(anchor,'async nexusTurn(options) { return authenticated(async (accessToken, signal) => { try { return await runTurn({...options,signal,round:(body,s,delta)=>streamRound(accessToken,body,s,delta,nexusApiError)}); } catch (e) { if(e instanceof NexusTurnError) throw new ChatGPTError(e.code,e.message); throw e; } }, options.signal); },\n        async streamResponse(options) {');
+const here=dirname(fileURLToPath(import.meta.url));
+for(const file of ['nexus-turn.mjs','nexus-worker.mjs'])await copyFile(join(here,file),join(dist,file));
+await writeFile(path,code,'utf8');
