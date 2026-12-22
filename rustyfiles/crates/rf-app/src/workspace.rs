@@ -11728,7 +11728,7 @@ impl Render for Workspace {
         });
         // Taskbar title follows the active folder. With a plain hyphen, as Windows' own titles have ("Downloads - File Explorer");
         // the em dash was the odd one out on the taskbar and in Alt+Tab (discussion 861).
-        let title = format!("{} - rustyfiles", self.active_tab().read(cx).title(cx));
+        let title = format!("{} - {}", self.active_tab().read(cx).title(cx), if crate::is_nexus_explorer() { "File Explorer" } else { "rustyfiles" });
         if title != self.last_title {
             window.set_window_title(&title);
             self.last_title = title;

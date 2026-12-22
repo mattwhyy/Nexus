@@ -149,6 +149,19 @@ fn valid_cloudtap_path(path:&str)->bool{
 
 fn all_apps() -> Vec<AppItem> {
     let mut list=apps().unwrap_or_else(|e|{log::debug(&format!("listing apps failed: {e}"));Vec::new()});
+    // A pinned portable executable may not be registered in AppsFolder.
+    if let Some(cfg)=std::fs::read_to_string(crate::config::config_path()).ok().and_then(|s|crate::config::parse_live(&s).ok()){
+        for pin in cfg.taskbar.pinned.unwrap_or_default(){
+            let Some(path)=crate::taskbar::pins::keys_for(&pin).exe else{continue};
+            let id=format!("{EXE_PREFIX}{path}");
+            if executable(&id).is_none()||!std::path::Path::new(&path).is_file(){continue}
+            let Some(stem)=std::path::Path::new(&path).file_stem().and_then(|s|s.to_str())else{continue};
+            let name=crate::taskmgr::sys::file_description(&path).filter(|s|!s.trim().is_empty()).unwrap_or_else(||stem.to_owned());
+            if !list.iter().any(|a|a.id.eq_ignore_ascii_case(&id)||a.name.eq_ignore_ascii_case(&name)){
+                list.push(AppItem{name,id});
+            }
+        }
+    }
     // Cloudtap can have a media AUMID without an AppsFolder shortcut.
     // Replace that non-launchable entry with its actual local exe.
     let cloudtap=cloudtap_paths();
