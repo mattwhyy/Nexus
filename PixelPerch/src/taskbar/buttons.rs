@@ -1003,6 +1003,9 @@ impl Host {
             return;
         }
         self.cfg.pinned = Some(list);
+        // A newly pinned executable may have been replaced in place by an
+        // updater. Do not reuse the bitmap from an earlier pin or zoom.
+        self.icons.clear();
         self.load_pins();
         self.redraw_all();
     }

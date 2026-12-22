@@ -213,9 +213,42 @@ fn premultiplied(px: Vec<u8>) -> Vec<u8> {
     px.chunks_exact(4).flat_map(|p| [times(p[0], p[3]), times(p[1], p[3]), times(p[2], p[3]), p[3]]).collect()
 }
 
+/// A plain, absolute executable path can supply its current embedded
+/// icon directly. Do not reinterpret a shortcut, AppsFolder identity,
+/// URL or custom window source: those can intentionally have other icons.
+fn executable_source(source: &str) -> bool {
+    let path = std::path::Path::new(source);
+    path.is_absolute()
+        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        && !source.chars().any(|c| c.is_control() || matches!(c, '"' | '<' | '>' | '|'))
+}
+
+/// Extract the executable's first icon group at the requested size,
+/// bypassing the shell image-list cache. This is a resource read, not
+/// an executable launch. SHDefExtractIconW is the documented Win32
+/// default file icon extractor; release the returned owned icon.
+fn executable_pixels(source: &str, px: i32) -> Result<(u32, u32, Vec<u8>)> {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHDefExtractIconW(file: *const u16, index: i32, flags: u32,
+            large: *mut HICON, small: *mut HICON, sizes: u32) -> i32;
+    }
+    let file = HSTRING::from(source);
+    let mut icon = HICON::default();
+    let side = px.clamp(1, 256);
+    let hr = unsafe { SHDefExtractIconW(file.as_ptr(), 0, 0, &mut icon, std::ptr::null_mut(), side as u32) };
+    if hr != 0 || icon.is_invalid() {
+        if !icon.is_invalid() { unsafe { let _ = DestroyIcon(icon); } }
+        return Err(windows::core::Error::from_hresult(E_FAIL));
+    }
+    let pixels = hicon_pixels(icon, side);
+    unsafe { let _ = DestroyIcon(icon); }
+    pixels.map(|buf| (side as u32, side as u32, buf))
+}
+
 /// The icon as premultiplied BGRA pixels, `px` square: (width, height,
-/// pixels). Our own program's comes straight from its resources (the
-/// shell's icon cache can hold an old one).
+/// pixels). Plain executable pins read current resources so an app update
+/// cannot revert to an old shell-cached image just because it is pinned.
 pub fn icon_pixels(source: &str, px: i32) -> Result<(u32, u32, Vec<u8>)> {
     let own = std::env::current_exe().map(|p| p.to_string_lossy().eq_ignore_ascii_case(source)).unwrap_or(false);
     let side = px.max(1) as u32;
@@ -224,6 +257,9 @@ pub fn icon_pixels(source: &str, px: i32) -> Result<(u32, u32, Vec<u8>)> {
         else if cfg!(feature = "nexus") && source.eq_ignore_ascii_case("nexus:settings") { resource_icon(&wic, px, 4)? }
         else if cfg!(feature = "nexus") && source.eq_ignore_ascii_case("nexus:task-manager") { resource_icon(&wic, px, 5)? }
         else if own { resource_icon(&wic, px, 1)? }
+        else if cfg!(feature = "nexus") && executable_source(source) {
+            executable_pixels(source, px).or_else(|_| shell_pixels(&wic, source, px, SIIGBF_ICONONLY))?
+        }
         else { shell_pixels(&wic, source, px, SIIGBF_ICONONLY)? };
     resized(&wic, (w, h, buf), side)
 }
@@ -368,6 +404,16 @@ fn pixels_of(src: &IWICBitmapSource) -> Result<(u32, u32, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_executable_pins_bypass_the_shell_icon_cache() {
+        assert!(executable_source(r"D:\Development\Cloudtap\app\cloudtap.exe"));
+        assert!(executable_source(r"C:\Program Files\App\APP.EXE"));
+        assert!(!executable_source(r"C:\Shortcuts\Cloudtap.lnk"));
+        assert!(!executable_source(r"shell:AppsFolder\cloudtap"));
+        assert!(!executable_source("window:42"));
+        assert!(!executable_source("cloudtap.exe"));
+    }
 
     /// A 32-bit top-down BMP of premultiplied BGRA pixels, to look at.
     fn save_bmp(path: &std::path::Path, w: u32, h: u32, px: &[u8]) {
