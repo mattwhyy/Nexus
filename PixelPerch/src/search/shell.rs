@@ -101,10 +101,19 @@ pub fn executable(id: &str) -> Option<&str> {
         && !path.chars().any(|c|c.is_control()||matches!(c,'"'|'<'|'>'|'|'))).then_some(path)
 }
 
-/// Prefer the live Cloudtap process, including when minimized to its tray.
-/// Remember only that exact verified executable locally for reopening
-/// after it exits. No scan of source trees and no hard-coded user paths.
+/// Prefer the registered Cloudtap installation, even when it is closed.
+/// Fall back to the running process, pins and the last known verified path.
+/// No scan of source trees and no hard-coded user paths.
 fn cloudtap_paths() -> Vec<String> {
+    // Registration is authoritative even when multiple helper processes exist.
+    if let Some(path) = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .and_then(|p| std::fs::read_to_string(p.join("Cloudtap").join("install-path.txt")).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| valid_cloudtap_path(s))
+    {
+        return vec![path];
+    }
     use crate::taskmgr::sys::{ProcReader,exe_path};
     let mut paths:Vec<String>=ProcReader::default().read().into_iter()
         .filter(|p|p.image.eq_ignore_ascii_case("cloudtap.exe"))
@@ -118,13 +127,6 @@ fn cloudtap_paths() -> Vec<String> {
             let _=crate::kept::save(&cache,&paths.first());
         }
     } else if paths.is_empty() {
-        // The player registers its real installed path before Nexus has
-        // ever seen it running; no recursive drive scan or model request.
-        if let Some(path)=std::env::var_os("LOCALAPPDATA")
-            .map(std::path::PathBuf::from).and_then(|p|std::fs::read_to_string(p.join("Cloudtap").join("install-path.txt")).ok())
-            .map(|s|s.trim().to_owned())
-            .filter(|s|valid_cloudtap_path(s))
-        { return vec![path]; }
         if let Some(cfg)=std::fs::read_to_string(crate::config::config_path()).ok().and_then(|s|crate::config::parse_live(&s).ok()) {
             let mut pins:Vec<String>=cfg.taskbar.pinned.unwrap_or_default().iter()
                 .filter_map(|p|crate::taskbar::pins::keys_for(p).exe)
@@ -166,7 +168,7 @@ fn all_apps() -> Vec<AppItem> {
     // Replace that non-launchable entry with its actual local exe.
     let cloudtap=cloudtap_paths();
     if !cloudtap.is_empty(){
-        list.retain(|a|!a.name.eq_ignore_ascii_case("cloudtap")&&!a.id.eq_ignore_ascii_case("cloudtap"));
+        list.retain(|a| !["cloudtap", "cloudtap.exe"].iter().any(|name| a.name.eq_ignore_ascii_case(name) || a.id.eq_ignore_ascii_case(name)));
         for path in cloudtap {list.push(AppItem{name:"Cloudtap".into(),id:format!("{EXE_PREFIX}{path}")});}
     }
     list
