@@ -1,7 +1,8 @@
 //! Win+1 to Win+9 for the dock's apps, in the dock's order (with Shift, a
 //! new window). Windows' own taskbar keeps these keys even while hidden and
 //! counts by its own order, so a low-level keyboard hook on its own thread
-//! takes them first. Every other key passes straight through.
+//! takes them first. Nexus also handles a bare Win tap and Win+L; other
+//! shortcuts are passed through to their existing handlers or Windows.
 
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -125,6 +126,10 @@ fn press_nothing() {
 }
 
 /// Keep Windows' actual lock/authentication path, not a desktop overlay.
+fn lock_chord(vk: u32, m: Mods) -> bool {
+    vk == u32::from(b'L') && m.win && !m.shift && !m.other
+}
+
 #[link(name="user32")]
 unsafe extern "system" { fn LockWorkStation() -> i32; }
 
@@ -169,8 +174,7 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
                 WIN_TAP.store(0,Ordering::Relaxed);
             }
             if !injected && !up && k.vkCode==u32::from(b'L'){
-                let m=mods();
-                if m.win&&!m.shift&&!m.other{
+                if lock_chord(k.vkCode, mods()){
                     // Only consume the shortcut if Windows accepted the
                     // genuine session-lock request; otherwise pass it through.
                     if unsafe{LockWorkStation()}!=0{
@@ -211,6 +215,17 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unmodified_win_l_requests_secure_lock() {
+        let win = Mods { win: true, ..Mods::default() };
+        assert!(lock_chord(u32::from(b'L'), win));
+        assert!(!lock_chord(u32::from(b'L'), Mods::default()));
+        assert!(!lock_chord(u32::from(b'L'), Mods { shift: true, ..win }));
+        assert!(!lock_chord(u32::from(b'L'), Mods { other: true, ..win }));
+        assert!(!lock_chord(u32::from(b'E'), win));
+        assert!(!lock_chord(u32::from(b'D'), win));
+    }
 
     #[test]
     fn only_win_and_a_digit_is_taken() {
