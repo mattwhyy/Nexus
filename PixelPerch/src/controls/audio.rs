@@ -4,7 +4,7 @@ use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Foundation::S_OK;
 use windows::Win32::Media::Audio::{
-    AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+    AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
     IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
@@ -32,7 +32,9 @@ pub struct AppVolume {
 }
 
 /// One audio session; an app can have several.
+#[derive(Clone)]
 struct Session {
+    active: bool,
     key: String,
     name: String,
     level: f32,
@@ -130,14 +132,59 @@ impl Audio {
 
     /// The default speakers' live app sessions, without Windows' own sounds.
     fn sessions(&self) -> Vec<(Session, ISimpleAudioVolume)> {
-        let read = || -> Result<Vec<(Session, ISimpleAudioVolume)>> {
-            let device = unsafe { self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole)? };
-            let manager: IAudioSessionManager2 = unsafe { device.Activate(CLSCTX_ALL, None)? };
-            let list = unsafe { manager.GetSessionEnumerator()? };
-            let n = unsafe { list.GetCount()? };
-            Ok((0..n).filter_map(|i| session(unsafe { list.GetSession(i) }.ok()?.cast().ok()?)).collect())
+        let Ok(device) = (unsafe { self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }) else { return Vec::new() };
+        sessions_on(&device, true).unwrap_or_default()
+    }
+
+    /// The music player's Windows mixer state, across *all* active render
+    /// endpoints. Cloudtap's rodio output and its DRM host can both create
+    /// sessions; both have the same executable identity. Never change the
+    /// speaker master gain as a fallback for a missing player session.
+    ///
+    /// Select only a unique app, preferring currently active sessions;
+    /// apply a write to every matching session, including an idle deck or
+    /// host that may become audible on the next track. Read the actual
+    /// values back, rather than reporting an optimistic write as success.
+    pub fn music_volume(
+        &self,
+        select: impl Fn(&[AppVolume]) -> Option<String>,
+        change: Option<(Option<f32>, bool)>,
+    ) -> Result<Option<AppVolume>> {
+        let devices = unsafe { self.enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)? };
+        let n = unsafe { devices.GetCount()? };
+        let mut sessions = Vec::new();
+        for i in 0..n {
+            if let Ok(device) = unsafe { devices.Item(i) } {
+                sessions.extend(sessions_on(&device, false).unwrap_or_default());
+            }
+        }
+        let active = app_rows(sessions.iter().filter(|(s, _)| s.active).map(|(s, _)| s.clone()).collect());
+        let all = app_rows(sessions.iter().map(|(s, _)| s.clone()).collect());
+        // If a unique active match exists it wins. Otherwise only use a
+        // unique match across all sessions (e.g. the player is paused).
+        let Some(key) = select(&active).or_else(|| select(&all)) else {
+            return Ok(None);
         };
-        read().unwrap_or_default()
+        let mut selected: Vec<Session> = Vec::new();
+        for (mut session, vol) in sessions.into_iter().filter(|(s, _)| s.key.eq_ignore_ascii_case(&key)) {
+            if let Some((level, muted)) = change {
+                unsafe {
+                    if let Some(level) = level {
+                        vol.SetMasterVolume(level.clamp(0.0, 1.0), std::ptr::null())?;
+                    }
+                    if session.muted != muted {
+                        vol.SetMute(muted, std::ptr::null())?;
+                    }
+                    session.level = vol.GetMasterVolume()?;
+                    session.muted = vol.GetMute()?.as_bool();
+                }
+            }
+            selected.push(session);
+        }
+        if selected.iter().any(|s| s.active) {
+            selected.retain(|s| s.active);
+        }
+        Ok(app_rows(selected).into_iter().next())
     }
 
     pub fn list_outputs(&self) -> Vec<Output> {
@@ -157,19 +204,31 @@ impl Audio {
 
 /// A session with its program and level; None for Windows' own sounds, a
 /// session that has ended, or one whose program can't be read.
-fn session(c: IAudioSessionControl2) -> Option<(Session, ISimpleAudioVolume)> {
+fn sessions_on(device: &IMMDevice, friendly: bool) -> Result<Vec<(Session, ISimpleAudioVolume)>> {
     unsafe {
-        if c.IsSystemSoundsSession() == S_OK || c.GetState().ok()? == AudioSessionStateExpired {
+        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        let list = manager.GetSessionEnumerator()?;
+        let n = list.GetCount()?;
+        Ok((0..n).filter_map(|i| session(list.GetSession(i).ok()?.cast().ok()?, friendly)).collect())
+    }
+}
+
+fn session(c: IAudioSessionControl2, friendly: bool) -> Option<(Session, ISimpleAudioVolume)> {
+    unsafe {
+        let state = c.GetState().ok()?;
+        if c.IsSystemSoundsSession() == S_OK || state == AudioSessionStateExpired {
             return None;
         }
         let key = crate::taskmgr::sys::exe_path(c.GetProcessId().ok()?)?;
-        let name = crate::taskmgr::sys::file_description(&key)
+        // Version-resource lookups are unnecessary for music's fast mixer
+        // polling; the executable path is the identity.
+        let name = friendly.then(|| crate::taskmgr::sys::file_description(&key)).flatten()
             .filter(|d| !d.trim().is_empty())
             .unwrap_or_else(|| std::path::Path::new(&key).file_stem().map_or_else(|| key.clone(), |s| s.to_string_lossy().into_owned()));
         let vol: ISimpleAudioVolume = c.cast().ok()?;
         let level = vol.GetMasterVolume().ok()?;
         let muted = vol.GetMute().ok()?.as_bool();
-        Some((Session { key, name, level, muted }, vol))
+        Some((Session { key, name, level, muted, active: state == AudioSessionStateActive }, vol))
     }
 }
 
@@ -240,7 +299,7 @@ mod tests {
     use super::*;
 
     fn session(key: &str, name: &str, level: f32) -> Session {
-        Session { key: key.into(), name: name.into(), level, muted: false }
+        Session { key: key.into(), name: name.into(), level, muted: false, active: true }
     }
 
     #[test]

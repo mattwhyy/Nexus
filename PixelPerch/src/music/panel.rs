@@ -16,7 +16,7 @@ use super::session::MusicService;
 use super::timeline::{estimate_position, steady_position};
 use super::{MediaSnapshot, MusicAction, empty};
 use crate::config::Rgba;
-use crate::controls::audio::{AppVolume, Audio};
+use crate::controls::audio::AppVolume;
 use crate::events::{AppEvent, EventSender};
 use crate::layout::RectF;
 use crate::log;
@@ -266,17 +266,21 @@ pub fn app_name(app_id: &str) -> String {
 /// The audio row of the player behind a media session, matched by program
 /// name: the session's AppUserModelID names it ("Spotify.exe", "Chrome",
 /// "SpotifyAB.SpotifyMusic_...!Spotify"), while a row's key is its exe path.
-/// None when nothing matches, and the caller keeps the master volume.
-fn player_row<'a>(apps: &'a [AppVolume], app_id: &str) -> Option<&'a AppVolume> {
+/// None when nothing matches or several paths are ambiguous.
+pub(super) fn player_row<'a>(apps: &'a [AppVolume], app_id: &str) -> Option<&'a AppVolume> {
     let id = app_id.to_ascii_lowercase();
     // Firefox publishes a hash of its install path instead of its name.
     let id = if id == "308046b0af4a39cb" { "firefox".to_string() } else { id };
     let tokens: Vec<&str> = id.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| !t.is_empty()).collect();
-    apps.iter().find(|a| {
+    let exact = id == "cloudtap" || id == "cloudtap.exe";
+    let mut matched = apps.iter().filter(|a| {
         let exe = a.key.rsplit(['\\', '/']).next().unwrap_or(&a.key).to_ascii_lowercase();
         let stem = exe.strip_suffix(".exe").unwrap_or(&exe);
+        if exact { return stem == "cloudtap"; }
         !stem.is_empty() && tokens.iter().any(|t| *t == stem || (stem.len() >= 4 && t.starts_with(stem)))
-    })
+    });
+    let row = matched.next()?;
+    matched.next().is_none().then_some(row)
 }
 
 fn now_ms() -> u64 {
@@ -299,10 +303,9 @@ pub struct MusicPanel {
     pressed: Option<(MusicAction, u64)>,
     /// The position last shown, for the track it belongs to.
     shown_pos: Option<(TrackKey, u64)>,
-    /// The volume row's level and mute: the player's own when its audio
-    /// session is found (`volume_key` is then its exe path), else the
-    /// speakers' master volume.
-    audio: Option<Audio>,
+    /// Per-player Windows mixer worker, alive only while this tab is open.
+    mixer: Option<super::volume::Mixer>,
+    mixer_app: Option<String>,
     volume: Option<(f32, bool)>,
     volume_key: Option<String>,
     /// For while nothing plays.
@@ -330,7 +333,8 @@ impl MusicPanel {
             lyrics_pending: None,
             pressed: None,
             shown_pos: None,
-            audio: None,
+            mixer: None,
+            mixer_app: None,
             volume: None,
             volume_key: None,
             last: None,
@@ -352,28 +356,35 @@ impl MusicPanel {
         if let Some(id)=want{self.capture=Some(super::spectrum::Capture::start(id,self.volume_key.clone()));}
     }
 
-    /// Re-reads the default speaker (it may have changed) and the volume
-    /// row: the followed player's own level when its session is found, so
-    /// the slider moves that player and not everything; else the master.
-    fn refresh_volume(&mut self) {
-        self.audio = Audio::new().ok();
-        self.volume_key = None;
-        self.volume = self.audio.as_ref().and_then(Audio::volume);
-        let row = match (&self.audio, &self.snap) {
-            (Some(audio), Some(snap)) => player_row(&audio.apps(), &snap.app_id).map(|r| (r.level, r.muted, r.key.clone())),
-            _ => None,
-        };
-        if let Some((level, muted, key)) = row {
-            self.volume = Some((level, muted));
-            self.volume_key = Some(key);
+    fn sync_volume(&mut self) {
+        let want = self.snap.as_ref().filter(|_| self.open).map(|s| s.app_id.clone());
+        if self.mixer_app != want {
+            self.mixer = None;
+            self.mixer_app = want.clone();
+            self.volume = None;
+            self.volume_key = None;
+            if let Some(id) = want {
+                self.mixer = super::volume::Mixer::start(id);
+            }
+        }
+        if let Some(report) = self.mixer.as_ref().and_then(|m| m.report()) {
+            self.volume_key = report.as_ref().map(|r| r.key.clone());
+            self.volume = report.map(|r| (r.level, r.muted));
         }
     }
 
     /// The volume row under the play buttons: a mute button and a bar.
     fn draw_volume(&mut self, p: &mut Painter, r: RectF, accent: Rgba, hits: &mut Vec<HitRegion>) {
-        let Some((level, muted)) = self.volume else { return };
         let theme = p.theme.clone();
         let y = r.y + r.h - 10.0;
+        let Some((level, muted)) = self.volume else {
+            // Reserve the same row while resolving the Windows audio
+            // session. Do not offer a misleading system-volume slider.
+            self.icons.draw(p,Icon::Volume,r.x+14.0,y,16.0,Rgba(theme.subtext.0,theme.subtext.1,theme.subtext.2,0x70));
+            p.text("Volume unavailable",RectF{x:r.x+32.0,y:y-10.0,w:r.w-36.0,h:20.0},
+                &TextStyle{size:10.5,color:theme.subtext,..Default::default()});
+            return;
+        };
         let icon = RectF { x: r.x + 4.0, y: y - 10.0, w: 20.0, h: 20.0 };
         self.icons.draw(p,if muted||level<=0.0{Icon::VolumeMuted}else if level<0.5{Icon::VolumeLow}else{Icon::Volume},icon.x+10.0,y,16.0,theme.subtext);
         p.light_as(icon,8.0);
@@ -492,6 +503,7 @@ impl Panel for MusicPanel {
 
     fn on_open(&mut self, ctx: &mut Ctx) {
         self.open=true;
+        self.sync_volume();
         self.sync_capture();
         if self.snap.is_none() {
             self.places = empty::places(ctx.dev, &ctx.cfg.music.player, ctx.cfg.taskbar.pinned.as_deref().unwrap_or_default(), ctx.cfg.music.icons_only);
@@ -500,6 +512,7 @@ impl Panel for MusicPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open=false;
+        self.sync_volume();
         self.sync_capture();
         self.spectrum.fill(0.0);
         self.drag = None;
@@ -508,6 +521,7 @@ impl Panel for MusicPanel {
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let Some(s) = self.snap.clone() else { return empty::draw(p, area, self.last.as_ref(), &self.places, &mut self.brands, hits) };
+        self.sync_volume();
         let accent = self.accent(theme.accent);
         let now = now_ms();
         let key = (s.title.clone(), s.artist.clone());
@@ -584,35 +598,20 @@ impl Panel for MusicPanel {
                 true
             }
             Action::SetVolume(f) => {
-                let f = f.clamp(0.0, 1.0);
-                if let Some(a) = &self.audio {
-                    let done = match &self.volume_key {
-                        Some(key) => a.set_app_volume(key, f),
-                        None => a.set_volume(f),
-                    };
-                    if let Err(e) = done {
-                        log::debug(&format!("music volume: {e}"));
-                    }
-                }
-                if let Some(v) = &mut self.volume {
-                    v.0 = f;
-                    if f > 0.0 {
-                        v.1 = false;
-                    }
+                if let (Some(mixer), Some(v)) = (&self.mixer, &mut self.volume) {
+                    let f = f.clamp(0.0, 1.0);
+                    // The drag handler only queues a coalesced request;
+                    // Core Audio enumeration and writes run off the UI thread.
+                    mixer.change(Some(f), f <= 0.0);
+                    *v = (f, f <= 0.0);
                 }
                 true
             }
             Action::ToggleMute => {
-                if let (Some(a), Some(v)) = (&self.audio, &mut self.volume) {
+                if let (Some(mixer), Some(v)) = (&self.mixer, &mut self.volume) {
                     let m = !v.1;
-                    let done = match &self.volume_key {
-                        Some(key) => a.set_app_mute(key, m),
-                        None => a.set_speaker_mute(m),
-                    };
-                    match done {
-                        Ok(()) => v.1 = m,
-                        Err(e) => log::debug(&format!("music mute: {e}")),
-                    }
+                    mixer.change(None, m);
+                    v.1 = m;
                 }
                 true
             }
@@ -630,20 +629,12 @@ impl Panel for MusicPanel {
                 }
                 self.update_art(ctx);
                 self.maybe_fetch_lyrics(ctx);
-                self.refresh_volume();
+                self.sync_volume();
                 self.sync_capture();
                 true
             }
-            AppEvent::Volume { level, muted } => {
-                // The master volume moved; the row shows the player's own
-                // level when it has one, and that did not change.
-                if self.volume_key.is_some() {
-                    false
-                } else {
-                    self.volume = Some((*level, *muted));
-                    self.snap.is_some()
-                }
-            }
+            // Speaker events belong to Quick Controls, not this slider.
+            AppEvent::Volume { .. } => false,
             AppEvent::Lyrics { key, lines } => {
                 if self.lyrics_pending.as_ref() == Some(key) {
                     self.lyrics_pending = None;
@@ -661,7 +652,7 @@ impl Panel for MusicPanel {
     fn tick_ms(&self) -> Option<u32> {
         let moving = self.snap.as_ref().is_some_and(|s| s.playing) || self.spectrum.iter().any(|&v|v>0.02);
         let age = self.pressed.map(|(_, at)| now_ms().saturating_sub(at));
-        frame_interval(moving, age)
+        frame_interval(moving, age).or_else(|| (self.open && self.snap.is_some()).then_some(300))
     }
 
     fn live(&self) -> Option<Live> {
@@ -764,6 +755,10 @@ mod tests {
         assert_eq!(key("308046B0AF4A39CB"), Some(r"c:\apps\firefox.exe"));
         assert_eq!(key("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), None);
         assert_eq!(key(""), None);
+        let cloudtap = vec![app(r"c:\apps\cloud.exe"), app(r"c:\apps\Cloudtap.exe"), app(r"c:\apps\cloudtap-helper.exe")];
+        assert_eq!(player_row(&cloudtap,"cloudtap").map(|r|r.key.as_str()),Some(r"c:\apps\Cloudtap.exe"));
+        let ambiguous = vec![app(r"c:\apps\Cloudtap.exe"),app(r"d:\dev\Cloudtap.exe")];
+        assert!(player_row(&ambiguous,"cloudtap").is_none());
     }
 
     fn playing() -> MusicPanel {
