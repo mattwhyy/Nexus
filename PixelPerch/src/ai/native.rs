@@ -49,7 +49,6 @@ struct Model{slug:String,label:String}
 #[derive(Default)]
 pub(super) struct NativeAssistant{
     checked:bool,
-    chatgpt:bool,
     runtime_ready:bool,
     sharing:bool,
     account:String,
@@ -103,7 +102,7 @@ impl NativeAssistant{
     }
     fn begin(&mut self,op:Operation,ctx:&Ctx){
         if self.active.is_some(){return}
-        let (id,cancel,kind)=bridge::start(op,ctx.tx.clone(),!self.chatgpt);
+        let (id,cancel,kind)=bridge::start(op,ctx.tx.clone(),true);
         self.active=Some(Active{id,cancel});
         self.status=match kind{
             Kind::Session=>"Checking connection…",Kind::SignIn=>"Complete sign-in in your browser…",
@@ -113,9 +112,9 @@ impl NativeAssistant{
     fn refresh(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
         self.checked=true;
-        self.runtime_ready=if self.chatgpt {bridge::runtime().is_some()} else {bridge::groq_runtime().is_some()};
+        self.runtime_ready=if false {bridge::runtime().is_some()} else {bridge::groq_runtime().is_some()};
         if !self.runtime_ready{
-            self.sharing=false;self.status=if self.chatgpt {"First-time setup: install Node.js 22.12+ if needed, then select Setup."}else{"Groq needs Node.js 22.12+. Install it and restart Nexus."}.into();
+            self.sharing=false;self.status=if false {"First-time setup: install Node.js 22.12+ if needed, then select Setup."}else{"Groq needs Node.js 22.12+. Install it and restart Nexus."}.into();
         }else{self.begin(Operation::Session,ctx)}
     }
     fn clear(&mut self){
@@ -144,10 +143,10 @@ impl NativeAssistant{
         }
         if !self.sharing{return}
         let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
-        if text.len()>if self.chatgpt {32_000}else{4000} {self.status="Message too long.".into();return}
-        if self.chatgpt&&self.history.len()>=38{self.status="Conversation too long. Start a new chat.".into();return}
-        if !self.chatgpt&&self.attachment.is_some()&&!model.starts_with("qwen/"){self.status="Select Qwen to send screenshots.".into();return}
-        if !self.chatgpt&&self.history.len()>10{let drop=self.history.len()-10;self.history.drain(..drop);}
+        if text.len()>if false {32_000}else{4000} {self.status="Message too long.".into();return}
+        if false&&self.history.len()>=38{self.status="Conversation too long. Start a new chat.".into();return}
+        if true&&self.attachment.is_some()&&!model.starts_with("qwen/"){self.status="Select Qwen to send screenshots.".into();return}
+        if true&&self.history.len()>10{let drop=self.history.len()-10;self.history.drain(..drop);}
         let content=if let Some(a)=self.attachment.as_ref(){
             let png=match a.annotated_png(){Ok(p)=>p,Err(e)=>{self.status=e;return}};
             json!([{"type":"input_text","text":text},{"type":"input_image","image_url":bridge::image_url(&png)}])
@@ -200,11 +199,11 @@ impl NativeAssistant{
                                 self.models=value.as_array().into_iter().flatten().filter_map(|m|{
                                     let slug=m["slug"].as_str()?;let label=m["displayName"].as_str()?;
                                     let identity=format!("{slug} {label}").to_ascii_lowercase();
-                                    if identity.contains("astra")||identity.contains("codex"){return None}
+                                    if slug!="qwen/qwen3.8-27b"{return None}
                                     Some(Model{slug:slug.into(),label:label.into()})
                                 }).collect();
-                                self.selected=if !self.chatgpt&&!self.models.is_empty(){Some(0)}else{None};
-                                self.status=if self.models.is_empty(){"No supported models available."}else if !self.chatgpt {"Groq · Free-plan key required"}else{"Select a model. Choose a lightweight option to conserve plan usage."}.into();
+                                self.selected=if true&&!self.models.is_empty(){Some(0)}else{None};
+                                self.status=if self.models.is_empty(){"Qwen is unavailable."}else{""}.into();
                             }
                             Kind::Turn=>{
                                 let text=value["text"].as_str().unwrap_or("").trim();
@@ -218,7 +217,7 @@ impl NativeAssistant{
                                     }
                                 }else{self.history.pop();self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
                                 self.partial.clear();
-                                if !self.chatgpt{
+                                if true{
                                     // Do not retain or resend a previously submitted image.
                                     for m in &mut self.history{
                                         if let Some(parts)=m["content"].as_array(){
@@ -226,7 +225,7 @@ impl NativeAssistant{
                                             m["content"]=json!(format!("{text}\n[Earlier screenshot omitted]"));
                                         }
                                     }
-                                    self.status=if value["local"]==true {"Local · zero AI requests".into()}else if value["toolCalls"]==0 {"Ready · no local actions".into()}else{"Ready · see verified action results".into()};
+                                    self.status.clear();
                                     if value["local"]!=true{self.last_usage=format!("{} tokens · {} requests · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));}
                                 }else{self.status="Ready · ChatGPT plan".into();}
                                 self.scroll=0.0;
@@ -254,12 +253,9 @@ impl NativeAssistant{
     pub fn on_action(&mut self,id:usize,ctx:&mut Ctx)->bool{
         let idle=self.active.is_none();
         match id{
-            PROVIDER if idle=>{self.clear();self.chatgpt=!self.chatgpt;self.sharing=false;self.models.clear();self.selected=None;self.refresh(ctx)}
-            SETUP if idle=>{self.status=match bridge::launch_setup(!self.chatgpt){Ok(())=>"Finish setup in PowerShell, then click Refresh.".into(),Err(e)=>e}}
+            SETUP if idle=>{self.status=match bridge::launch_setup(true){Ok(())=>"Finish setup in PowerShell, then click Refresh.".into(),Err(e)=>e}}
             REFRESH if idle=>self.refresh(ctx),
-            SIGN_IN if idle&&self.chatgpt&&bridge::runtime().is_some()=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::SignIn,ctx)}
-            USAGE=>crate::controls::system::open(if self.chatgpt{"https://chatgpt.com/settings/usage"}else{"https://console.groq.com/settings/limits"}),
-            MODEL if idle&&!self.models.is_empty()=>{self.selected=Some(self.selected.map_or(0,|i|(i+1)%self.models.len()));self.status=if self.chatgpt{"Ready · ChatGPT plan. Check usage settings to disable credit use."}else{"Groq · Use a Free-plan key. No automatic fallback."}.into();}
+            USAGE=>crate::controls::system::open(if false{"https://chatgpt.com/settings/usage"}else{"https://console.groq.com/settings/limits"}),
             NEW if idle=>{self.clear();self.status="New chat · previous conversation cleared".into();self.input.keys.focus(ctx.hwnd)}
             COPY if !self.last_answer.is_empty()=>{let _=crate::clipboard::watch::write(ctx.hwnd,crate::clipboard::watch::Payload::Text(&self.last_answer));self.status="Copied response".into();}
             EDIT if idle&&!self.last_prompt.is_empty()=>{self.input.set(&self.last_prompt);self.input.keys.focus(ctx.hwnd);self.status="Edit and send as a new message".into();}
@@ -303,7 +299,7 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
-    pub fn tick_ms(&self)->Option<u32>{Some(if self.active.is_some()||self.marking{33}else{150})}
+    pub fn tick_ms(&self)->Option<u32>{Some(33)}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
     pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
         if self.active.is_some()||!self.annotation.contains(x,y){return false}
@@ -333,7 +329,7 @@ impl NativeAssistant{
         }else if self.transcript.is_empty()&&self.partial.is_empty(){
             let welcome=if self.sharing{
                 "Ask me anything. I can also create calendar reminders, notes and timers.\n\nTry **Set a 25-minute timer** — it runs locally with no API request.\n\nYour conversation stays here until you start a new chat."
-            }else if self.chatgpt{
+            }else if false{
                 "Connect ChatGPT using Setup and Sign in, or switch to Groq. Your plan allowance applies."
             }else{
                 "Connect a **free Groq key** to start chatting. Use Connect key, then Refresh. Local timer commands work without an AI account."
@@ -420,22 +416,15 @@ impl NativeAssistant{
         icon(p,'\u{E710}',NEW,false,idle,hits);
         if !connected{icon(p,'\u{E72C}',REFRESH,false,idle,hits);}
         let mut x=head.x+34.0;
-        let provider=if self.chatgpt{"ChatGPT ›"}else{"Groq ›"};
-        button(p,RectF{x,y:head.y+2.0,w:70.0,h:27.0},provider,PROVIDER,false,idle,hits);x+=76.0;
-        let free=(right-x-4.0).max(1.0);
-        if connected{
-            let model=self.selected.and_then(|i|self.models.get(i)).map_or("Select model",|m|m.label.as_str());
-            button(p,RectF{x,y:head.y+2.0,w:free.min(190.0),h:27.0},model,if self.models.is_empty(){REFRESH}else{MODEL},false,idle,hits);
-        }else if self.chatgpt{
-            let w=(free*0.38).max(1.0);
-            button(p,RectF{x,y:head.y+2.0,w,h:27.0},"Setup",SETUP,false,idle,hits);
-            button(p,RectF{x:x+w+4.0,y:head.y+2.0,w:(free-w-4.0).max(1.0),h:27.0},"Sign in",SIGN_IN,true,idle&&self.runtime_ready,hits);
-        }else{
-            button(p,RectF{x,y:head.y+2.0,w:free.min(132.0),h:27.0},"Connect key",SETUP,true,idle,hits);
+        p.text("Groq · Qwen 3.8 27B",RectF{x,y:head.y+2.0,w:(right-x-4.0).max(1.0),h:27.0},&TextStyle{size:12.0,weight:600,color:t.text,..Default::default()});
+        if !connected {
+            x+= (right-x-4.0).min(160.0);
+            let free=(right-x-4.0).max(1.0);
+            if free>=50.0 {button(p,RectF{x,y:head.y+2.0,w:free,h:27.0},"Connect key",SETUP,true,idle,hits);}
         }
         let status=RectF{x:area.x+2.0,y:area.y+35.0,w:area.w-4.0,h:17.0};
-        p.text(&self.status,status,&style(t.subtext,11.0));
-        let mut top=status.y+status.h+3.0;
+        if !self.status.is_empty(){p.text(&self.status,status,&style(t.subtext,11.0));}
+        let mut top=if self.status.is_empty(){head.y+head.h+4.0}else{status.y+status.h+3.0};
         if self.usage_details{
             let r=RectF{x:area.x,y:top,w:area.w,h:20.0};
             p.round_rect(r,6.0,faint(t.text,0x0F));
@@ -510,12 +499,27 @@ fn icon_button(p:&mut Painter,r:RectF,glyph:char,id:usize,primary:bool,enabled:b
     if enabled{hits.push(HitRegion{rect:r,action:Action::Ai(id),drag:false});}
 }
 
-fn orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,active:bool){
-    let phase=if active{(unsafe{GetTickCount64()}%2400) as f32/2400.0*std::f32::consts::TAU}else{0.8};
-    for i in (0..5).rev(){p.circle(x,y,r+1.5+i as f32*1.1,faint(c,9+i*2));}
-    p.circle(x,y,r,faint(c,225));
-    p.circle(x+(phase.cos()*0.21)*r,y+(phase.sin()*0.20)*r,r*0.68,Rgba(255,255,255,95));
-    p.circle(x-r*0.31,y-r*0.33,r*0.23,Rgba(255,255,255,175));
+pub(crate) fn orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,active:bool){
+    let period=if active{1800}else{5600};
+    let phase=(unsafe{GetTickCount64()}%period) as f32/period as f32*std::f32::consts::TAU;
+    for i in (0..4).rev(){p.circle(x,y,r*(0.95+i as f32*0.10),faint(c,6+i*3));}
+    p.circle(x,y,r*0.82,Rgba(c.0/5,c.1/5,c.2/5,245));
+    // Three independently rotating luminous elliptical field lines.
+    for i in 0..3{
+        let angle=phase*if i==1{-1.0}else{1.0}+i as f32*std::f32::consts::PI/3.0;
+        let (sn,cs)=angle.sin_cos();
+        let pts:Vec<_>=(0..=32).map(|j|{
+            let a=j as f32/32.0*std::f32::consts::TAU;
+            let u=a.cos()*r*0.92;let v=a.sin()*r*(0.30+i as f32*0.14);
+            Vector2{x:x+u*cs-v*sn,y:y+u*sn+v*cs}
+        }).collect();
+        p.stroke(&pts,(r*0.10).max(0.7),faint(c,140+i*45));
+        let a=phase*1.6+i as f32*2.0;
+        let u=a.cos()*r*0.92;let v=a.sin()*r*(0.30+i as f32*0.14);
+        p.circle(x+u*cs-v*sn,y+u*sn+v*cs,r*0.13,Rgba(235,244,255,235));
+    }
+    let pulse=0.16+0.07*(phase*2.0).sin();
+    p.circle(x,y,r*pulse,Rgba(245,248,255,240));
 }
 
 struct Block{layout:IDWriteTextLayout,height:f32,code:bool}

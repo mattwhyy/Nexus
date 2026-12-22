@@ -52,7 +52,7 @@ const SHOULDER: f32 = 10.0;
 /// How much of a tucked dock's window stays on the screen's edge (px).
 const STRIP_PX: i32 = 2;
 /// Nexus bottom auto-hide: fade icons as the glass morphs.
-const COLLAPSED_FADE_MS: i64 = 120;
+const COLLAPSED_FADE_MS: i64 = 90;
 
 fn collapsed_rect(dock: RectI, scale: f32, width: f32, height: f32) -> RectI {
     let w = ((width * scale).round() as i32).clamp(1, dock.width().max(1));
@@ -654,7 +654,7 @@ impl Bar {
             self.set_window(outer)?;
             let (r, sh) = (self.radius_px(), self.shoulder_px());
             self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, self.hang, sh, true)?;
-            self.visual.fade_content(1.0, 150, 65)?;
+            self.visual.fade_content(1.0, 160, 90)?;
             return Ok(());
         }
         self.dock.map_or(Ok(()), |d| self.jump_to(d))
@@ -798,7 +798,11 @@ impl Bar {
         let rest = self.dock_for(parts.len, rest_swell());
         self.rest = Some(rest);
         let swollen = !self.lens.at_rest() || self.dock.is_some_and(|d| across(d, vertical) != across(rest, vertical));
-        let res = if swollen { self.swell_to(dock, parts.len) } else { self.spring_to(dock) };
+        // A notification or clock refresh must not replace the pill spring
+        // with a full-width dock shape while hidden.
+        let res = if self.uses_pill() && self.hiding.place() == Place::Tucked {
+            if self.dock != Some(dock) { self.jump_to(dock) } else { Ok(()) }
+        } else if swollen { self.swell_to(dock, parts.len) } else { self.spring_to(dock) };
         if let Err(e) = res {
             log::debug(&format!("taskbar resize failed: {e}"));
         }

@@ -2,8 +2,6 @@
 import {userInput,NexusTurnError} from './nexus-turn.mjs';
 export const MODELS=[
  {slug:'qwen/qwen3.8-27b',displayName:'Qwen 3.8 27B',vision:true},
- {slug:'openai/gpt-oss-120b',displayName:'GPT-OSS 120B',vision:false},
- {slug:'openai/gpt-oss-20b',displayName:'GPT-OSS 20B',vision:false},
 ];
 const fail=(code,message)=>{throw new NexusTurnError(code,message)};
 const names=new Set(['create_reminder','list_reminders','create_note','start_timer']);

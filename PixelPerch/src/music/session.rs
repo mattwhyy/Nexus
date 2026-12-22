@@ -55,6 +55,15 @@ pub fn players_seen() -> Vec<String> {
     SEEN.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
+/// Accept only dedicated music applications, never generic browser or game
+/// media sessions. Cloudtap registers the exact AUMID "cloudtap".
+pub fn music_source(id: &str) -> bool {
+    let name=id.rsplit(['\\','/']).next().unwrap_or(id).to_ascii_lowercase();
+    let exe=name.strip_suffix(".exe").unwrap_or(&name);
+    matches!(exe,"cloudtap"|"spotify"|"applemusic"|"itunes"|"tidal"|"deezer"|"foobar2000"|"musicbee"|"aimp"|"winamp"|"ytm-rs"|"youtube-music"|"amazonmusic")
+        || ["spotifyab.spotifymusic_","appleinc.applemusicwin_","microsoft.zunemusic_","deezer.","tidal."].iter().any(|prefix|name.starts_with(*prefix))
+}
+
 /// Largest thumbnail we read (bytes); art is small, this guards odd sources.
 const MAX_ART_BYTES: u32 = 4 * 1024 * 1024;
 const TICKS_PER_MS: i64 = 10_000;
@@ -240,6 +249,8 @@ fn refresh(weak: &Weak<Shared>) {
     let mut kept = Vec::with_capacity(list.len());
     let mut old = std::mem::take(&mut st.sessions);
     for s in list {
+        let id=s.SourceAppUserModelId().map(|h|h.to_string_lossy()).unwrap_or_default();
+        if cfg!(feature = "nexus") && !music_source(&id) { continue; }
         let t = match old.iter().position(|t| t.session == s) {
             Some(i) => old.swap_remove(i),
             None => Tracked {
@@ -453,5 +464,13 @@ mod tests {
         assert!(keep(APPLE, "AC-DC", ""));
         assert!(keep(APPLE, "Queen \u{2014} Live", "Live Killers"));
         assert!(keep("Spotify.exe", "Queen \u{2014} Jazz", ""));
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    #[test] fn dedicated_music_only() {
+        for id in ["cloudtap","Cloudtap.exe","SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify","MusicBee.exe"] {assert!(super::music_source(id));}
+        for id in ["Brave","chrome.exe","Discord","game.exe",""] {assert!(!super::music_source(id));}
     }
 }
