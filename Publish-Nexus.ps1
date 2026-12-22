@@ -21,7 +21,7 @@ try {
     New-Item -ItemType Directory -Path $work | Out-Null
     $program = Join-Path $work 'program'
     New-Item -ItemType Directory -Path $program | Out-Null
-    foreach ($name in @('Nexus.exe','Update.ps1','Nexus-Identity.ps1','build-revision.txt','LICENSE-PixelPerch','LICENSE-rustyfiles','LICENSE-HyperTask','LICENSE-InalSans.txt','identity')) {
+    foreach ($name in @('Nexus.exe','Update.ps1','Nexus-Identity.ps1','build-revision.txt','LICENSE-PixelPerch','LICENSE-rustyfiles','LICENSE-HyperTask','LICENSE-InalSans.txt','identity','assistant')) {
         Copy-Item -LiteralPath (Join-Path $BundlePath $name) -Destination $program -Recurse
     }
     $zip = Join-Path $work 'Nexus-windows-x64.zip'

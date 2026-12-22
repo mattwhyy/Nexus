@@ -87,6 +87,13 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\package\content\Asse
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Nexus-Identity.ps1') -Destination (Join-Path $bundle 'Nexus-Identity.ps1') -Force
 & (Join-Path $bundle 'Nexus-Identity.ps1') -EmbedOnly
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Update.ps1') -Destination (Join-Path $bundle 'Update.ps1') -Force
+# Only public assistant setup sources, never local runtime data or credentials.
+$assistant = Join-Path $bundle 'assistant'
+New-Item -ItemType Directory -Force -Path (Join-Path $assistant 'runtime') | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assistant\Install-AssistantRuntime.ps1') -Destination $assistant -Force
+foreach ($file in @('nexus-turn.mjs','nexus-worker.mjs','extend-devkit.mjs')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "assistant\runtime\$file") -Destination (Join-Path $assistant 'runtime') -Force
+}
 $revision = & git -C $PSScriptRoot rev-parse HEAD
 if ($LASTEXITCODE -eq 0 -and $revision -match '^[0-9a-f]{40}$') {
     Set-Content -LiteralPath (Join-Path $bundle 'build-revision.txt') -Value $revision -Encoding Ascii

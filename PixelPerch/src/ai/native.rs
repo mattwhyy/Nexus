@@ -128,7 +128,7 @@ impl NativeAssistant{
     }
     pub fn on_event(&mut self,e:&AppEvent,ctx:&mut Ctx)->bool{
         match e{
-            AppEvent::AssistantImage(image) if self.active.is_none()=>{
+            AppEvent::AssistantImage(image)=>{
                 let bitmap=crate::render::image::upload_pbgra(ctx.dev,image.width,image.height,&image.pixels).ok();
                 self.attachment=Some(Attachment{png:image.png.clone(),bitmap,width:image.width,height:image.height});
                 self.status="Screenshot ready. It is sent only when you press Send.".into();

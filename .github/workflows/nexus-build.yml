@@ -105,6 +105,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path (Split-Path $manifest) | Out-Null
           $next | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $manifest -Encoding utf8
           Write-Host "Restored timestamps for $restored unchanged files out of $($next.Count) tracked sources."
+      - name: Test assistant transport
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate assistant helper
+        shell: pwsh
+        run: |
+          node --test assistant/runtime/nexus-turn.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Assistant mock tests failed.' }
+          node --check assistant/runtime/nexus-worker.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Assistant worker syntax check failed.' }
+          node --check assistant/runtime/extend-devkit.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Assistant DevKit extension syntax check failed.' }
       - name: Build Nexus
         id: build
         shell: pwsh

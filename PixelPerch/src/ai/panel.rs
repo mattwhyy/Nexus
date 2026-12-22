@@ -1,6 +1,8 @@
 //! A tile for every assistant the user keeps (#27).
 
 use super::{Face, Tile, tiles};
+use super::native::NativeAssistant;
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 use crate::config::Rgba;
 use crate::controls::system;
 use crate::events::AppEvent;
@@ -26,11 +28,12 @@ const GLYPH_APP: char = '\u{E71D}';
 pub struct AiPanel {
     brands: Brands,
     tiles: Vec<Tile>,
+    native: NativeAssistant,
 }
 
 impl Default for AiPanel {
     fn default() -> Self {
-        Self { brands: Brands::default(), tiles: tiles(&Default::default()) }
+        Self { brands: Brands::default(), tiles: tiles(&Default::default()), native: NativeAssistant::default() }
     }
 }
 
@@ -43,118 +46,24 @@ fn tile(i: usize, n: usize, area: RectF) -> RectF {
     RectF { x: area.x + (i % cols) as f32 * (w + GAP), y: area.y + (i / cols) as f32 * (h + GAP), w, h }
 }
 
-// The browser owns authentication and renders the official ChatGPT page.
-// Nexus neither injects scripts nor reads cookies, credentials or prompts.
-const CHAT_URL: &str = "https://chatgpt.com/?temporary-chat=true";
-
-/// Find a registered browser without assuming its install directory. Read
-/// App Paths only (no registry writes or URL-association changes).
-fn registered_browser(name: &str) -> Option<std::path::PathBuf> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_RT_REG_EXPAND_SZ, RegGetValueW};
-    use windows::core::{HSTRING, PCWSTR};
-    let key = HSTRING::from(format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}"));
-    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        let mut size = 0u32;
-        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
-        if unsafe { RegGetValueW(hive, &key, PCWSTR::null(), flags, None, None, Some(&mut size)) }.ok().is_err()
-            || !(2..=65536).contains(&size) { continue; }
-        let mut buf = vec![0u16; size.div_ceil(2) as usize];
-        if unsafe { RegGetValueW(hive, &key, PCWSTR::null(), flags, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) }.ok().is_ok() {
-            let text = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
-            let path = std::path::PathBuf::from(text.trim().trim_matches('"'));
-            if path.is_file() { return Some(path); }
-        }
-    }
-    None
-}
-
-fn browser_candidates(name: &str, relative: &str) -> Vec<std::path::PathBuf> {
-    let mut paths: Vec<_> = registered_browser(name).into_iter().collect();
-    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "LOCALAPPDATA"] {
-        if let Some(root) = std::env::var_os(var) {
-            let path = std::path::PathBuf::from(root).join(relative);
-            if !paths.contains(&path) && path.is_file() { paths.push(path); }
-        }
-    }
-    paths
-}
-
-/// Launch the official ChatGPT page ONLY in Chromium app-window mode.
-/// Brave is preferred to reuse the user's regular signed-in browser profile.
-/// Never fall back to ShellExecute(URL), which would open an ordinary tab.
-pub(crate) fn open_compact_chat() -> bool {
-    for (name, relative) in [
-        ("brave.exe", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
-        ("msedge.exe", r"Microsoft\Edge\Application\msedge.exe"),
-        ("chrome.exe", r"Google\Chrome\Application\chrome.exe"),
-    ] {
-        for exe in browser_candidates(name, relative) {
-            match std::process::Command::new(&exe)
-                .arg(format!("--app={CHAT_URL}"))
-                .args(["--window-size=540,720", "--new-window"])
-                .spawn() {
-                Ok(_) => return true,
-                Err(e) => crate::log::debug(&format!("assistant {name}: {e}")),
-            }
-        }
-    }
-    false
-}
-
-// Only shown if the tab was reached by scrolling rather than a direct click.
-const ASSISTANT_BUTTONS: [(&str, &str); 2] = [
-    ("Open chat", "Temporary Chat"),
-    ("Capture & ask", "Select an area, then paste"),
-];
-
-fn assistant_rect(i: usize, area: RectF) -> RectF {
-    let gap = 7.0;
-    let w = (area.w - 3.0 * gap) / 2.0;
-    let h = (area.h - 67.0).max(0.0);
-    RectF {
-        x: area.x + gap + (i % 2) as f32 * (w + gap),
-        y: area.y + 43.0 + (i / 2) as f32 * (h + gap),
-        w, h,
-    }
-}
-
-fn draw_assistant(p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
-    let theme = p.theme.clone();
-    let title = TextStyle { size: 15.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-    let label = TextStyle { size: 13.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
-    let sub = TextStyle { size: 11.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
-    p.text("Nexus Assistant", RectF { y: area.y + 1.0, h: 22.0, ..area }, &title);
-    p.text("Click the AI tab to open chat directly", RectF { y: area.y + 24.0, h: 17.0, ..area }, &sub);
-    for (i, (name, detail)) in ASSISTANT_BUTTONS.iter().enumerate() {
-        let r = assistant_rect(i, area);
-        let c = if i == 0 { theme.accent } else { theme.text };
-        p.round_rect(r, 12.0, Rgba(c.0, c.1, c.2, if i == 0 { 0x35 } else { TILE_ALPHA }));
-        let y = r.y + ((r.h - 34.0) / 2.0).max(0.0);
-        p.text(name, RectF { y, h: 18.0, ..r }, &label);
-        p.text(detail, RectF { y: y + 18.0, h: 16.0, ..r }, &sub);
-        hits.push(HitRegion { rect: r, action: Action::Ai(i), drag: false });
-    }
-    p.text("Shift-click the AI tab to capture; Ctrl+V attaches your selection.", RectF { y: area.y + area.h - 17.0, h: 16.0, ..area }, &sub);
-}
-
 impl Panel for AiPanel {
     fn id(&self) -> PanelId {
         PanelId::Ai
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
-        if cfg!(feature = "nexus") { return; }
+        if cfg!(feature = "nexus") { self.native.on_open(ctx); return; }
         self.tiles = tiles(&ctx.cfg.ai);
         if self.tiles.iter().any(|t| matches!(t.face, Face::App(_))) {
             crate::ui::app_icons::start(ctx.tx.clone());
         }
     }
 
-    fn on_close(&mut self, _ctx: &mut Ctx) {}
+    fn on_close(&mut self, _ctx: &mut Ctx) { if cfg!(feature = "nexus") { self.native.on_close(); } }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         if cfg!(feature = "nexus") {
-            draw_assistant(p, area, hits);
+            self.native.draw(p, area, hits);
             return;
         }
         let theme = p.theme.clone();
@@ -180,16 +89,7 @@ impl Panel for AiPanel {
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         if cfg!(feature = "nexus") {
-            if let Action::Ai(i) = a {
-                match *i {
-                    0 => {
-                        ctx.tx.send(AppEvent::AssistantOpen);
-                    }
-                    1 => ctx.tx.send(AppEvent::AssistantScreenshot),
-                    _ => {}
-                }
-            }
-            return false;
+            return if let Action::Ai(i) = a { self.native.on_action(*i, ctx) } else { false };
         }
         if let Action::Ai(i) = a
             && let Some(t) = self.tiles.get(*i)
@@ -204,8 +104,24 @@ impl Panel for AiPanel {
         false
     }
 
-    fn on_event(&mut self, _e: &AppEvent, _ctx: &mut Ctx) -> bool {
-        false
+    fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
+        cfg!(feature = "nexus") && self.native.on_event(e, ctx)
+    }
+
+    fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
+        cfg!(feature = "nexus") && self.native.on_char(c, ctx)
+    }
+
+    fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        cfg!(feature = "nexus") && self.native.on_key(key)
+    }
+
+    fn holds_open(&self) -> bool {
+        cfg!(feature = "nexus") && self.native.holds_open()
+    }
+
+    fn on_wheel(&mut self, delta: i32) -> bool {
+        cfg!(feature = "nexus") && self.native.on_wheel(delta)
     }
 }
 
@@ -219,10 +135,10 @@ mod tests {
         let mut hits = Vec::new();
         if cfg!(feature = "nexus") {
             crate::ui::painter::shot::take("ai", 528, 202, |p| AiPanel::default().draw(p, area, &mut hits));
-            assert_eq!(hits.len(), ASSISTANT_BUTTONS.len());
+            assert!(hits.len() >= 4);
             assert!(hits.iter().all(|hit| hit.rect.x >= area.x && hit.rect.y >= area.y
-                && hit.rect.x + hit.rect.w <= area.x + area.w
-                && hit.rect.y + hit.rect.h <= area.y + area.h - 17.0));
+                && hit.rect.x + hit.rect.w <= area.x + area.w + 0.01
+                && hit.rect.y + hit.rect.h <= area.y + area.h + 0.01));
             return;
         }
         crate::ui::painter::shot::take("ai", 528, 202, |p| {

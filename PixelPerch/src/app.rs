@@ -726,13 +726,15 @@ impl App {
         let assistant = std::mem::take(&mut self.picker_assistant);
         if let Picked::Part(shot) = end {
             if assistant {
-                match capture::copy_for_chat(&shot, self.hwnd()) {
-                    Ok(()) => self.open_assistant(),
-                    Err(e) => {
-                        log::debug(&format!("assistant capture failed: {e}"));
-                        self.note(tools::panel::GLYPH_TROUBLE, "Couldn't copy screenshot", "Try capturing the area again");
+                // The selected crop stays in memory; no clipboard or upload.
+                self.open_assistant();
+                let tx = self.tx.clone();
+                crate::net::spawn("assistant-image", move || {
+                    match crate::ai::bridge::Image::from_shot(shot) {
+                        Ok(image) => tx.send(AppEvent::AssistantImage(image)),
+                        Err(message) => tx.send(AppEvent::AssistantCaptureError(message)),
                     }
-                }
+                });
             } else {
                 capture::save(shot, self.tx.clone());
             }
@@ -740,8 +742,8 @@ impl App {
     }
 
     fn open_assistant(&mut self) {
-        if !crate::ai::panel::open_compact_chat() {
-            self.note(tools::panel::GLYPH_TROUBLE, "Couldn't open compact chat", "Brave, Edge or Chrome must be installed.");
+        if !self.show_tab(PanelId::Ai) {
+            self.note(tools::panel::GLYPH_TROUBLE, "Assistant unavailable", "Enable the Assistant tab in Nexus settings.");
         }
     }
 
@@ -1495,14 +1497,8 @@ impl App {
         let Some(hit) = hit_test(&self.hits, x_px as f32 / s, y_px as f32 / s).cloned() else { return };
         let redraw = match &hit.action {
             Action::SelectTab(id) => {
-                if cfg!(feature = "nexus") && *id == PanelId::Ai {
-                    let capture = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
-                    self.collapse();
-                    if capture {
-                        self.tx.send(AppEvent::AssistantScreenshot);
-                    } else {
-                        self.open_assistant();
-                    }
+                if cfg!(feature = "nexus") && *id == PanelId::Ai && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 {
+                    self.tx.send(AppEvent::AssistantScreenshot);
                     return;
                 }
                 if self.open_rustyfiles_tab(*id) {
@@ -1557,9 +1553,9 @@ impl App {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
             }
-            AppEvent::AssistantOpen => {
-                self.collapse();
-                self.open_assistant();
+            AppEvent::AssistantOpen => self.open_assistant(),
+            AppEvent::AssistantCaptureError(message) => {
+                self.note(tools::panel::GLYPH_TROUBLE, "Couldn't attach screenshot", &message);
             }
             AppEvent::AssistantScreenshot => {
                 self.collapse();
