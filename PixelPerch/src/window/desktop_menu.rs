@@ -1,19 +1,27 @@
 //! Session-only, fail-open desktop context menu. No registry changes or Explorer injection.
-//! Only known Explorer desktop list views are eligible; UI Automation must confirm
-//! that the point is the list itself, not an icon. COM stays on a worker thread.
+//! Only known Explorer desktop hosts are eligible; UI Automation must confirm
+//! the list itself rather than an icon, unless Explorer has hidden its icons.
+//! COM stays on a worker thread.
 use std::cell::Cell;
 use std::sync::{Mutex, atomic::{AtomicIsize, Ordering}, mpsc};
 use std::time::Duration;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
-use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_ListControlTypeId};
+use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_ListControlTypeId, UIA_PaneControlTypeId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetClassNameW, GetParent, GetShellWindow, GetWindowThreadProcessId, WindowFromPoint, PostMessageW, HC_ACTION, MSLLHOOKSTRUCT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU};
+use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetClassNameW, GetParent, GetShellWindow, GetWindowThreadProcessId, WindowFromPoint, FindWindowExW, GetWindowRect, IsWindowVisible, PostMessageW, HC_ACTION, MSLLHOOKSTRUCT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU};
 use super::keyhook::KeyHook;
 use crate::events::WM_APP_NEXUS_DESKTOP_MENU;
 
 type Query = (i32, i32, isize, mpsc::SyncSender<bool>);
+
+/// Only the last diagnostic is retained, no coordinates, filenames or input
+/// history. Written off the mouse hook thread.
+pub fn diagnostic(message: &str) {
+    crate::log::debug(&format!("desktop menu: {message}"));
+    let _ = std::fs::write(crate::config::data_dir().join("desktop-menu.log"), message);
+}
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static CHECK: Mutex<Option<mpsc::SyncSender<Query>>> = Mutex::new(None);
 thread_local! {
@@ -25,21 +33,36 @@ pub struct DesktopHook {
 }
 impl DesktopHook {
     pub fn start(hwnd: HWND) -> Result<Self, String> {
-        let (tx, rx) = mpsc::sync_channel::<Query>(0);
+        let (tx, rx) = mpsc::sync_channel::<Query>(1);
         std::thread::Builder::new().name("nexus-desktop-uia".into()).spawn(move || {
             // A hung accessibility provider must never block the mouse hook.
-            if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() { return; }
+            if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+                diagnostic("UI Automation COM initialization failed");
+                return;
+            }
             {
                 let automation: windows::core::Result<IUIAutomation> = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) };
                 while let Ok((x, y, view, reply)) = rx.recv() {
-                    let blank = automation.as_ref().is_ok_and(|a| {
-                        let found = unsafe { a.ElementFromPoint(POINT { x, y }) };
-                        found.is_ok_and(|e| unsafe {
-                            e.CurrentControlType().ok() == Some(UIA_ListControlTypeId)
-                                && e.CurrentNativeWindowHandle().ok() == Some(HWND(view as *mut _))
-                        })
-                    });
+                    let view = HWND(view as *mut _);
+                    let (blank, reason) = if let Ok(a) = &automation {
+                        match unsafe { a.ElementFromPoint(POINT { x, y }) } {
+                            Ok(e) => {
+                                let role = unsafe { e.CurrentControlType() }.ok();
+                                let container = role == Some(UIA_ListControlTypeId) || role == Some(UIA_PaneControlTypeId);
+                                // Some Explorer providers expose no native HWND on their
+                                // UIA wrapper. Compare with the real list's UIA identity as
+                                // well, but never accept a list item or unknown role.
+                                let same = container && (unsafe { e.CurrentNativeWindowHandle() }.ok() == Some(view)
+                                    || unsafe { a.ElementFromHandle(view) }.is_ok_and(|root| {
+                                        unsafe { a.CompareElements(&root, &e) }.is_ok_and(|v| v.as_bool())
+                                    }));
+                                (same, if same { "Confirmed blank desktop container" } else if container { "Desktop container identity did not match; native fallback" } else { "Desktop icon or unrecognized element; native fallback" })
+                            }
+                            Err(_) => (false, "UI Automation hit test failed; native fallback"),
+                        }
+                    } else { (false, "UI Automation unavailable; native fallback") };
                     let _ = reply.try_send(blank);
+                    diagnostic(reason);
                 }
             }
             unsafe { CoUninitialize() };
@@ -47,7 +70,7 @@ impl DesktopHook {
         *CHECK.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
         TARGET.store(hwnd.0 as isize, Ordering::Relaxed);
         match KeyHook::start_mouse("nexus-desktop-menu", hook) {
-            Ok(hook) => Ok(Self { hook: Some(hook) }),
+            Ok(hook) => { diagnostic("Desktop hook installed; awaiting desktop click"); Ok(Self { hook: Some(hook) }) },
             Err(e) => {
                 *CHECK.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 Err(e)
@@ -72,14 +95,63 @@ fn owner(h: HWND) -> u32 {
     unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
     pid
 }
+fn shell_host(h: HWND) -> bool {
+    class_is(h, "Progman") || class_is(h, "WorkerW")
+}
+
+fn verified_defview(h: HWND, pid: u32) -> bool {
+    if !class_is(h, "SHELLDLL_DefView") || pid == 0 || owner(h) != pid { return false; }
+    // Windows 11 can nest WorkerW below Progman instead of placing it at
+    // top level. Only the shell process and these known hosts are accepted.
+    unsafe { GetParent(h) }.is_ok_and(|parent| owner(parent) == pid && shell_host(parent))
+}
+
 fn desktop_view(h: HWND) -> bool {
-    if !class_is(h, "SysListView32") { return false; }
-    let Ok(parent) = (unsafe { GetParent(h) }) else { return false };
-    let Ok(root) = (unsafe { GetParent(parent) }) else { return false };
-    let shell = unsafe { GetShellWindow() };
-    let pid = owner(shell);
-    pid != 0 && owner(h) == pid && owner(root) == pid && class_is(parent, "SHELLDLL_DefView")
-        && (class_is(root, "Progman") || class_is(root, "WorkerW"))
+    let pid = owner(unsafe { GetShellWindow() });
+    verified_defview(h, pid) || (class_is(h, "SysListView32") && owner(h) == pid
+        && unsafe { GetParent(h) }.is_ok_and(|p| verified_defview(p, pid)))
+}
+
+fn contains_point(h: HWND, pt: POINT) -> bool {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r) }.is_ok()
+        && r.left <= pt.x && pt.x < r.right && r.top <= pt.y && pt.y < r.bottom
+}
+
+/// A desktop host can itself receive the click, especially when icons are
+/// hidden. Search only its known, same-process desktop children.
+fn find_defview(host: HWND, pid: u32, pt: POINT, depth: u8) -> Option<HWND> {
+    use windows::core::{w, PCWSTR};
+    if depth == 0 || owner(host) != pid || !shell_host(host) { return None; }
+    if let Ok(h) = unsafe { FindWindowExW(Some(host), None, w!("SHELLDLL_DefView"), PCWSTR::null()) }
+        && verified_defview(h, pid) && contains_point(h, pt) { return Some(h); }
+    let mut after = None;
+    for _ in 0..16 {
+        let Ok(child) = (unsafe { FindWindowExW(Some(host), after, w!("WorkerW"), PCWSTR::null()) }) else { break };
+        if let Some(h) = find_defview(child, pid, pt, depth - 1) { return Some(h); }
+        after = Some(child);
+    }
+    None
+}
+
+/// Return the verified desktop view and whether an icon hit test is needed.
+fn desktop_target(hit: HWND, pt: POINT) -> Option<(HWND, bool)> {
+    use windows::core::{w, PCWSTR};
+    if !class_is(hit, "SysListView32") && !class_is(hit, "SHELLDLL_DefView") && !shell_host(hit) {
+        return None;
+    }
+    let pid = owner(unsafe { GetShellWindow() });
+    if pid == 0 || owner(hit) != pid { return None; }
+    if class_is(hit, "SysListView32") {
+        return desktop_view(hit).then_some((hit, true));
+    }
+    let defview = if verified_defview(hit, pid) { hit } else { find_defview(hit, pid, pt, 3)? };
+    let list = unsafe { FindWindowExW(Some(defview), None, w!("SysListView32"), PCWSTR::null()) }.ok()?;
+    if !desktop_view(list) { return None; }
+    // If the actual desktop icon list is hidden, there is no icon to
+    // intercept. Keep the parent as the native fallback target.
+    if !unsafe { IsWindowVisible(list) }.as_bool() { return Some((defview, false)); }
+    contains_point(list, pt).then_some((list, true))
 }
 fn modifiers() -> bool {
     [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 })
@@ -89,7 +161,7 @@ fn blank(pt: POINT, h: HWND) -> bool {
     let Ok(guard) = CHECK.try_lock() else { return false };
     let sent = guard.as_ref().is_some_and(|s| s.try_send((pt.x, pt.y, h.0 as isize, tx)).is_ok());
     drop(guard);
-    sent && rx.recv_timeout(Duration::from_millis(45)).unwrap_or(false)
+    sent && rx.recv_timeout(Duration::from_millis(100)).unwrap_or(false)
 }
 fn pack(x: i32, y: i32) -> LPARAM {
     LPARAM((x as u16 as usize | ((y as u16 as usize) << 16)) as isize)
@@ -206,8 +278,10 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if wp.0 as u32 == WM_RBUTTONDOWN {
                 TAKEN.with(|c| c.set(None));
                 if !modifiers() && i16::try_from(pt.x).is_ok() && i16::try_from(pt.y).is_ok() {
-                    let view = unsafe { WindowFromPoint(pt) };
-                    if desktop_view(view) && blank(pt, view) {
+                    let hit = unsafe { WindowFromPoint(pt) };
+                    if let Some((view, needs_check)) = desktop_target(hit, pt)
+                        && (!needs_check || blank(pt, view))
+                    {
                         TAKEN.with(|c| c.set(Some((view.0 as isize, pt.x, pt.y))));
                         return LRESULT(1);
                     }
@@ -216,7 +290,8 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let view = HWND(view as *mut _);
                 // Both halves of an intercepted gesture are swallowed. A drag
                 // starting on blank space never becomes an icon drag.
-                if unsafe { WindowFromPoint(pt) } == view && (pt.x-x).abs() <= 4 && (pt.y-y).abs() <= 4 {
+                if desktop_target(unsafe { WindowFromPoint(pt) }, pt).is_some_and(|(target, _)| target == view)
+                    && (pt.x-x).abs() <= 4 && (pt.y-y).abs() <= 4 {
                     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
                     if modifiers() || unsafe { PostMessageW(Some(target), WM_APP_NEXUS_DESKTOP_MENU, WPARAM(view.0 as usize), pack(x, y)) }.is_err() {
                         native_menu(view, x, y);

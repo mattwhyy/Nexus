@@ -63,7 +63,7 @@ For implementation details, testing and known limitations, see [development note
 
 ### Assistant
 
-Click the island's Assistant tab to open a small, standalone ChatGPT window immediately. It opens the official Temporary Chat page in Edge or Chrome app mode (normal browser fallback); sign into your existing account if necessary and verify Chat, Instant and Temporary Chat before sending. The browser may reuse its profile and choose the final window bounds. No API billing, private endpoints, injected scripts, credential access, or automatic submissions are involved.
+Click the island's Assistant tab to open a small, standalone ChatGPT window immediately. It opens the official Temporary Chat page in Brave, Edge or Chrome app mode (no ordinary browser-tab fallback); sign into your existing account if necessary and verify Chat, Instant and Temporary Chat before sending. The browser may reuse its profile and choose the final window bounds. No API billing, private endpoints, injected scripts, credential access, or automatic submissions are involved.
 
 Shift-click the Assistant tab, or choose Tools > Ask AI, to use Nexus's native screenshot overlay. Drag a rectangle or click a window; Esc cancels. Nexus copies the confirmed crop to the clipboard and opens ChatGPT, where Ctrl+V attaches it for review. It does not save a separate screenshot file or send it to ChatGPT. Freehand markup is not implemented in the native picker. The bottom taskbar's auto-hidden pill has independent width (140–480 DIP, default 220) and thickness (2–12 DIP, default 6, matching the island's default thin line) controls in Taskbar settings.
 

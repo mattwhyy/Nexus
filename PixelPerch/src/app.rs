@@ -2328,7 +2328,10 @@ impl App {
                 let (x, y) = crate::window::desktop_menu::unpack(lparam);
                 let view = HWND(wparam.0 as *mut _);
                 if self.desktop_menu.is_none() || !taskbar::show_desktop_menu(view, x, y) {
+                    crate::window::desktop_menu::diagnostic("No Nexus popup host for this desktop; native fallback");
                     crate::window::desktop_menu::native_menu(view, x, y);
+                } else {
+                    crate::window::desktop_menu::diagnostic("Nexus desktop menu opened");
                 }
                 Some(LRESULT(0))
             }
