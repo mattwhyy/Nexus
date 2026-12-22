@@ -117,15 +117,15 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
     }
     if index == 6 {
         out.push(card(p, L::Settings, "Nexus Assistant",
-            Some("Click the AI tab to open a small official ChatGPT web window directly. Sign in if needed; verify Chat, Instant and Temporary Chat. Nexus does not use API keys or lock the model or mode."),
-            button("nexus-assistant-models", p, "Model guide", |_, cx| {
-                let r = std::process::Command::new("explorer.exe").arg("https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
+            Some("Native temporary chat in the island. Complete the one-time Node.js runtime setup, then sign in with ChatGPT and authorize plan usage. Choose an eligible model and manage credit usage in ChatGPT settings. No API keys or paid API fallback."),
+            button("nexus-assistant-models", p, "Usage", |_, cx| {
+                let r = std::process::Command::new("explorer.exe").arg("https://chatgpt.com/settings/usage").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
         out.push(card(p, L::Settings, "Screenshots and privacy",
-            Some("Shift-click the AI tab or choose Tools > Ask AI. Select a region in Nexus, then press Ctrl+V in the opened chat. Review before sending. Nexus copies only the confirmed region and never submits it; Esc cancels."),
-            button("nexus-assistant-temporary", p, "Temporary Chat guide", |_, cx| {
-                let r = std::process::Command::new("explorer.exe").arg("https://help.openai.com/en/articles/8914046-temporary-chat-in-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
+            Some("Select Capture or Shift-click Assistant. Review the region in the native chat and press Send only when ready. Enable Actions to create reminders, notes and timers. Each local action requires confirmation; the local transcript is not saved."),
+            button("nexus-assistant-temporary", p, "Connection guide", |_, cx| {
+                let r = std::process::Command::new("explorer.exe").arg("https://learn.chatgpt.com/docs/sign-in-with-chatgpt").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
         return out;
@@ -245,7 +245,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
 
 fn advanced_card(p: &Palette) -> AnyElement {
     card(p, L::Wrench, "Advanced shell controls",
-        Some("Calendar feeds, assistant lists, media players and other specialized editors remain available in the original shell window."),
+        Some("Calendar feeds, media players and other specialized editors remain available in the original shell window."),
         button("nexus-advanced-shell", p, "Open", |_, cx| launch(&["--shell-settings"], cx)))
 }
 

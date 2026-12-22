@@ -31,7 +31,7 @@ const DENY:usize=12;
 const ACTIONS:usize=13;
 const DISCONNECT:usize=14;
 
-struct Active{id:u64,cancel:Arc<AtomicBool>,kind:Kind}
+struct Active{id:u64,cancel:Arc<AtomicBool>}
 struct Approval{action:LocalAction,reply:mpsc::Sender<bool>}
 struct Attachment{png:Vec<u8>,bitmap:Option<ID2D1Bitmap1>,width:u32,height:u32}
 struct Model{slug:String,label:String}
@@ -39,6 +39,7 @@ struct Model{slug:String,label:String}
 #[derive(Default)]
 pub(super) struct NativeAssistant{
     checked:bool,
+    runtime_ready:bool,
     sharing:bool,
     account:String,
     models:Vec<Model>,
@@ -83,7 +84,7 @@ impl NativeAssistant{
     fn begin(&mut self,op:Operation,ctx:&Ctx){
         if self.active.is_some(){return}
         let (id,cancel,kind)=bridge::start(op,ctx.tx.clone());
-        self.active=Some(Active{id,cancel,kind});
+        self.active=Some(Active{id,cancel});
         self.status=match kind{
             Kind::Session=>"Checking connection…",Kind::SignIn=>"Complete sign-in in your browser…",
             Kind::Models=>"Loading your models…",Kind::Disconnect=>"Disconnecting…",Kind::Turn=>"Thinking…",
@@ -92,7 +93,8 @@ impl NativeAssistant{
     fn refresh(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
         self.checked=true;
-        if bridge::runtime().is_none(){
+        self.runtime_ready=bridge::runtime().is_some();
+        if !self.runtime_ready{
             self.sharing=false;self.status="First-time setup: install Node.js 22.12+ if needed, then select Setup.".into();
         }else{self.begin(Operation::Session,ctx)}
     }
@@ -129,9 +131,13 @@ impl NativeAssistant{
     pub fn on_event(&mut self,e:&AppEvent,ctx:&mut Ctx)->bool{
         match e{
             AppEvent::AssistantImage(image)=>{
-                let bitmap=crate::render::image::upload_pbgra(ctx.dev,image.width,image.height,&image.pixels).ok();
-                self.attachment=Some(Attachment{png:image.png.clone(),bitmap,width:image.width,height:image.height});
-                self.status="Screenshot ready. It is sent only when you press Send.".into();
+                match crate::render::image::upload_pbgra(ctx.dev,image.width,image.height,&image.pixels) {
+                    Ok(bitmap)=>{
+                        self.attachment=Some(Attachment{png:image.png.clone(),bitmap:Some(bitmap),width:image.width,height:image.height});
+                        self.status="Screenshot ready. It is sent only when you press Send.".into();
+                    }
+                    Err(_)=>self.status="Could not preview the screenshot; it was not attached.".into(),
+                }
                 true
             }
             AppEvent::AssistantNotice{id,notice}=>{
@@ -229,11 +235,13 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.active.is_some()}
     pub fn on_wheel(&mut self,delta:i32)->bool{
-        self.scroll=(self.scroll+delta as f32/120.0*45.0).clamp(0.0,self.scroll_max);true
+        let direction=if self.approval.is_some(){-1.0}else{1.0};
+        self.scroll=(self.scroll+direction*delta as f32/120.0*45.0).clamp(0.0,self.scroll_max);true
     }
     fn draw_transcript(&mut self,p:&mut Painter,r:RectF){
         let t=p.theme.clone();
         let body=if let Some(a)=&self.approval{format!("Approve this Nexus action?\n\n{}\n\nOnly approve the details you requested.",a.action.description())}
+        else if !self.sharing{format!("{}\n\nSign in with ChatGPT to use your eligible plan. No API key or separate API fallback.\nFirst-time setup: install Node.js 22.12+ if needed, select Setup, then Refresh. Manage app usage and any credit use through Usage.",self.status) }
         else if self.transcript.is_empty()&&self.partial.is_empty(){"Ask anything, or enable Actions to create reminders, notes and timers.\n\nChats are kept in memory only. Attach only the screen region you want to share.".into()}
         else{
             let mut s=self.transcript.join("\n\n");
@@ -265,7 +273,7 @@ impl NativeAssistant{
         if !connected{
             top(p,76.0,"Setup",SETUP,false,idle,hits);
             top(p,68.0,"Refresh",REFRESH,false,idle,hits);
-            top(p,132.0,"Sign in with ChatGPT",SIGN_IN,true,idle,hits);
+            top(p,132.0,"Sign in with ChatGPT",SIGN_IN,true,idle&&self.runtime_ready,hits);
             top(p,58.0,"Usage",USAGE,false,true,hits);
             if !idle{top(p,60.0,"Stop",STOP,false,true,hits);}
         }else{
@@ -275,6 +283,7 @@ impl NativeAssistant{
             top(p,45.0,"New",NEW,false,idle,hits);
             top(p,50.0,"Usage",USAGE,false,true,hits);
             top(p,65.0,"Sign out",DISCONNECT,false,idle,hits);
+            if self.models.is_empty(){top(p,58.0,"Refresh",REFRESH,false,idle,hits);}
         }
         let status=RectF{x:area.x,y:area.y+26.0,w:area.w,h:17.0};
         let status_text=if connected{format!("{} · {}",self.account,self.status)}else{self.status.clone()};
