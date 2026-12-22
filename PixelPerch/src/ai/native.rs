@@ -409,7 +409,7 @@ impl NativeAssistant{
         icon(p,'\u{E710}',NEW,false,idle,hits);
         if !connected{icon(p,'\u{E72C}',REFRESH,false,idle,hits);}
         let mut x=head.x+34.0;
-        p.text("Groq · Qwen 3.8 27B",RectF{x,y:head.y+2.0,w:(right-x-4.0).max(1.0),h:27.0},&TextStyle{size:12.0,weight:600,color:t.text,..Default::default()});
+        p.text("Groq · Qwen 3.8 27B",RectF{x,y:head.y+2.0,w:if connected{(right-x-4.0).max(1.0)}else{(right-x-4.0).clamp(1.0,160.0)},h:27.0},&TextStyle{size:12.0,weight:600,color:t.text,..Default::default()});
         if !connected {
             x+= (right-x-4.0).min(160.0);
             let free=(right-x-4.0).max(1.0);

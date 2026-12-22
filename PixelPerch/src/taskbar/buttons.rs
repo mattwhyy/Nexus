@@ -431,7 +431,21 @@ impl Host {
             PinTarget::Path(_) => None,
         });
         let windows = g.windows.iter().filter_map(|h| self.tasks.window(*h)?.aumid.clone());
-        windows.chain(pin).chain([g.key.clone()]).map(|s| s.to_lowercase()).collect()
+        let mut ids: Vec<String> = windows.chain(pin).chain([g.key.clone()]).map(|s| s.to_lowercase()).collect();
+        // Squirrel desktop clients can publish toasts under a registered
+        // app id rather than the window's executable grouping key.
+        for h in &g.windows {
+            let Some(w) = self.tasks.window(*h) else { continue };
+            let name = std::path::Path::new(&w.exe).file_stem().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            match name.as_str() {
+                "discord" => ids.extend(["discord".into(), "com.squirrel.discord.discord".into()]),
+                "slack" => ids.extend(["slack".into(), "com.squirrel.slack.slack".into()]),
+                _ => {}
+            }
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        ids
     }
 
     /// The app in front has shown what it had to say.

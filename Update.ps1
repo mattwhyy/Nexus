@@ -74,11 +74,17 @@ public static class NexusUpdateNative {
     }
     Write-Host 'Closing Nexus safely and waiting for pending operations...'
     $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    $asked = @{}
+    $pipeAsked = @{}
     do {
         $processes = @(Running-Nexus)
         if ($processes.Count -eq 0) { Assert-Stopped; return }
         $ids = [uint32[]]@($processes.ProcessId)
-        [NexusUpdateNative]::Close($ids)
+        $new = [uint32[]]@($ids | Where-Object { -not $asked.ContainsKey($_) })
+        if ($new.Count) {
+            [NexusUpdateNative]::Close($new)
+            foreach ($id in $new) { $asked[$id] = $true }
+        }
         # Explorer can stay resident with no windows. Its existing search
         # pipe supports a graceful quit, including waiting for file copies.
         # Verify the server PID is this installation before writing anything.
@@ -89,10 +95,11 @@ public static class NexusUpdateNative {
                 try {
                     $pipe.Connect(150)
                     $server = [uint32]0
-                    if ([NexusUpdateNative]::GetNamedPipeServerProcessId($pipe.SafePipeHandle,[ref]$server) -and $ids -contains $server) {
+                    if ([NexusUpdateNative]::GetNamedPipeServerProcessId($pipe.SafePipeHandle,[ref]$server) -and $ids -contains $server -and -not $pipeAsked.ContainsKey($server)) {
                         $bytes = [Text.Encoding]::UTF8.GetBytes(([string][char]1) + "quit" + [char]10)
                         $pipe.Write($bytes,0,$bytes.Length)
                         $pipe.Flush()
+                        $pipeAsked[$server] = $true
                     }
                 } catch {} finally { $pipe.Dispose() }
             }
