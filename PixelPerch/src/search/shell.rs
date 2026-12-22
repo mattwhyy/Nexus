@@ -118,6 +118,20 @@ fn cloudtap_paths() -> Vec<String> {
             let _=crate::kept::save(&cache,&paths.first());
         }
     } else if paths.is_empty() {
+        // The player registers its real installed path before Nexus has
+        // ever seen it running; no recursive drive scan or model request.
+        if let Some(path)=std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from).and_then(|p|std::fs::read_to_string(p.join("Cloudtap").join("install-path.txt")).ok())
+            .map(|s|s.trim().to_owned())
+            .filter(|s|valid_cloudtap_path(s))
+        { return vec![path]; }
+        if let Some(cfg)=std::fs::read_to_string(crate::config::config_path()).ok().and_then(|s|crate::config::parse_live(&s).ok()) {
+            let mut pins:Vec<String>=cfg.taskbar.pinned.unwrap_or_default().iter()
+                .filter_map(|p|crate::taskbar::pins::keys_for(p).exe)
+                .filter(|p|valid_cloudtap_path(p)).collect();
+            pins.sort_by_key(|s|s.to_lowercase());pins.dedup_by(|a,b|a.eq_ignore_ascii_case(b));
+            if !pins.is_empty(){return pins;}
+        }
         if let Some(path)=crate::kept::load::<Option<String>>(&cache)
             && std::path::Path::new(&path).file_name().is_some_and(|n|n.eq_ignore_ascii_case("cloudtap.exe"))
             && std::path::Path::new(&path).is_file()
@@ -125,6 +139,12 @@ fn cloudtap_paths() -> Vec<String> {
         { paths.push(path); }
     }
     paths
+}
+
+fn valid_cloudtap_path(path:&str)->bool{
+    std::path::Path::new(path).file_name().is_some_and(|n|n.eq_ignore_ascii_case("cloudtap.exe"))
+        && std::path::Path::new(path).is_file()
+        && executable(&format!("{EXE_PREFIX}{path}")).is_some()
 }
 
 fn all_apps() -> Vec<AppItem> {

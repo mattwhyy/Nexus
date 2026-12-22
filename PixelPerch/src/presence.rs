@@ -218,7 +218,7 @@ mod tests {
 /// A clock-first resting state; popup and fullscreen visibility are managed separately.
 pub fn rest_size_with_clock(presence: Presence, live: bool, cfg: &IslandCfg) -> SizeClass {
     if cfg.always_clock {
-        if live { SizeClass::Collapsed } else { SizeClass::Idle }
+        if live { if cfg!(feature="nexus"){SizeClass::Music}else{SizeClass::Collapsed} } else { SizeClass::Idle }
     } else {
         rest_size(presence, live, cfg.idle, cfg.music_line, cfg.music_title)
     }
@@ -232,7 +232,7 @@ mod clock_tests {
     fn clock_overrides_slim_and_music_only_states() {
         let cfg = IslandCfg { always_clock: true, idle: Idle::Hidden, music_line: true, music_title: true, ..Default::default() };
         assert_eq!(rest_size_with_clock(Presence::Slim, false, &cfg), SizeClass::Idle);
-        assert_eq!(rest_size_with_clock(Presence::Slim, true, &cfg), SizeClass::Collapsed);
+        assert_eq!(rest_size_with_clock(Presence::Slim,true,&cfg),if cfg!(feature="nexus"){SizeClass::Music}else{SizeClass::Collapsed});
         let cfg = IslandCfg { always_clock: false, ..cfg };
         assert_eq!(rest_size_with_clock(Presence::Slim, false, &cfg), SizeClass::Slim);
     }

@@ -953,7 +953,8 @@ impl App {
     /// The size the island takes while closed.
     fn rest_size(&self) -> SizeClass {
         let island = &self.cfg.current.island;
-        crate::presence::rest_size_with_clock(self.presence, self.is_live(), island)
+        let rest=crate::presence::rest_size_with_clock(self.presence,self.is_live(),island);
+        if cfg!(feature="nexus")&&self.is_live()&&matches!(rest,SizeClass::Collapsed|SizeClass::Music){SizeClass::Music}else{rest}
     }
 
     /// Whether music started or ended while closed, for another size, or to
@@ -1161,7 +1162,10 @@ impl App {
                         if cfg!(feature="nexus") {
                             // Artwork is the only music indicator in the closed pill.
                             // The rest of the pill stays a clock and date.
-                            draw_live_clock(p,live_title_area(full),&theme);
+                            let extra=crate::layout::MUSIC_CLOCK_EXTRA;
+                            let clock=RectF{x:full.x+extra,w:(full.w-extra).max(0.0),..full};
+                            let dot=panels.iter().find_map(|p|p.strip_indicator());
+                            draw_idle(p,clock,&theme,dot,panels.iter().find_map(|p|p.countdown()));
                         } else {
                             match live_middle(size, clock_on) {
                                 LiveMiddle::Title => draw_live_title(p, live_title_area(full), l, &theme),

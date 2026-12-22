@@ -221,7 +221,10 @@ impl NativeAssistant{
                                     // presenting the same outcome as a second chat bubble.
                                     let local_receipt=value["local"]==true && self.transcript.last().is_some_and(|s|s.starts_with("Nexus action\n")||s.starts_with("Action failed\n"));
                                     if local_receipt{
-                                        if let Some(receipt)=self.transcript.last_mut(){receipt.push_str(" · 0 AI requests");}
+                                        if let Some(receipt)=self.transcript.last_mut(){
+                                            let lower=receipt.to_ascii_lowercase();
+                                            if !lower.contains("no ai request")&&!lower.contains("0 ai request"){receipt.push_str(" · 0 AI requests");}
+                                        }
                                     }else{
                                         self.transcript.push(format!("Assistant\n{text}"));
                                     }

@@ -90,6 +90,8 @@ const IDLE_WIDTH: f32 = 148.0;
 const IDLE_HEIGHT: f32 = 30.0;
 /// What the song's title and artist add to the closed island.
 pub const MUSIC_TITLE_W: f32 = 150.0;
+/// Cover (22), left inset (7) and gap (9). Preserve the entire idle body.
+pub const MUSIC_CLOCK_EXTRA: f32 = 38.0;
 /// Open and narrower than this, the tabs' contents would overlap.
 pub const OPEN_WIDTH_MIN: f32 = 520.0;
 /// How thin and thick the thin line may be (DIP).
@@ -102,6 +104,10 @@ pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
         SizeClass::Slim => (cfg.slim_w, cfg.slim_h.clamp(SLIM_H_MIN, SLIM_H_MAX)),
         SizeClass::Idle => ((IDLE_WIDTH + 2.0 * shoulder_dip(cfg, size)).min(cfg.collapsed_w), IDLE_HEIGHT.min(cfg.collapsed_h)),
         SizeClass::Collapsed => (cfg.collapsed_w, cfg.collapsed_h),
+        SizeClass::Music if cfg!(feature="nexus") => {
+            let (w,h)=island_size_dip(cfg,SizeClass::Idle);
+            (w+MUSIC_CLOCK_EXTRA,h)
+        }
         SizeClass::Music => ((cfg.collapsed_w + MUSIC_TITLE_W).min(cfg.expanded_w.max(OPEN_WIDTH_MIN)), cfg.collapsed_h),
         SizeClass::Level | SizeClass::Popup => {
             let (w, h) = if size == SizeClass::Level { LEVEL_SIZE } else { POPUP_SIZE };
@@ -285,10 +291,18 @@ mod tests {
     #[test]
     fn the_closed_island_with_a_song_title_is_wider_but_never_wider_than_open() {
         let cfg = IslandCfg::default();
-        assert_eq!(island_size_dip(&cfg, SizeClass::Music), (cfg.collapsed_w + MUSIC_TITLE_W, cfg.collapsed_h));
         let narrow = IslandCfg { expanded_w: OPEN_WIDTH_MIN, collapsed_w: 500.0, ..cfg.clone() };
-        assert_eq!(island_size_dip(&narrow, SizeClass::Music).0, OPEN_WIDTH_MIN);
-        assert_eq!(corner_radius(&cfg, SizeClass::Music, 1.0), corner_radius(&cfg, SizeClass::Collapsed, 1.0));
+        if cfg!(feature="nexus"){
+            for c in [&cfg,&narrow]{
+                let (w,h)=island_size_dip(c,SizeClass::Idle);
+                assert_eq!(island_size_dip(c,SizeClass::Music),(w+MUSIC_CLOCK_EXTRA,h));
+                assert_eq!(corner_radius(c,SizeClass::Music,1.0),corner_radius(c,SizeClass::Idle,1.0));
+            }
+        }else{
+            assert_eq!(island_size_dip(&cfg,SizeClass::Music),(cfg.collapsed_w+MUSIC_TITLE_W,cfg.collapsed_h));
+            assert_eq!(island_size_dip(&narrow,SizeClass::Music).0,OPEN_WIDTH_MIN);
+            assert_eq!(corner_radius(&cfg,SizeClass::Music,1.0),corner_radius(&cfg,SizeClass::Collapsed,1.0));
+        }
     }
 
     #[test]

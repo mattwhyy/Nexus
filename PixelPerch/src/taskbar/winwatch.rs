@@ -130,7 +130,27 @@ pub fn describe(hwnd: HWND) -> Option<TaskWindow> {
         else if settings { Some("Nexus.Settings".into()) }
         else if task_manager { Some("Nexus.TaskManager".into()) }
         else { aumid_of(hwnd).or_else(|| process_aumid(pid)) };
-    Some(TaskWindow { hwnd: hwnd.0 as isize, title: title_of(hwnd), aumid, exe })
+    let title=title_of(hwnd);
+    let title=if cfg!(feature="nexus"){
+        if std::path::Path::new(&exe).file_name().is_some_and(|n|n.eq_ignore_ascii_case("cloudtap.exe")){"Cloudtap".into()}
+        else if ours{nexus_caption(&title)}else{title}
+    }else{title};
+    Some(TaskWindow { hwnd: hwnd.0 as isize, title, aumid, exe })
+}
+
+// Only migrate our own captions; arbitrary user file names stay intact.
+fn nexus_caption(title:&str)->String{
+    [" - rustyfiles"," — rustyfiles"," - PixelPerch"," — PixelPerch"].iter()
+        .find_map(|suffix|title.strip_suffix(suffix).map(|name|format!("{name} - File Explorer")))
+        .unwrap_or_else(||match title.to_ascii_lowercase().as_str(){
+            "rustyfiles"=>"File Explorer".into(),"pixelperch"=>"Nexus".into(),_=>title.into()
+        })
+}
+#[test]
+fn legacy_owned_caption_is_migrated(){
+    assert_eq!(nexus_caption("fox-cta - rustyfiles"),"fox-cta - File Explorer");
+    assert_eq!(nexus_caption("PixelPerch"),"Nexus");
+    assert_eq!(nexus_caption("rustyfiles project - File Explorer"),"rustyfiles project - File Explorer");
 }
 
 /// The window as a task, or `None` when it shouldn't have a button.
