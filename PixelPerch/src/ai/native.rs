@@ -1,0 +1,313 @@
+//! Native island chat. No browser chat, API key, or persistent transcript.
+//! OAuth runs only after clicking Sign in; the local worker owns credentials.
+use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc};
+use serde_json::{Value,json};
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState,VIRTUAL_KEY,VK_SHIFT};
+use super::bridge::{self,Kind,Notice,Operation};
+use super::actions::LocalAction;
+use crate::config::Rgba;
+use crate::events::AppEvent;
+use crate::layout::RectF;
+use crate::panels::Ctx;
+use crate::ui::hit::{Action,HitRegion};
+use crate::ui::painter::{Align,Painter,TextStyle};
+use crate::ui::textbox::TextBox;
+
+const SETUP:usize=0;
+const REFRESH:usize=1;
+const SIGN_IN:usize=2;
+const USAGE:usize=3;
+const MODEL:usize=4;
+const NEW:usize=5;
+const INPUT:usize=6;
+const SEND:usize=7;
+const CAPTURE:usize=8;
+const REMOVE_IMAGE:usize=9;
+const STOP:usize=10;
+const APPROVE:usize=11;
+const DENY:usize=12;
+const ACTIONS:usize=13;
+const DISCONNECT:usize=14;
+
+struct Active{id:u64,cancel:Arc<AtomicBool>,kind:Kind}
+struct Approval{action:LocalAction,reply:mpsc::Sender<bool>}
+struct Attachment{png:Vec<u8>,bitmap:Option<ID2D1Bitmap1>,width:u32,height:u32}
+struct Model{slug:String,label:String}
+
+#[derive(Default)]
+pub(super) struct NativeAssistant{
+    checked:bool,
+    sharing:bool,
+    account:String,
+    models:Vec<Model>,
+    selected:Option<usize>,
+    active:Option<Active>,
+    approval:Option<Approval>,
+    allow_actions:bool,
+    input:TextBox,
+    history:Vec<Value>,
+    transcript:Vec<String>,
+    partial:String,
+    status:String,
+    attachment:Option<Attachment>,
+    scroll:f32,
+    scroll_max:f32,
+}
+
+impl Drop for NativeAssistant{
+    fn drop(&mut self){
+        if let Some(active)=&self.active{active.cancel.store(true,Ordering::Release)}
+        if let Some(p)=self.approval.take(){let _=p.reply.send(false);}
+    }
+}
+
+fn faint(c:Rgba,a:u8)->Rgba{Rgba(c.0,c.1,c.2,a)}
+fn style(color:Rgba,size:f32)->TextStyle{TextStyle{color,size,..Default::default()}}
+fn button(p:&mut Painter,r:RectF,label:&str,id:usize,primary:bool,enabled:bool,hits:&mut Vec<HitRegion>){
+    let t=p.theme.clone();
+    p.round_rect(r,8.0,faint(if primary{t.accent}else{t.text},if enabled{if primary{0x60}else{0x18}}else{0x08}));
+    p.text(label,r,&TextStyle{color:if enabled{t.text}else{t.subtext},size:11.0,weight:600,align:Align::Center,..Default::default()});
+    if enabled{hits.push(HitRegion{rect:r,action:Action::Ai(id),drag:false})}
+}
+impl NativeAssistant{
+    pub fn on_open(&mut self,ctx:&mut Ctx){
+        if !self.checked&&self.active.is_none(){self.refresh(ctx)}
+    }
+    pub fn on_close(&mut self){
+        self.input.keys.release();
+        // Leaving the tab never approves a pending write/read.
+        if let Some(p)=self.approval.take(){let _=p.reply.send(false);}
+    }
+    fn begin(&mut self,op:Operation,ctx:&Ctx){
+        if self.active.is_some(){return}
+        let (id,cancel,kind)=bridge::start(op,ctx.tx.clone());
+        self.active=Some(Active{id,cancel,kind});
+        self.status=match kind{
+            Kind::Session=>"Checking connection…",Kind::SignIn=>"Complete sign-in in your browser…",
+            Kind::Models=>"Loading your models…",Kind::Disconnect=>"Disconnecting…",Kind::Turn=>"Thinking…",
+        }.into();
+    }
+    fn refresh(&mut self,ctx:&Ctx){
+        if self.active.is_some(){return}
+        self.checked=true;
+        if bridge::runtime().is_none(){
+            self.sharing=false;self.status="First-time setup: install Node.js 22.12+ if needed, then select Setup.".into();
+        }else{self.begin(Operation::Session,ctx)}
+    }
+    fn clear(&mut self){
+        self.history.clear();self.transcript.clear();self.partial.clear();self.input.set("");self.attachment=None;self.scroll=0.0;
+    }
+    fn session(&mut self,value:&Value,ctx:&Ctx){
+        self.sharing=value["sharing"].as_bool().unwrap_or(false)&&value["status"]=="connected";
+        self.account=value["identity"]["email"].as_str().or_else(||value["identity"]["name"].as_str()).unwrap_or("ChatGPT").to_string();
+        self.models.clear();self.selected=None;
+        if self.sharing{self.begin(Operation::Models,ctx)}
+        else{
+            self.status=value["error"]["message"].as_str().unwrap_or("Sign in with ChatGPT and allow plan usage. No API key is needed.").to_string();
+        }
+    }
+    fn send(&mut self,ctx:&Ctx){
+        if self.active.is_some()||!self.sharing{return}
+        let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone())else{self.status="Select an eligible model first.".into();return};
+        let text=self.input.text().trim().to_owned();
+        if text.is_empty(){return}
+        if text.len()>32_000||self.history.len()>=38{self.status="Message or conversation too long. Start a new chat.".into();return}
+        let content=if let Some(a)=self.attachment.take(){
+            json!([{"type":"input_text","text":text},{"type":"input_image","image_url":bridge::image_url(&a.png)}])
+        }else{json!(text)};
+        self.transcript.push(format!("You\n{text}{}",if content.is_array(){"\n[Selected screenshot attached]"}else{""}));
+        self.history.push(json!({"role":"user","content":content}));
+        self.input.set("");self.partial.clear();self.scroll=0.0;
+        self.begin(Operation::Turn{model,messages:self.history.clone(),allow_actions:self.allow_actions},ctx);
+    }
+    fn stop(&mut self){
+        if let Some(a)=&self.active{a.cancel.store(true,Ordering::Release);self.status="Stopping…".into()}
+        if let Some(p)=self.approval.take(){let _=p.reply.send(false);}
+    }
+    pub fn on_event(&mut self,e:&AppEvent,ctx:&mut Ctx)->bool{
+        match e{
+            AppEvent::AssistantImage(image) if self.active.is_none()=>{
+                let bitmap=crate::render::image::upload_pbgra(ctx.dev,image.width,image.height,&image.pixels).ok();
+                self.attachment=Some(Attachment{png:image.png.clone(),bitmap,width:image.width,height:image.height});
+                self.status="Screenshot ready. It is sent only when you press Send.".into();
+                true
+            }
+            AppEvent::AssistantNotice{id,notice}=>{
+                if !self.active.as_ref().is_some_and(|a|a.id==*id){return false}
+                match notice{
+                    Notice::Delta(s)=>{if self.partial.len()<128_000{self.partial.push_str(s)}}
+                    Notice::Approve{action,reply}=>{
+                        if !self.allow_actions||self.active.as_ref().is_some_and(|a|a.cancel.load(Ordering::Acquire)){let _=reply.send(false);}
+                        else{self.approval=Some(Approval{action:action.clone(),reply:reply.clone()});self.scroll=0.0;self.status="Review the local action (30 seconds).".into();}
+                    }
+                    Notice::ApprovalEnded=>{self.approval=None;self.scroll=0.0;}
+                    Notice::ActionResult{description,result}=>{
+                        let actual=if result["ok"]==true{
+                            if result["result"]["already_exists"]==true{"Already exists; nothing duplicated.".to_string()}
+                            else if result["result"]["reminders"].is_array(){format!("Read {} reminder(s).",result["result"]["reminders"].as_array().map_or(0,Vec::len))}
+                            else{"Completed in Nexus.".to_string()}
+                        }else{result["error"].as_str().unwrap_or("Local action failed.").to_string()};
+                        self.transcript.push(format!("Nexus action\n{description}\n{actual}"));self.status=actual;self.scroll=0.0;
+                    }
+                    Notice::Done{kind,value}=>{
+                        self.active=None;self.approval=None;
+                        match kind{
+                            Kind::Session|Kind::SignIn|Kind::Disconnect=>self.session(value,ctx),
+                            Kind::Models=>{
+                                self.models=value.as_array().into_iter().flatten().filter_map(|m|{
+                                    let slug=m["slug"].as_str()?;let label=m["displayName"].as_str()?;
+                                    let identity=format!("{slug} {label}").to_ascii_lowercase();
+                                    if identity.contains("astra")||identity.contains("codex"){return None}
+                                    Some(Model{slug:slug.into(),label:label.into()})
+                                }).collect();
+                                self.selected=None;
+                                self.status=if self.models.is_empty(){"No supported models available."}else{"Select a model. Choose a lightweight option to conserve plan usage."}.into();
+                            }
+                            Kind::Turn=>{
+                                let text=value["text"].as_str().unwrap_or("").trim();
+                                if !text.is_empty(){
+                                    self.history.push(json!({"role":"assistant","content":text}));
+                                    self.transcript.push(format!("Assistant\n{text}"));
+                                }else{self.history.pop();self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
+                                self.partial.clear();self.status="Ready · ChatGPT plan".into();self.scroll=0.0;
+                            }
+                        }
+                    }
+                    Notice::Failed{kind,message}=>{
+                        self.active=None;self.approval=None;
+                        if *kind==Kind::Turn{
+                            // Do not feed a failed action request back into another turn.
+                            self.history.pop();
+                            if !self.partial.is_empty(){self.transcript.push(format!("Assistant (partial)\n{}",self.partial))}
+                            self.partial.clear();
+                            self.transcript.push(format!("Request stopped\n{message}"));
+                        }
+                        self.status=message.clone();self.scroll=0.0;
+                    }
+                }
+                true
+            }
+            _=>false,
+        }
+    }
+    pub fn on_action(&mut self,id:usize,ctx:&mut Ctx)->bool{
+        let idle=self.active.is_none();
+        match id{
+            SETUP if idle=>{self.status=match bridge::launch_setup(){Ok(())=>"Finish setup in PowerShell, then click Refresh.".into(),Err(e)=>e}}
+            REFRESH if idle=>self.refresh(ctx),
+            SIGN_IN if idle&&bridge::runtime().is_some()=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::SignIn,ctx)}
+            USAGE=>crate::controls::system::open("https://chatgpt.com/settings/usage"),
+            MODEL if idle&&!self.models.is_empty()=>{self.selected=Some(self.selected.map_or(0,|i|(i+1)%self.models.len()));self.status="Ready · ChatGPT plan. Check usage settings to disable credit use.".into();}
+            NEW if idle=>{self.clear();self.status="New temporary local chat.".into()}
+            INPUT if idle=>self.input.keys.focus(ctx.hwnd),
+            SEND if idle=>self.send(ctx),
+            CAPTURE if idle=>ctx.tx.send(AppEvent::AssistantScreenshot),
+            REMOVE_IMAGE if idle=>{self.attachment=None;self.status="Screenshot removed.".into();}
+            STOP=>self.stop(),
+            APPROVE|DENY=>{
+                if let Some(p)=self.approval.take(){let _=p.reply.send(id==APPROVE&&self.allow_actions);self.status=if id==APPROVE{"Executing local action…"}else{"Action denied."}.into();self.scroll=0.0;}
+            }
+            ACTIONS if idle=>{self.allow_actions=!self.allow_actions;self.status=if self.allow_actions{"Local actions enabled; every action requires confirmation."}else{"Local actions disabled."}.into();}
+            DISCONNECT if idle=>{self.clear();self.allow_actions=false;self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::Disconnect,ctx)}
+            _=>return false,
+        }
+        true
+    }
+    pub fn on_char(&mut self,c:char,ctx:&mut Ctx)->bool{
+        if self.active.is_some()||!self.input.keys.active(){return false}
+        match c{
+            '\u{1b}'=>self.input.keys.release(),
+            '\r' if unsafe{GetKeyState(VK_SHIFT.0 as i32)}>=0=>self.send(ctx),
+            c=>self.input.on_char(c,ctx.hwnd),
+        }
+        true
+    }
+    pub fn on_key(&mut self,k:VIRTUAL_KEY)->bool{
+        self.active.is_none()&&self.input.keys.active()&&self.input.on_key(k)
+    }
+    pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.active.is_some()}
+    pub fn on_wheel(&mut self,delta:i32)->bool{
+        self.scroll=(self.scroll+delta as f32/120.0*45.0).clamp(0.0,self.scroll_max);true
+    }
+    fn draw_transcript(&mut self,p:&mut Painter,r:RectF){
+        let t=p.theme.clone();
+        let body=if let Some(a)=&self.approval{format!("Approve this Nexus action?\n\n{}\n\nOnly approve the details you requested.",a.action.description())}
+        else if self.transcript.is_empty()&&self.partial.is_empty(){"Ask anything, or enable Actions to create reminders, notes and timers.\n\nChats are kept in memory only. Attach only the screen region you want to share.".into()}
+        else{
+            let mut s=self.transcript.join("\n\n");
+            if !self.partial.is_empty(){s.push_str("\n\nAssistant\n");s.push_str(&self.partial)}
+            s
+        };
+        let st=TextStyle{ellipsis:false,..style(t.text,12.0)};
+        p.round_rect(r,10.0,faint(t.text,0x0B));
+        let inner=r.inset(8.0);
+        if inner.w<=0.0||inner.h<=0.0{return}
+        if let Some(lines)=p.lines(&body,inner.w,&st){
+            let mut metrics=DWRITE_TEXT_METRICS::default();
+            let height=unsafe{lines.GetMetrics(&mut metrics)}.map_or(inner.h,|_|metrics.height);
+            self.scroll_max=(height-inner.h).max(0.0);
+            self.scroll=self.scroll.clamp(0.0,self.scroll_max);
+            let offset=if self.approval.is_some(){self.scroll}else{self.scroll_max-self.scroll};
+            p.push_clip(inner);p.draw_lines(&lines,inner.x,inner.y-offset,t.text);p.pop_clip();
+        }
+    }
+    pub fn draw(&mut self,p:&mut Painter,area:RectF,hits:&mut Vec<HitRegion>){
+        let theme=p.theme.clone();
+        let idle=self.active.is_none();
+        let connected=self.sharing;
+        let head=RectF{h:24.0,..area};
+        let mut x=area.x;
+        let mut top=|p:&mut Painter,w:f32,label:&str,id,primary,enabled,hits:&mut Vec<HitRegion>|{
+            button(p,RectF{x,w,..head},label,id,primary,enabled,hits);x+=w+4.0;
+        };
+        if !connected{
+            top(p,76.0,"Setup",SETUP,false,idle,hits);
+            top(p,68.0,"Refresh",REFRESH,false,idle,hits);
+            top(p,132.0,"Sign in with ChatGPT",SIGN_IN,true,idle,hits);
+            top(p,58.0,"Usage",USAGE,false,true,hits);
+            if !idle{top(p,60.0,"Stop",STOP,false,true,hits);}
+        }else{
+            let model=self.selected.and_then(|i|self.models.get(i)).map_or("Select model",|m|m.label.as_str());
+            top(p,(area.w-310.0).clamp(90.0,190.0),model,MODEL,true,idle,hits);
+            top(p,74.0,if self.allow_actions{"Actions on"}else{"Actions off"},ACTIONS,self.allow_actions,idle,hits);
+            top(p,45.0,"New",NEW,false,idle,hits);
+            top(p,50.0,"Usage",USAGE,false,true,hits);
+            top(p,65.0,"Sign out",DISCONNECT,false,idle,hits);
+        }
+        let status=RectF{x:area.x,y:area.y+26.0,w:area.w,h:17.0};
+        let status_text=if connected{format!("{} · {}",self.account,self.status)}else{self.status.clone()};
+        p.text(&status_text,status,&style(theme.subtext,10.5));
+        let footer=RectF{x:area.x,y:area.y+area.h-32.0,w:area.w,h:32.0};
+        let mut body=RectF{x:area.x,y:status.y+status.h+3.0,w:area.w,h:(footer.y-status.y-status.h-7.0).max(1.0)};
+        if self.approval.is_some(){
+            self.draw_transcript(p,body);
+            button(p,RectF{w:footer.w*0.5-3.0,..footer},"Approve action",APPROVE,true,true,hits);
+            button(p,RectF{x:footer.x+footer.w*0.5+3.0,w:footer.w*0.5-3.0,..footer},"Deny",DENY,false,true,hits);
+            return
+        }
+        if let Some(a)=&self.attachment{
+            let preview_w=body.w.min(124.0);
+            let preview=RectF{x:body.x+body.w-preview_w,y:body.y,w:preview_w,h:body.h};
+            p.round_rect(preview,10.0,faint(theme.text,0x15));
+            if let Some(b)=&a.bitmap{
+                let max_w=preview.w-12.0;let max_h=(preview.h-36.0).max(1.0);
+                let scale=(max_w/a.width as f32).min(max_h/a.height as f32);
+                let (w,h)=(a.width as f32*scale,a.height as f32*scale);
+                p.scaled_image(b,RectF{x:preview.x+(preview.w-w)*0.5,y:preview.y+4.0+(max_h-h)*0.5,w,h});
+            }
+            button(p,RectF{x:preview.x+4.0,y:preview.y+preview.h-26.0,w:preview.w-8.0,h:22.0},"Remove image",REMOVE_IMAGE,false,idle,hits);
+            body.w=(body.w-preview_w-6.0).max(1.0);
+        }
+        self.draw_transcript(p,body);
+        let send=RectF{x:footer.x+footer.w-56.0,w:56.0,..footer};
+        let capture=RectF{x:send.x-74.0,w:70.0,..footer};
+        let input=RectF{w:(capture.x-footer.x-4.0).max(1.0),..footer};
+        p.round_rect(input,9.0,faint(theme.text,0x17));
+        self.input.draw(p,input.inset(6.0),if connected{"Message Nexus Assistant…"}else{"Connect ChatGPT first"},12.0);
+        if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
+        button(p,capture,"Capture",CAPTURE,false,idle,hits);
+        button(p,send,if idle{"Send"}else{"Stop"},if idle{SEND}else{STOP},true,!idle||(connected&&self.selected.is_some()),hits);
+    }
+}
