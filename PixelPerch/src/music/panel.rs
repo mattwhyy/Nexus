@@ -8,6 +8,9 @@ use std::sync::Arc;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
+#[path="transport_icons.rs"]
+mod transport_icons;
+use transport_icons::{Icon,Icons};
 use super::lyrics::{LyricLine, TrackQuery, current_line, fetch};
 use super::session::MusicService;
 use super::timeline::{estimate_position, steady_position};
@@ -27,10 +30,6 @@ const ART: f32 = 88.0;
 const ART_RADIUS: f32 = 16.0;
 /// Decoded art size (px); big enough for the panel at 200 % scaling.
 const ART_DECODE_PX: u32 = 192;
-const GLYPH_PLAY: char = '\u{E768}';
-const GLYPH_PAUSE: char = '\u{E769}';
-const GLYPH_PREV: char = '\u{E892}';
-const GLYPH_NEXT: char = '\u{E893}';
 const GLYPH_MUSIC: char = '\u{E8D6}';
 
 /// Redraw interval while the wave moves or a button press fades (~30 fps).
@@ -46,11 +45,11 @@ const BUTTON_R: f32 = 22.0;
 const SEEK_GAP: f32 = 27.0;
 /// The buttons' column, and their centres from its right edge.
 const CONTROLS_W: f32 = 156.0;
-const PREV_FROM_RIGHT: f32 = 128.0;
-const PLAY_FROM_RIGHT: f32 = 74.0;
-const NEXT_FROM_RIGHT: f32 = 22.0;
+const PREV_FROM_RIGHT: f32 = 120.0;
+const PLAY_FROM_RIGHT: f32 = 72.0;
+const NEXT_FROM_RIGHT: f32 = 24.0;
 /// The filled play/pause circle.
-const PLAY_R: f32 = 23.0;
+const PLAY_R: f32 = 19.0;
 /// Clear space between the titles and the first button.
 const TEXT_GAP: f32 = 16.0;
 const CHIP_H: f32 = 18.0;
@@ -75,35 +74,6 @@ const ON_ACCENT: Rgba = Rgba(0x10, 0x10, 0x12, 0xFF);
 
 fn v(x: f32, y: f32) -> windows::Foundation::Numerics::Vector2 {
     windows::Foundation::Numerics::Vector2 { x, y }
-}
-
-/// A filled polygon with softly rounded corners.
-fn soft(p: &mut Painter, pts: &[windows::Foundation::Numerics::Vector2], c: Rgba) {
-    p.fill_polygon(pts, c);
-    let mut ring = pts.to_vec();
-    ring.push(pts[0]);
-    p.stroke(&ring, 2.5, c);
-}
-
-fn play_glyph(p: &mut Painter, cx: f32, cy: f32, s: f32, c: Rgba) {
-    soft(p, &[v(cx - s * 0.36, cy - s * 0.5), v(cx + s * 0.5, cy), v(cx - s * 0.36, cy + s * 0.5)], c);
-}
-
-fn pause_glyph(p: &mut Painter, cx: f32, cy: f32, s: f32, c: Rgba) {
-    let w = s * 0.3;
-    for x in [cx - s * 0.12 - w, cx + s * 0.12] {
-        p.round_rect(RectF { x, y: cy - s * 0.5, w, h: s }, 2.5, c);
-    }
-}
-
-/// Two triangles pointing right (`dir` = 1) or left (`dir` = -1).
-fn skip_glyph(p: &mut Painter, cx: f32, cy: f32, s: f32, dir: f32, c: Rgba) {
-    let w = s * 0.5;
-    let h = s * 0.62;
-    for i in [0.0, 1.0] {
-        let x0 = cx + dir * (i * w - w);
-        soft(p, &[v(x0, cy - h / 2.0), v(x0 + dir * w, cy), v(x0, cy + h / 2.0)], c);
-    }
 }
 
 /// How often the open panel must redraw: every frame while the wave moves
@@ -196,6 +166,7 @@ fn draw_controls(
     playing: bool,
     accent: Rgba,
     glow: Option<(MusicAction, f32)>,
+    icons: &mut Icons,
     hits: &mut Vec<HitRegion>,
 ) {
     let theme = p.theme.clone();
@@ -203,34 +174,23 @@ fn draw_controls(
     let cy = r.y + CONTROLS_CY;
     let right = r.x + r.w;
     let (prev, play, next) = (right - PREV_FROM_RIGHT, right - PLAY_FROM_RIGHT, right - NEXT_FROM_RIGHT);
-    if let Some((a, k)) = glow {
-        let x = match a {
-            MusicAction::Prev => Some(prev),
-            MusicAction::PlayPause => Some(play),
-            MusicAction::Next => Some(next),
-            MusicAction::Seek(_) => None,
-        };
-        if let Some(x) = x {
-            let alpha = (k * 64.0) as u8;
-            let grow = BUTTON_R * (0.9 + 0.35 * (1.0 - k));
-            p.circle(x, cy, grow, Rgba(theme.text.0, theme.text.1, theme.text.2, alpha));
+    let press=|action|glow.filter(|(a,_)|*a==action).map_or(0.0,|(_,k)|k);
+    for (x,a,icon) in [(prev,MusicAction::Prev,Icon::Prev),(play,MusicAction::PlayPause,if playing{Icon::Pause}else{Icon::Play}),(next,MusicAction::Next,Icon::Next)]{
+        let primary=a==MusicAction::PlayPause;
+        let k=press(a);
+        let half=if primary{20.0}else{14.0};
+        let button=RectF{x:x-half,y:cy-half,w:2.0*half,h:2.0*half};
+        if primary{
+            p.circle(x,cy,PLAY_R-k,accent);
+            p.light_as(button,20.0);
+        }else{
+            if k>0.0{p.round_rect(button,8.0,Rgba(c.0,c.1,c.2,(k*44.0) as u8));}
+            p.light_as(button,8.0);
         }
-    }
-    skip_glyph(p, prev, cy, 18.0, -1.0, c);
-    p.circle(play, cy, PLAY_R, accent);
-    let ink = ink_on(accent);
-    if playing {
-        pause_glyph(p, play, cy, 18.0, ink);
-    } else {
-        play_glyph(p, play + 2.0, cy, 18.0, ink);
-    }
-    skip_glyph(p, next, cy, 18.0, 1.0, c);
-    for (x, a) in [(prev, MusicAction::Prev), (play, MusicAction::PlayPause), (next, MusicAction::Next)] {
-        let rect = RectF { x: x - BUTTON_R, y: cy - BUTTON_R, w: 2.0 * BUTTON_R, h: 2.0 * BUTTON_R };
-        if a != MusicAction::PlayPause {
-            p.light_as(rect, BUTTON_R);
-        }
-        hits.push(HitRegion { rect, action: Action::Music(a), drag: false });
+        icons.draw(p,icon,x,cy,20.0,if primary{ink_on(accent)}else{theme.subtext});
+        // Keep generous nonoverlapping hit targets while painting the exact
+        // Cloudtap 28/40-point controls.
+        hits.push(HitRegion{rect:RectF{x:x-BUTTON_R,y:cy-BUTTON_R,w:2.0*BUTTON_R,h:2.0*BUTTON_R},action:Action::Music(a),drag:false});
     }
 }
 
@@ -238,7 +198,7 @@ fn draw_controls(
 /// straight progress rail, with a circular thumb. No travelling sine wave.
 fn draw_seek(p:&mut Painter,r:RectF,frac:f32,bands:&[f32],accent:Rgba){
     let theme=p.theme.clone();
-    let (x0,x1,y)=(r.x+5.0,r.x+r.w-5.0,r.y);
+    let (x0,x1,y)=(r.x,r.x+r.w,r.y);
     let thumb=x0+(x1-x0)*frac.clamp(0.0,1.0);
     if !bands.is_empty(){
         let step=(x1-x0)/bands.len() as f32;
@@ -249,13 +209,13 @@ fn draw_seek(p:&mut Painter,r:RectF,frac:f32,bands:&[f32],accent:Rgba){
             let h=3.0+25.0*level.clamp(0.0,1.0);
             let col=if x<=thumb{Rgba(accent.0,accent.1,accent.2,0x88)}
                 else{Rgba(theme.text.0,theme.text.1,theme.text.2,0x42)};
-            p.round_rect(RectF{x:x-width/2.0,y:y-h/2.0,w:width,h},width/2.0,col);
+            p.round_rect(RectF{x:x-width/2.0,y:y-h/2.0,w:width,h},1.0,col);
         }
     }
     p.stroke(&[v(x0,y),v(x1,y)],3.0,Rgba(theme.text.0,theme.text.1,theme.text.2,0x30));
     if thumb>x0{p.stroke(&[v(x0,y),v(thumb,y)],3.0,accent);}
-    p.circle(thumb,y,5.5,Rgba(theme.tint.0,theme.tint.1,theme.tint.2,255));
-    p.circle(thumb,y,4.0,theme.text);
+    p.circle(thumb,y,5.25,Rgba(theme.tint.0,theme.tint.1,theme.tint.2,255));
+    p.circle(thumb,y,4.0,accent);
 }
 
 /// Lyrics kept for this many recent tracks.
@@ -349,6 +309,7 @@ pub struct MusicPanel {
     last: Option<empty::Last>,
     places: Vec<empty::Place>,
     brands: Brands,
+    icons: Icons,
     open: bool,
     capture: Option<super::spectrum::Capture>,
     capture_app: Option<String>,
@@ -375,6 +336,7 @@ impl MusicPanel {
             last: None,
             places: Vec::new(),
             brands: Brands::default(),
+            icons: Icons::default(),
             open:false,
             capture:None,
             capture_app:None,
@@ -408,16 +370,23 @@ impl MusicPanel {
     }
 
     /// The volume row under the play buttons: a mute button and a bar.
-    fn draw_volume(&self, p: &mut Painter, r: RectF, accent: Rgba, hits: &mut Vec<HitRegion>) {
+    fn draw_volume(&mut self, p: &mut Painter, r: RectF, accent: Rgba, hits: &mut Vec<HitRegion>) {
         let Some((level, muted)) = self.volume else { return };
         let theme = p.theme.clone();
         let y = r.y + r.h - 10.0;
         let icon = RectF { x: r.x + 4.0, y: y - 10.0, w: 20.0, h: 20.0 };
-        p.icon(crate::controls::panel::volume_glyph(level, muted), icon, 12.0, theme.subtext);
+        self.icons.draw(p,if muted||level<=0.0{Icon::VolumeMuted}else if level<0.5{Icon::VolumeLow}else{Icon::Volume},icon.x+10.0,y,16.0,theme.subtext);
+        p.light_as(icon,8.0);
         hits.push(HitRegion { rect: icon, action: Action::ToggleMute, drag: false });
         let x = icon.x + icon.w + 8.0;
         let bar = RectF { x, y: y - 6.0, w: r.x + r.w - 10.0 - x, h: 12.0 };
-        p.slider(bar, level, if muted { theme.subtext } else { accent });
+        let color=if muted{theme.subtext}else{accent};
+        let x1=bar.x+bar.w;
+        let at=bar.x+bar.w*level.clamp(0.0,1.0);
+        p.stroke(&[v(bar.x,y),v(x1,y)],3.0,Rgba(theme.text.0,theme.text.1,theme.text.2,0x30));
+        if at>bar.x{p.stroke(&[v(bar.x,y),v(at,y)],3.0,color);}
+        p.circle(at,y,5.25,theme.tint);
+        p.circle(at,y,4.0,color);
         // A taller grab area than the bar; x and width must match the bar.
         hits.push(HitRegion { rect: RectF { y: bar.y - 5.0, h: bar.h + 10.0, ..bar }, action: Action::VolumeBar, drag: true });
     }
@@ -554,7 +523,7 @@ impl Panel for MusicPanel {
         self.draw_art(p, art, accent, phase);
         draw_titles(p, text, &s, accent, s.playing);
         let glow = self.pressed.and_then(|(a, at)| press_glow(now.saturating_sub(at)).map(|k| (a, k)));
-        draw_controls(p, ctl, s.playing, accent, glow, hits);
+        draw_controls(p, ctl, s.playing, accent, glow, &mut self.icons, hits);
         self.draw_volume(p, ctl, accent, hits);
 
         let duration = s.duration_ms;

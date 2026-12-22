@@ -192,9 +192,11 @@ impl NativeAssistant{
                         let actual=if result["ok"]==true{
                             if result["result"]["already_exists"]==true{"Already exists; nothing duplicated.".to_string()}
                             else if result["result"]["reminders"].is_array(){format!("Read {} reminder(s).",result["result"]["reminders"].as_array().map_or(0,Vec::len))}
+                            else if let Some(app)=result["result"]["app"].as_str(){format!("Launch requested for {app}.")}
                             else{"Completed in Nexus.".to_string()}
                         }else{result["error"].as_str().unwrap_or("Local action failed.").to_string()};
-                        self.transcript.push(format!("Nexus action\n{description}\n{actual}"));self.status=actual;self.scroll=0.0;
+                        let role=if result["ok"]==true{"Nexus action"}else{"Action failed"};
+                        self.transcript.push(format!("{role}\n{description}\n{actual}"));self.status.clear();self.scroll=0.0;
                     }
                     Notice::Done{kind,value}=>{
                         self.active=None;self.approval=None;
@@ -215,7 +217,14 @@ impl NativeAssistant{
                                     self.last_answer=text.to_string();
                                     self.replayable &= value["toolCalls"].as_u64()==Some(0);
                                     self.history.push(json!({"role":"assistant","content":text}));
-                                    self.transcript.push(format!("Assistant\n{text}"));
+                                    // Local operations already have a verified receipt. Avoid
+                                    // presenting the same outcome as a second chat bubble.
+                                    let local_receipt=value["local"]==true && self.transcript.last().is_some_and(|s|s.starts_with("Nexus action\n")||s.starts_with("Action failed\n"));
+                                    if local_receipt{
+                                        if let Some(receipt)=self.transcript.last_mut(){receipt.push_str(" · 0 AI requests");}
+                                    }else{
+                                        self.transcript.push(format!("Assistant\n{text}"));
+                                    }
                                     if value["toolCalls"].as_u64()==Some(0) && self.last_prompt.to_ascii_lowercase().contains("reminder"){
                                         self.transcript.push("Nexus · No local actions executed.".into());
                                     }
@@ -246,7 +255,7 @@ impl NativeAssistant{
                             self.partial.clear();
                             self.transcript.push(format!("Request stopped\n{message}"));
                         }
-                        self.status=message.clone();self.scroll=0.0;
+                        if *kind==Kind::Turn{self.status.clear();}else{self.status=message.clone();}self.scroll=0.0;
                     }
                 }
                 true
@@ -325,7 +334,8 @@ impl NativeAssistant{
     }
     fn draw_transcript(&mut self,p:&mut Painter,r:RectF){
         let t=p.theme.clone();
-        let inner=r.inset(3.0);
+        // Give the transcript its own gutter, including room for the scrollbar.
+        let inner=RectF{x:r.x+6.0,y:r.y+4.0,w:(r.w-18.0).max(0.0),h:(r.h-8.0).max(0.0)};
         if inner.w<=4.0||inner.h<=2.0{return}
         let mut items:Vec<(String,String)>=Vec::new();
         if let Some(a)=&self.approval{
@@ -348,13 +358,13 @@ impl NativeAssistant{
         let mut total=0.0f32;
         for (role,body) in &items{
             let user=role=="You";
-            let action=role.starts_with("Nexus")||role=="Review action"||role=="Request stopped";
-            let w=(inner.w*if user{0.78}else{0.90}).max(4.0);
-            let width=(w-20.0).max(1.0);
-            let blocks=markdown(p,body,width,t.text);
-            let h=blocks.iter().map(|b|b.height+4.0+if b.code{12.0}else{0.0}).sum::<f32>()+27.0;
+            let action=matches!(role.as_str(),"Nexus action"|"Action failed"|"Review action"|"Request stopped");
+            let w=(inner.w*if action{1.0}else if user{0.78}else{0.90}).max(4.0);
+            let width=(w-if action{38.0}else{24.0}).max(1.0);
+            let blocks=markdown(p,body,width,if action{t.subtext}else{t.text});
+            let h=blocks.iter().map(|b|b.height+4.0+if b.code{12.0}else{0.0}).sum::<f32>()+if action{21.0}else{31.0};
             measured.push((user,action,role.clone(),blocks,w,h));
-            total+=h+9.0;
+            total+=h+if action{6.0}else{12.0};
         }
         let thinking=self.active.is_some()&&self.partial.is_empty()&&self.approval.is_none();
         if thinking{total+=32.0;}
@@ -366,28 +376,40 @@ impl NativeAssistant{
         // Native scrollbar uses absolute top offset, while chat scroll follows
         // the bottom by default.
         crate::ui::scroll::report(inner,offset,total,false);
-        self.desired_height=(((total+154.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0})/24.0).ceil()*24.0).max(250.0);
+        self.desired_height=(((total+170.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0})/24.0).ceil()*24.0).max(250.0);
         p.push_clip(inner);
         let mut y=inner.y-offset;
         for (user,action,role,blocks,w,h) in measured{
             let x=if user{inner.x+inner.w-w-5.0}else{inner.x};
             if y+h>=inner.y&&y<=inner.y+inner.h{
-                let bubble=RectF{x,y,w,h};
-                let tint=if user{faint(t.accent,0x33)}else if action{faint(t.accent,0x19)}else{faint(t.text,0x0F)};
-                p.round_rect(bubble,14.0,tint);
-                if action{p.round_rect_stroke(bubble,14.0,1.0,faint(t.accent,0x55));}
-                p.text(if user{"You"}else if action{&role}else{"Nexus"},RectF{x:x+10.0,y:y+4.0,w:w-20.0,h:18.0},&TextStyle{size:10.0,weight:600,color:if user||action{t.accent}else{t.subtext},..Default::default()});
-                let mut by=y+22.0;
+                // Action receipts are inline activity, not speaker messages.
+                // Keep the approval/error state explicitly visible without a
+                // second bubble or a decorative outline.
+                let (left,pad,mut by,color)=if action{
+                    let (glyph,label,c)=match role.as_str(){
+                        "Nexus action"=>('\u{E73E}',"Action completed",t.accent),
+                        "Review action"=>('\u{E946}',"Approval required",t.accent),
+                        _=>('\u{E783}',role.as_str(),Rgba(255,132,132,255)),
+                    };
+                    let r=RectF{x:x+5.0,y:y+2.0,w:18.0,h:18.0};
+                    p.icon(glyph,r,13.0,c);
+                    p.text(label,RectF{x:x+30.0,y:y+1.0,w:(w-38.0).max(1.0),h:17.0},&TextStyle{size:11.0,weight:600,color:c,..Default::default()});
+                    (x+30.0,8.0,y+19.0,t.subtext)
+                }else{
+                    p.round_rect(RectF{x,y,w,h},14.0,if user{faint(t.accent,0x33)}else{faint(t.text,0x0F)});
+                    p.text(if user{"You"}else{"Nexus"},RectF{x:x+12.0,y:y+5.0,w:w-24.0,h:18.0},&TextStyle{size:10.0,weight:600,color:if user{t.accent}else{t.subtext},..Default::default()});
+                    (x+12.0,12.0,y+24.0,t.text)
+                };
                 for block in blocks{
                     if block.code{
-                        p.round_rect(RectF{x:x+8.0,y:by,w:w-16.0,h:block.height+10.0},6.0,faint(t.text,0x13));
-                        p.draw_lines(&block.layout,x+13.0,by+5.0,t.text);by+=block.height+16.0;
+                        p.round_rect(RectF{x:left-3.0,y:by,w:(x+w-left-pad+3.0).max(1.0),h:block.height+10.0},6.0,faint(t.text,0x13));
+                        p.draw_lines(&block.layout,left+2.0,by+5.0,color);by+=block.height+16.0;
                     }else{
-                        p.draw_lines(&block.layout,x+10.0,by,t.text);by+=block.height+4.0;
+                        p.draw_lines(&block.layout,left,by,color);by+=block.height+4.0;
                     }
                 }
             }
-            y+=h+9.0;
+            y+=h+if action{6.0}else{12.0};
         }
         if thinking{
             let phase=(unsafe{GetTickCount64()}%1200) as f32/1200.0;
@@ -426,7 +448,7 @@ impl NativeAssistant{
         }
         let status=RectF{x:area.x+2.0,y:area.y+35.0,w:area.w-4.0,h:17.0};
         if !self.status.is_empty(){p.text(&self.status,status,&style(t.subtext,11.0));}
-        let mut top=if self.status.is_empty(){head.y+head.h+4.0}else{status.y+status.h+3.0};
+        let mut top=if self.status.is_empty(){head.y+head.h+8.0}else{status.y+status.h+6.0};
         if self.usage_details{
             let r=RectF{x:area.x,y:top,w:area.w,h:20.0};
             p.round_rect(r,6.0,faint(t.text,0x0F));
@@ -437,8 +459,8 @@ impl NativeAssistant{
         }
         let footer=RectF{x:area.x,y:area.y+area.h-36.0,w:area.w,h:36.0};
         let controls=idle&&!self.last_prompt.is_empty()&&self.approval.is_none();
-        let actions_h=if controls{25.0}else{0.0};
-        let mut body=RectF{x:area.x,y:top,w:area.w,h:(footer.y-top-5.0-actions_h).max(1.0)};
+        let actions_h=if controls{32.0}else{0.0};
+        let mut body=RectF{x:area.x,y:top,w:area.w,h:(footer.y-top-9.0-actions_h).max(1.0)};
         if self.approval.is_some(){
             body.h=(footer.y-top-5.0).max(1.0);
             self.draw_transcript(p,body);
@@ -475,18 +497,26 @@ impl NativeAssistant{
         }
         self.draw_transcript(p,body);
         if controls{
-            let y=footer.y-24.0;
-            icon_button(p,RectF{x:area.x+5.0,y,w:27.0,h:21.0},'\u{E8C8}',COPY,false,!self.last_answer.is_empty(),hits);
-            icon_button(p,RectF{x:area.x+37.0,y,w:27.0,h:21.0},'\u{E70F}',EDIT,false,true,hits);
-            icon_button(p,RectF{x:area.x+69.0,y,w:27.0,h:21.0},'\u{E72C}',REGENERATE,false,self.replayable&&connected,hits);
-            p.text("Copy   ·   Edit   ·   Retry",RectF{x:area.x+104.0,y,w:(area.w-110.0).max(1.0),h:21.0},&style(t.subtext,10.0));
+            let y=footer.y-29.0;
+            for (i,(glyph,id,label,enabled)) in [
+                ('\u{E8C8}',COPY,"Copy",!self.last_answer.is_empty()),
+                ('\u{E70F}',EDIT,"Edit",true),
+                ('\u{E72C}',REGENERATE,"Retry",self.replayable&&connected)
+            ].into_iter().enumerate(){
+                let r=RectF{x:area.x+6.0+i as f32*64.0,y,w:60.0,h:23.0};
+                let c=if enabled{t.subtext}else{faint(t.subtext,0x66)};
+                p.light_as(r,8.0);
+                p.icon(glyph,RectF{w:22.0,..r},12.0,c);
+                p.text(label,RectF{x:r.x+24.0,w:36.0,..r},&style(c,11.0));
+                if enabled{hits.push(HitRegion{rect:r,action:Action::Ai(id),drag:false});}
+            }
         }
         let send=RectF{x:footer.x+footer.w-36.0,w:36.0,..footer};
         let capture=RectF{x:send.x-40.0,w:36.0,..footer};
         let input=RectF{w:(capture.x-footer.x-5.0).max(1.0),..footer};
-        p.round_rect(input,18.0,faint(t.text,0x15));
-        p.round_rect_stroke(input,18.0,1.0,faint(t.text,0x18));
-        self.input.draw(p,input.inset(9.0),if connected{"Message Nexus…"}else{"Type a local timer command…"},12.0);
+        // Match Calendar and To-do's borderless entry fields.
+        p.round_rect(input,input.h/2.0,faint(t.text,if self.input.keys.active(){0x2A}else{0x17}));
+        self.input.draw(p,input.inset(11.0),if connected{"Message Nexus…"}else{"Type a local command…"},12.5);
         if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
         icon_button(p,capture,'\u{E722}',CAPTURE,false,idle,hits);
         let local=self.attachment.is_none()&&(super::actions::offline_timer(self.input.text()).is_some()||super::actions::offline_app(self.input.text()).is_some());
