@@ -113,7 +113,18 @@ pub fn draw_tabs(p: &mut Painter, full: RectF, order: &[PanelId], active: PanelI
         let color = if selected { theme.text } else { theme.subtext };
         // The dot's room is below the icon, so the icon's middle is not the cell's.
         let icon = RectF { h: TAB_SIZE - 6.0, ..r };
-        p.icon(id.glyph(), icon, 15.0, color);
+        if cfg!(feature = "nexus") && id == PanelId::Ai {
+            let x=icon.x+icon.w*0.5;
+            let y=icon.y+icon.h*0.5;
+            if selected{
+                p.circle(x,y,10.0,Rgba(theme.accent.0,theme.accent.1,theme.accent.2,38));
+                p.circle(x,y,7.0,theme.accent);
+                p.circle(x-2.0,y-2.0,2.4,Rgba(255,255,255,150));
+            }else{
+                p.circle(x,y,6.5,color);
+                p.circle(x-1.6,y-1.6,2.2,Rgba(theme.tint.0,theme.tint.1,theme.tint.2,160));
+            }
+        } else { p.icon(id.glyph(), icon, 15.0, color); }
         p.light_as(RectF { x: icon.x + 1.0, w: icon.w - 2.0, ..icon }, TAB_LIGHT_R);
         if selected {
             let dot = marker.unwrap_or_else(|| Marker::resting(index));

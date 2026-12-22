@@ -3,7 +3,9 @@
 use std::sync::{Arc,atomic::{AtomicBool,Ordering},mpsc};
 use serde_json::{Value,json};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS;
+use windows::Win32::Graphics::DirectWrite::{IDWriteTextLayout,DWRITE_TEXT_METRICS,DWRITE_TEXT_RANGE,DWRITE_FONT_WEIGHT,DWRITE_FONT_STYLE_ITALIC};
+use windows::Foundation::Numerics::Vector2;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState,VIRTUAL_KEY,VK_SHIFT};
 use super::bridge::{self,Kind,Notice,Operation};
 use super::actions::LocalAction;
@@ -95,6 +97,7 @@ impl NativeAssistant{
     }
     pub fn on_close(&mut self){
         self.input.keys.release();
+        self.marking=false;
         // Leaving the tab never approves a pending write/read.
         if let Some(p)=self.approval.take(){let _=p.reply.send(false);}
     }
@@ -181,7 +184,7 @@ impl NativeAssistant{
                     }
                     Notice::ApprovalEnded=>{self.approval=None;self.scroll=0.0;}
                     Notice::ActionResult{description,result}=>{
-                        self.replayable=false;
+                        self.partial.clear();self.replayable=false;
                         let actual=if result["ok"]==true{
                             if result["result"]["already_exists"]==true{"Already exists; nothing duplicated.".to_string()}
                             else if result["result"]["reminders"].is_array(){format!("Read {} reminder(s).",result["result"]["reminders"].as_array().map_or(0,Vec::len))}
@@ -223,7 +226,7 @@ impl NativeAssistant{
                                             m["content"]=json!(format!("{text}\n[Earlier screenshot omitted]"));
                                         }
                                     }
-                                    self.status=if value["local"]==true {"Local · zero AI requests".into()}else{"Ready".into()};
+                                    self.status=if value["local"]==true {"Local · zero AI requests".into()}else if value["toolCalls"]==0 {"Ready · no local actions".into()}else{"Ready · see verified action results".into()};
                                     if value["local"]!=true{self.last_usage=format!("{} tokens · {} requests · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));}
                                 }else{self.status="Ready · ChatGPT plan".into();}
                                 self.scroll=0.0;
@@ -257,14 +260,14 @@ impl NativeAssistant{
             SIGN_IN if idle&&self.chatgpt&&bridge::runtime().is_some()=>{self.clear();self.sharing=false;self.models.clear();self.selected=None;self.begin(Operation::SignIn,ctx)}
             USAGE=>crate::controls::system::open(if self.chatgpt{"https://chatgpt.com/settings/usage"}else{"https://console.groq.com/settings/limits"}),
             MODEL if idle&&!self.models.is_empty()=>{self.selected=Some(self.selected.map_or(0,|i|(i+1)%self.models.len()));self.status=if self.chatgpt{"Ready · ChatGPT plan. Check usage settings to disable credit use."}else{"Groq · Use a Free-plan key. No automatic fallback."}.into();}
-            NEW if idle=>{self.clear();self.status="New temporary local chat.".into();self.input.keys.focus(ctx.hwnd)}
+            NEW if idle=>{self.clear();self.status="New chat · previous conversation cleared".into();self.input.keys.focus(ctx.hwnd)}
             COPY if !self.last_answer.is_empty()=>{let _=crate::clipboard::watch::write(ctx.hwnd,crate::clipboard::watch::Payload::Text(&self.last_answer));self.status="Copied response".into();}
             EDIT if idle&&!self.last_prompt.is_empty()=>{self.input.set(&self.last_prompt);self.input.keys.focus(ctx.hwnd);self.status="Edit and send as a new message".into();}
             REGENERATE if idle&&self.replayable&&self.sharing=>{
                 if let Some(model)=self.selected.and_then(|i|self.models.get(i)).map(|m|m.slug.clone()){
                     if self.history.last().is_some_and(|m|m["role"]=="assistant"){self.history.pop();}
                     if self.transcript.last().is_some_and(|m|m.starts_with("Assistant\n")){self.transcript.pop();}
-                    self.partial.clear();self.scroll=0.0;self.replayable=false;
+                    self.partial.clear();self.scroll=0.0;self.replayable=true;
                     self.begin(Operation::Turn{model,messages:self.history.clone(),allow_actions:false},ctx);
                 }
             }
@@ -300,19 +303,19 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.approval.is_some()||self.marking}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
-    pub fn tick_ms(&self)->Option<u32>{Some(if self.active.is_some()||self.marking{33}else{100})}
+    pub fn tick_ms(&self)->Option<u32>{Some(if self.active.is_some()||self.marking{33}else{150})}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
     pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
         if self.active.is_some()||!self.annotation.contains(x,y){return false}
         let Some(highlight)=self.pen else{return false};
         let Some(a)=self.attachment.as_mut()else{return false};
-        if a.strokes.len()>=100{return false}
+        if a.strokes.len()>=32{return false}
         a.strokes.push(Mark{points:vec![((x-self.annotation.x)/self.annotation.w,(y-self.annotation.y)/self.annotation.h)],highlight});self.marking=true;true
     }
     pub fn on_press_move(&mut self,x:f32,y:f32){
         if !self.marking{return}
         if let Some(m)=self.attachment.as_mut().and_then(|a|a.strokes.last_mut()){
-            if m.points.len()<1500{m.points.push((((x-self.annotation.x)/self.annotation.w).clamp(0.0,1.0),((y-self.annotation.y)/self.annotation.h).clamp(0.0,1.0)));}
+            if m.points.len()<300{m.points.push((((x-self.annotation.x)/self.annotation.w).clamp(0.0,1.0),((y-self.annotation.y)/self.annotation.h).clamp(0.0,1.0)));}
         }
     }
     pub fn on_press_end(&mut self,let_go:bool)->bool{let was=std::mem::take(&mut self.marking);if was&&!let_go{if let Some(a)=self.attachment.as_mut(){a.strokes.pop();}}was}
@@ -322,84 +325,316 @@ impl NativeAssistant{
     }
     fn draw_transcript(&mut self,p:&mut Painter,r:RectF){
         let t=p.theme.clone();
-        let body=if let Some(a)=&self.approval{format!("Approve this Nexus action?\n\n{}\n\nOnly approve the details you requested.",a.action.description())}
-        else if !self.sharing{if self.chatgpt {format!("{}\n\nSign in with ChatGPT to use your eligible plan.\nFirst-time setup: install Node.js 22.12+ if needed, select Setup, then Refresh.",self.status)}else{format!("{}\n\nCreate a free Groq account and API key at console.groq.com/keys. Do not upgrade or add payment. Select Connect key and enter it privately, then Refresh. No ChatGPT usage.",self.status)}}
-        else if self.transcript.is_empty()&&self.partial.is_empty(){"Ask anything, or request reminders, notes and timers. Nexus actions are always available and require confirmation.\n\nChats are kept in memory only. Attach only the screen region you want to share.".into()}
-        else{
-            let mut s=self.transcript.join("\n\n");
-            if !self.partial.is_empty(){s.push_str("\n\nAssistant\n");s.push_str(&self.partial)}
-            s
-        };
-        let st=TextStyle{ellipsis:false,..style(t.text,12.0)};
-        p.round_rect(r,10.0,faint(t.text,0x0B));
-        let inner=r.inset(8.0);
-        if inner.w<=0.0||inner.h<=0.0{return}
-        if let Some(lines)=p.lines(&body,inner.w,&st){
-            let mut metrics=DWRITE_TEXT_METRICS::default();
-            let height=unsafe{lines.GetMetrics(&mut metrics)}.map_or(inner.h,|_|metrics.height);
-            self.scroll_max=(height-inner.h).max(0.0);
-            self.scroll=self.scroll.clamp(0.0,self.scroll_max);
-            let offset=if self.approval.is_some(){self.scroll}else{self.scroll_max-self.scroll};
-            p.push_clip(inner);p.draw_lines(&lines,inner.x,inner.y-offset,t.text);p.pop_clip();
+        let inner=r.inset(3.0);
+        if inner.w<=4.0||inner.h<=2.0{return}
+        let mut items:Vec<(String,String)>=Vec::new();
+        if let Some(a)=&self.approval{
+            items.push(("Review action".into(),format!("{}\n\nConfirm before Nexus executes this action.",a.action.description())));
+        }else if self.transcript.is_empty()&&self.partial.is_empty(){
+            let welcome=if self.sharing{
+                "Ask me anything. I can also create calendar reminders, notes and timers.\n\nTry **Set a 25-minute timer** — it runs locally with no API request.\n\nYour conversation stays here until you start a new chat."
+            }else if self.chatgpt{
+                "Connect ChatGPT using Setup and Sign in, or switch to Groq. Your plan allowance applies."
+            }else{
+                "Connect a **free Groq key** to start chatting. Use Connect key, then Refresh. Local timer commands work without an AI account."
+            };
+            items.push(("Assistant".into(),welcome.into()));
+        }else{
+            for entry in &self.transcript{
+                let (role,body)=entry.split_once('\n').unwrap_or(("Nexus",entry.as_str()));
+                items.push((role.into(),body.into()));
+            }
+            if !self.partial.is_empty(){items.push(("Assistant".into(),self.partial.clone()));}
         }
+        let mut measured=Vec::new();
+        let mut total=0.0f32;
+        for (role,body) in &items{
+            let user=role=="You";
+            let action=role.starts_with("Nexus")||role=="Review action"||role=="Request stopped";
+            let w=(inner.w*if user{0.78}else{0.90}).max(4.0);
+            let width=(w-20.0).max(1.0);
+            let blocks=markdown(p,body,width,t.text);
+            let h=blocks.iter().map(|b|b.height+4.0+if b.code{12.0}else{0.0}).sum::<f32>()+27.0;
+            measured.push((user,action,role.clone(),blocks,w,h));
+            total+=h+9.0;
+        }
+        let thinking=self.active.is_some()&&self.partial.is_empty()&&self.approval.is_none();
+        if thinking{total+=32.0;}
+        self.scroll_max=(total-inner.h).max(0.0);
+        self.scroll=self.scroll.clamp(0.0,self.scroll_max);
+        let offset=if self.approval.is_some(){self.scroll}else{self.scroll_max-self.scroll};
+        // Native scrollbar uses absolute top offset, while chat scroll follows
+        // the bottom by default.
+        crate::ui::scroll::report(inner,offset,total,false);
+        self.desired_height=(total+154.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0}).max(250.0);
+        p.push_clip(inner);
+        let mut y=inner.y-offset;
+        for (user,action,role,blocks,w,h) in measured{
+            let x=if user{inner.x+inner.w-w-5.0}else{inner.x};
+            if y+h>=inner.y&&y<=inner.y+inner.h{
+                let bubble=RectF{x,y,w,h};
+                let tint=if user{faint(t.accent,0x33)}else if action{faint(t.accent,0x19)}else{faint(t.text,0x0F)};
+                p.round_rect(bubble,14.0,tint);
+                if action{p.round_rect_stroke(bubble,14.0,1.0,faint(t.accent,0x55));}
+                p.text(if user{"You"}else if action{&role}else{"Nexus"},RectF{x:x+10.0,y:y+4.0,w:w-20.0,h:18.0},&TextStyle{size:10.0,weight:600,color:if user||action{t.accent}else{t.subtext},..Default::default()});
+                let mut by=y+22.0;
+                for block in blocks{
+                    if block.code{
+                        p.round_rect(RectF{x:x+8.0,y:by,w:w-16.0,h:block.height+10.0},6.0,faint(t.text,0x13));
+                        p.draw_lines(&block.layout,x+13.0,by+5.0,t.text);by+=block.height+16.0;
+                    }else{
+                        p.draw_lines(&block.layout,x+10.0,by,t.text);by+=block.height+4.0;
+                    }
+                }
+            }
+            y+=h+9.0;
+        }
+        if thinking{
+            let phase=(unsafe{GetTickCount64()}%1200) as f32/1200.0;
+            p.round_rect(RectF{x:inner.x,y,w:70.0,h:26.0},13.0,faint(t.text,0x0F));
+            for i in 0..3{
+                let pulse=((phase-i as f32*0.16)*std::f32::consts::TAU).sin()*0.5+0.5;
+                p.circle(inner.x+21.0+i as f32*14.0,y+13.0,2.4+pulse*1.1,faint(t.accent,(90.0+150.0*pulse) as u8));
+            }
+        }
+        p.pop_clip();
     }
     pub fn draw(&mut self,p:&mut Painter,area:RectF,hits:&mut Vec<HitRegion>){
-        let theme=p.theme.clone();
+        let t=p.theme.clone();
         let idle=self.active.is_none();
         let connected=self.sharing;
-        let head=RectF{h:24.0,..area};
-        let mut x=area.x;
-        let mut top=|p:&mut Painter,w:f32,label:&str,id,primary,enabled,hits:&mut Vec<HitRegion>|{
-            button(p,RectF{x,w,..head},label,id,primary,enabled,hits);x+=w+4.0;
+        self.annotation=RectF::default();
+        if area.h<80.0||area.w<200.0{return}
+        let head=RectF{h:32.0,..area};
+        orb(p,head.x+15.0,head.y+16.0,11.0,t.accent,self.active.is_some());
+        // Small icon controls, separate from the provider/model selector.
+        let mut right=head.x+head.w;
+        let mut icon=|p:&mut Painter,glyph,id,on,enabled,hits:&mut Vec<HitRegion>|{
+            right-=29.0;
+            icon_button(p,RectF{x:right,y:head.y+2.0,w:27.0,h:27.0},glyph,id,on,enabled,hits);
         };
-        top(p,78.0,if self.chatgpt{"ChatGPT ›"}else{"Groq ›"},PROVIDER,false,idle,hits);
-        if !connected{
-            top(p,if self.chatgpt{58.0}else{102.0},if self.chatgpt{"Setup"}else{"Connect key"},SETUP,true,idle,hits);
-            top(p,58.0,"Refresh",REFRESH,false,idle,hits);
-            if self.chatgpt{top(p,132.0,"Sign in with ChatGPT",SIGN_IN,true,idle&&self.runtime_ready,hits);}
-            top(p,48.0,"Usage",USAGE,false,true,hits);
-            if !idle{top(p,46.0,"Stop",STOP,false,true,hits);}
-        }else{
+        icon(p,'\u{E713}',DISCONNECT,false,idle&&connected,hits);
+        icon(p,'\u{E9D9}',USAGE_DETAILS,self.usage_details,true,hits);
+        icon(p,'\u{E710}',NEW,false,idle,hits);
+        if !connected{icon(p,'\u{E72C}',REFRESH,false,idle,hits);}
+        let mut x=head.x+34.0;
+        let provider=if self.chatgpt{"ChatGPT ›"}else{"Groq ›"};
+        button(p,RectF{x,y:head.y+2.0,w:70.0,h:27.0},provider,PROVIDER,false,idle,hits);x+=76.0;
+        let free=(right-x-4.0).max(1.0);
+        if connected{
             let model=self.selected.and_then(|i|self.models.get(i)).map_or("Select model",|m|m.label.as_str());
-            if self.models.is_empty(){top(p,(area.w-310.0).clamp(72.0,170.0),"Refresh",REFRESH,true,idle,hits);}
-            else{top(p,(area.w-310.0).clamp(72.0,170.0),model,MODEL,true,idle,hits);}
-            top(p,68.0,"Actions",13,false,false,hits);
-            top(p,38.0,"New",NEW,false,idle,hits);
-            top(p,46.0,"Usage",USAGE,false,true,hits);
-            top(p,if self.chatgpt{58.0}else{64.0},if self.chatgpt{"Sign out"}else{"Forget key"},DISCONNECT,false,idle,hits);
+            button(p,RectF{x,y:head.y+2.0,w:free.min(190.0),h:27.0},model,if self.models.is_empty(){REFRESH}else{MODEL},false,idle,hits);
+        }else if self.chatgpt{
+            let w=(free*0.38).max(1.0);
+            button(p,RectF{x,y:head.y+2.0,w,h:27.0},"Setup",SETUP,false,idle,hits);
+            button(p,RectF{x:x+w+4.0,y:head.y+2.0,w:(free-w-4.0).max(1.0),h:27.0},"Sign in",SIGN_IN,true,idle&&self.runtime_ready,hits);
+        }else{
+            button(p,RectF{x,y:head.y+2.0,w:free.min(132.0),h:27.0},"Connect key",SETUP,true,idle,hits);
         }
-        let status=RectF{x:area.x,y:area.y+26.0,w:area.w,h:17.0};
-        let status_text=if connected{format!("{} · {}",self.account,self.status)}else{self.status.clone()};
-        p.text(&status_text,status,&style(theme.subtext,10.5));
-        let footer=RectF{x:area.x,y:area.y+area.h-32.0,w:area.w,h:32.0};
-        let mut body=RectF{x:area.x,y:status.y+status.h+3.0,w:area.w,h:(footer.y-status.y-status.h-7.0).max(1.0)};
+        let status=RectF{x:area.x+2.0,y:area.y+35.0,w:area.w-4.0,h:17.0};
+        p.text(&self.status,status,&style(t.subtext,11.0));
+        let mut top=status.y+status.h+3.0;
+        if self.usage_details{
+            let r=RectF{x:area.x,y:top,w:area.w,h:20.0};
+            p.round_rect(r,6.0,faint(t.text,0x0F));
+            let usage=if self.last_usage.is_empty(){"Usage · open provider limits"}else{self.last_usage.as_str()};
+            p.text(usage,RectF{x:r.x+6.0,w:r.w-32.0,..r},&style(t.subtext,10.5));
+            icon_button(p,RectF{x:r.x+r.w-24.0,w:24.0,..r},'\u{E8A7}',USAGE,false,true,hits);
+            top+=24.0;
+        }
+        let footer=RectF{x:area.x,y:area.y+area.h-36.0,w:area.w,h:36.0};
+        let controls=idle&&!self.last_prompt.is_empty()&&self.approval.is_none();
+        let actions_h=if controls{25.0}else{0.0};
+        let mut body=RectF{x:area.x,y:top,w:area.w,h:(footer.y-top-5.0-actions_h).max(1.0)};
         if self.approval.is_some(){
+            body.h=(footer.y-top-5.0).max(1.0);
             self.draw_transcript(p,body);
             button(p,RectF{w:footer.w*0.5-3.0,..footer},"Approve action",APPROVE,true,true,hits);
             button(p,RectF{x:footer.x+footer.w*0.5+3.0,w:footer.w*0.5-3.0,..footer},"Deny",DENY,false,true,hits);
             return
         }
         if let Some(a)=&self.attachment{
-            let preview_w=body.w.min(124.0);
+            let preview_w=(body.w*0.46).clamp(85.0,260.0);
             let preview=RectF{x:body.x+body.w-preview_w,y:body.y,w:preview_w,h:body.h};
-            p.round_rect(preview,10.0,faint(theme.text,0x15));
+            p.round_rect(preview,12.0,faint(t.text,0x10));
             if let Some(b)=&a.bitmap{
-                let max_w=preview.w-12.0;let max_h=(preview.h-36.0).max(1.0);
+                let max_w=(preview.w-10.0).max(1.0);let max_h=(preview.h-36.0).max(1.0);
                 let scale=(max_w/a.width as f32).min(max_h/a.height as f32);
                 let (w,h)=(a.width as f32*scale,a.height as f32*scale);
-                p.scaled_image(b,RectF{x:preview.x+(preview.w-w)*0.5,y:preview.y+4.0+(max_h-h)*0.5,w,h});
+                let image=RectF{x:preview.x+(preview.w-w)*0.5,y:preview.y+3.0+(max_h-h)*0.5,w,h};
+                self.annotation=image;
+                p.scaled_image(b,image);
+                p.push_clip(image);
+                for m in &a.strokes{
+                    let radius=if m.highlight{0.025}else{0.008};
+                    let width=(image.w.min(image.h)*radius*2.0).max(1.0);
+                    let color=if m.highlight{Rgba(255,215,35,112)}else{Rgba(255,73,92,255)};
+                    let pts:Vec<_>=m.points.iter().map(|&(x,y)|Vector2{x:image.x+x*image.w,y:image.y+y*image.h}).collect();
+                    if pts.len()==1{p.circle(pts[0].x,pts[0].y,width*0.5,color)}else{p.stroke(&pts,width,color)}
+                }
+                p.pop_clip();
             }
-            button(p,RectF{x:preview.x+4.0,y:preview.y+preview.h-26.0,w:preview.w-8.0,h:22.0},"Remove image",REMOVE_IMAGE,false,idle,hits);
-            body.w=(body.w-preview_w-6.0).max(1.0);
+            let w=((preview.w-8.0)/4.0).max(1.0);
+            for (i,(glyph,id,on)) in [('\u{E70F}',PEN,self.pen==Some(false)),('\u{E7E6}',HIGHLIGHT,self.pen==Some(true)),('\u{E7A7}',UNDO_MARK,false),('\u{E711}',REMOVE_IMAGE,false)].into_iter().enumerate(){
+                icon_button(p,RectF{x:preview.x+4.0+i as f32*w,y:preview.y+preview.h-28.0,w:w-2.0,h:24.0},glyph,id,on,idle,hits);
+            }
+            body.w=(body.w-preview_w-7.0).max(1.0);
         }
         self.draw_transcript(p,body);
-        let send=RectF{x:footer.x+footer.w-56.0,w:56.0,..footer};
-        let capture=RectF{x:send.x-74.0,w:70.0,..footer};
-        let input=RectF{w:(capture.x-footer.x-4.0).max(1.0),..footer};
-        p.round_rect(input,9.0,faint(theme.text,0x17));
-        self.input.draw(p,input.inset(6.0),if connected{"Message Nexus Assistant…"}else{"Connect a provider first"},12.0);
+        if controls{
+            let y=footer.y-24.0;
+            icon_button(p,RectF{x:area.x+5.0,y,w:27.0,h:21.0},'\u{E8C8}',COPY,false,!self.last_answer.is_empty(),hits);
+            icon_button(p,RectF{x:area.x+37.0,y,w:27.0,h:21.0},'\u{E70F}',EDIT,false,true,hits);
+            icon_button(p,RectF{x:area.x+69.0,y,w:27.0,h:21.0},'\u{E72C}',REGENERATE,false,self.replayable&&connected,hits);
+            p.text("Copy   ·   Edit   ·   Retry",RectF{x:area.x+104.0,y,w:(area.w-110.0).max(1.0),h:21.0},&style(t.subtext,10.0));
+        }
+        let send=RectF{x:footer.x+footer.w-36.0,w:36.0,..footer};
+        let capture=RectF{x:send.x-40.0,w:36.0,..footer};
+        let input=RectF{w:(capture.x-footer.x-5.0).max(1.0),..footer};
+        p.round_rect(input,18.0,faint(t.text,0x15));
+        p.round_rect_stroke(input,18.0,1.0,faint(t.text,0x18));
+        self.input.draw(p,input.inset(9.0),if connected{"Message Nexus…"}else{"Type a local timer command…"},12.0);
         if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
-        button(p,capture,"Capture",CAPTURE,false,idle,hits);
-        button(p,send,if idle{"Send"}else{"Stop"},if idle{SEND}else{STOP},true,!idle||(connected&&self.selected.is_some()),hits);
+        icon_button(p,capture,'\u{E722}',CAPTURE,false,idle,hits);
+        let local=self.attachment.is_none()&&super::actions::offline_timer(self.input.text()).is_some();
+        icon_button(p,send,if idle{'\u{E724}'}else{'\u{E71A}'},if idle{SEND}else{STOP},true,!idle||local||(connected&&self.selected.is_some()),hits);
+    }
+}
+
+fn icon_button(p:&mut Painter,r:RectF,glyph:char,id:usize,primary:bool,enabled:bool,hits:&mut Vec<HitRegion>){
+    let t=p.theme.clone();
+    p.round_rect(r,r.h.min(r.w)*0.5,faint(if primary{t.accent}else{t.text},if enabled{if primary{0x78}else{0x13}}else{0x06}));
+    p.icon(glyph,r,14.0,if enabled{t.text}else{faint(t.subtext,0x66)});
+    if enabled{hits.push(HitRegion{rect:r,action:Action::Ai(id),drag:false});}
+}
+
+fn orb(p:&mut Painter,x:f32,y:f32,r:f32,c:Rgba,active:bool){
+    let phase=if active{(unsafe{GetTickCount64()}%2400) as f32/2400.0*std::f32::consts::TAU}else{0.8};
+    for i in (0..5).rev(){p.circle(x,y,r+1.5+i as f32*1.1,faint(c,9+i*2));}
+    p.circle(x,y,r,faint(c,225));
+    p.circle(x+(phase.cos()*0.21)*r,y+(phase.sin()*0.20)*r,r*0.68,Rgba(255,255,255,95));
+    p.circle(x-r*0.31,y-r*0.33,r*0.23,Rgba(255,255,255,175));
+}
+
+struct Block{layout:IDWriteTextLayout,height:f32,code:bool}
+#[derive(Clone,Copy)]
+enum Markup{Bold,Italic,Mono}
+fn inline(s:&str)->(String,Vec<(Markup,DWRITE_TEXT_RANGE)>){
+    let mut output=String::new();let mut runs=Vec::new();let mut rest=s;
+    while !rest.is_empty(){
+        let mut found=false;
+        for (marker,kind) in [("**",Markup::Bold),("__",Markup::Bold),("\x60",Markup::Mono),("*",Markup::Italic),("_",Markup::Italic)]{
+            if let Some(tail)=rest.strip_prefix(marker){
+                if let Some(end)=tail.find(marker){
+                    if end>0{
+                        let text=&tail[..end];let start=output.encode_utf16().count() as u32;
+                        let len=text.encode_utf16().count() as u32;
+                        output.push_str(text);runs.push((kind,DWRITE_TEXT_RANGE{startPosition:start,length:len}));rest=&tail[end+marker.len()..];found=true;break
+                    }
+                }
+            }
+        }
+        if found{continue}
+        if let Some(tail)=rest.strip_prefix('['){
+            if let Some(end)=tail.find("]("){
+                let after=&tail[end+2..];
+                if let Some(close)=after.find(')'){
+                    let text=&tail[..end];let start=output.encode_utf16().count() as u32;
+                    output.push_str(text);runs.push((Markup::Bold,DWRITE_TEXT_RANGE{startPosition:start,length:text.encode_utf16().count() as u32}));
+                    rest=&after[close+1..];continue
+                }
+            }
+        }
+        let Some(ch)=rest.chars().next()else{break};output.push(ch);rest=&rest[ch.len_utf8()..];
+    }
+    (output,runs)
+}
+fn markdown(p:&Painter,text:&str,width:f32,color:Rgba)->Vec<Block>{
+    let mut blocks=Vec::new();
+    let mut fenced=false;let mut code=String::new();
+    let mut push=|s:&str,mono:bool,heading:bool,quote:bool|{
+        if s.trim().is_empty(){return}
+        let (plain,runs)=if mono{(s.to_string(),Vec::new())}else{inline(s)};
+        let st=TextStyle{size:if heading{15.0}else if mono{11.0}else{12.5},weight:if heading{650}else{400},mono,color,ellipsis:false,..Default::default()};
+        if let Some(layout)=p.lines(&plain,(width-if mono{12.0}else{0.0}).max(1.0),&st){
+            unsafe{
+                if quote{let _=layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC,DWRITE_TEXT_RANGE{startPosition:0,length:plain.encode_utf16().count() as u32});}
+                for (kind,range) in runs{
+                    match kind{
+                        Markup::Bold=>{let _=layout.SetFontWeight(DWRITE_FONT_WEIGHT(700),range);}
+                        Markup::Italic=>{let _=layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);}
+                        Markup::Mono=>{let _=layout.SetFontFamilyName(windows::core::w!("Consolas"),range);}
+                    }
+                }
+            }
+            let mut metrics=DWRITE_TEXT_METRICS::default();
+            let height=unsafe{layout.GetMetrics(&mut metrics)}.map_or(16.0,|_|metrics.height.max(1.0));
+            blocks.push(Block{layout,height,code:mono});
+        }
+    };
+    for line in text.lines(){
+        let line=line.trim_end();
+        if line.trim_start().starts_with("\x60\x60\x60")||line.trim_start().starts_with("~~~"){
+            if fenced{push(&code,true,false,false);code.clear();}
+            fenced=!fenced;continue
+        }
+        if fenced{code.push_str(line);code.push('\n');continue}
+        if let Some(s)=line.trim_start().strip_prefix("### ").or_else(||line.trim_start().strip_prefix("## ")).or_else(||line.trim_start().strip_prefix("# ")){push(s,false,true,false);}
+        else if let Some(s)=line.trim_start().strip_prefix("> "){push(s,false,false,true);}
+        else if let Some(s)=line.trim_start().strip_prefix("- ").or_else(||line.trim_start().strip_prefix("* ")){push(&format!("•  {s}"),false,false,false);}
+        else if line.trim_start().starts_with('|'){push(line,true,false,false);}
+        else{push(line,false,false,false);}
+    }
+    if fenced&&!code.is_empty(){push(&code,true,false,false);}
+    blocks
+}
+
+impl Attachment{
+    /// Rasterize the exact preview marks into the selected screenshot. No
+    /// temporary file, clipboard write or network activity until Send.
+    fn annotated_png(&self)->Result<Vec<u8>,String>{
+        if self.strokes.is_empty(){return Ok(self.png.clone())}
+        let mut px=self.pixels.clone();
+        let (w,h)=(self.width as usize,self.height as usize);
+        if w==0||h==0||px.len()!=w*h*4{return Err("Invalid screenshot.".into())}
+        let mut marks=vec![0u8;w*h];
+        for (i,m) in self.strokes.iter().enumerate(){
+            let id=(i+1) as u8;
+            let radius=((w.min(h) as f32)*if m.highlight{0.025}else{0.008}).clamp(1.0,80.0);
+            let c=if m.highlight{[35u32,215,255,112]}else{[92u32,73,255,255]};
+            let mut stamp=|x:f32,y:f32|{
+                let left=((x-radius).floor() as i32).max(0);
+                let right=((x+radius).ceil() as i32).min(w as i32-1);
+                let top=((y-radius).floor() as i32).max(0);
+                let bottom=((y+radius).ceil() as i32).min(h as i32-1);
+                for yy in top..=bottom{for xx in left..=right{
+                    let dx=xx as f32-x;let dy=yy as f32-y;
+                    if dx*dx+dy*dy>radius*radius{continue}
+                    let j=yy as usize*w+xx as usize;
+                    if marks[j]==id{continue}marks[j]=id;
+                    for k in 0..3{px[j*4+k]=((px[j*4+k] as u32*(255-c[3])+c[k]*c[3])/255) as u8;}
+                }}
+            };
+            let point=|&(x,y):&(f32,f32)|(x*(w-1) as f32,y*(h-1) as f32);
+            if let Some(first)=m.points.first(){let (x,y)=point(first);stamp(x,y);}
+            for pair in m.points.windows(2){
+                let (x,y)=point(&pair[0]);let (xx,yy)=point(&pair[1]);
+                let steps=(((xx-x).hypot(yy-y)/(radius*0.6).max(1.0)).ceil() as usize).max(1);
+                for n in 1..=steps{let f=n as f32/steps as f32;stamp(x+(xx-x)*f,y+(yy-y)*f);}
+            }
+        }
+        use crate::render::picture::{self,Format};
+        let png=picture::factory().and_then(|wic|picture::encode(&wic,self.width,self.height,&px,Format::Png)).map_err(|_|"Could not encode marked screenshot.".to_string())?;
+        if png.len()>8*1024*1024{return Err("Marked screenshot exceeds 8 MB; select a smaller region.".into())}
+        Ok(png)
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn markdown_inline_markers(){
+        let (s,r)=inline("**Bold** and *italic* with \x60code\x60");
+        assert_eq!(s,"Bold and italic with code");assert_eq!(r.len(),3);
     }
 }
