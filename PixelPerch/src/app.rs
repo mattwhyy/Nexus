@@ -285,7 +285,7 @@ fn live_middle(size: SizeClass, clock: bool) -> LiveMiddle {
 fn live_title_area(full: RectF) -> RectF {
     const GAP: f32 = 9.0;
     let x = full.x + LIVE_PAD + LIVE_ART + GAP;
-    let end = full.x + full.w - LIVE_PAD - 4.0 - LIVE_BARS_W - GAP;
+    let end = full.x + full.w - LIVE_PAD;
     RectF { x, w: (end - x).max(0.0), ..full }
 }
 
@@ -1134,13 +1134,19 @@ impl App {
                             Some(bmp) => p.image(bmp, r, 7.0),
                             None => p.icon('\u{E8D6}', r, 13.0, l.color),
                         }
-                        match live_middle(size, clock_on) {
-                            LiveMiddle::Title => draw_live_title(p, live_title_area(full), l, &theme),
-                            LiveMiddle::Clock => {
-                                let dot = panels.iter().find_map(|p| p.strip_indicator());
-                                draw_idle(p, live_title_area(full), &theme, dot, panels.iter().find_map(|p| p.countdown()));
+                        if cfg!(feature="nexus") {
+                            // Artwork is the only music indicator in the closed pill.
+                            // The rest of the pill stays a clock and date.
+                            draw_idle(p,live_title_area(full),&theme,None,None);
+                        } else {
+                            match live_middle(size, clock_on) {
+                                LiveMiddle::Title => draw_live_title(p, live_title_area(full), l, &theme),
+                                LiveMiddle::Clock => {
+                                    let dot = panels.iter().find_map(|p| p.strip_indicator());
+                                    draw_idle(p, live_title_area(full), &theme, dot, panels.iter().find_map(|p| p.countdown()));
+                                }
+                                LiveMiddle::Empty => {}
                             }
-                            LiveMiddle::Empty => {}
                         }
                     }
                 }
@@ -1257,7 +1263,7 @@ impl App {
     fn shows_clock(&self) -> bool {
         let live = self.panels.iter().any(|p| p.live().is_some());
         self.size == SizeClass::Idle
-            || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && live_middle(self.size, self.cfg.current.music.clock || self.cfg.current.island.always_clock) == LiveMiddle::Clock)
+            || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && (cfg!(feature="nexus")||live_middle(self.size, self.cfg.current.music.clock || self.cfg.current.island.always_clock) == LiveMiddle::Clock))
     }
 
     /// Use the panel rate again as soon as the tab marker settles.
@@ -1286,7 +1292,7 @@ impl App {
     /// Equaliser bars on the closed pill while something plays.
     fn update_bars(&mut self) {
         let live = self.panels.iter().find_map(|p| p.live());
-        let show = matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && !self.paused && self.presence != Presence::Hidden;
+        let show = !cfg!(feature="nexus") && matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && !self.paused && self.presence != Presence::Hidden;
         let place = match (show, live) {
             (true, Some(l)) => {
                 let (w, h) = island_size_dip(&self.cfg.current.island, self.size);

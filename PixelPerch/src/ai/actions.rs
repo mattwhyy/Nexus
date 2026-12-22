@@ -184,7 +184,7 @@ pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Re
         let apps=crate::search::shell::app_list();
         let (label,id)=resolve_app(name,&apps)?;
         if cancel.load(Ordering::Acquire){return Err("Launch cancelled.".into())}
-        if crate::taskbar::pins::launch_app(id){Ok(label.clone())}
+        if crate::search::shell::launch_entry(id){Ok(label.clone())}
         else{Err(format!("Windows could not launch {label}. No AI request used."))}
     })();
     unsafe{CoUninitialize()};

@@ -43,7 +43,7 @@ const WAVE_LEN: f32 = 17.0;
 const WAVE_AMP: f32 = 3.2;
 const BUTTON_R: f32 = 22.0;
 
-const SEEK_GAP: f32 = 24.0;
+const SEEK_GAP: f32 = 27.0;
 /// The buttons' column, and their centres from its right edge.
 const CONTROLS_W: f32 = 156.0;
 const PREV_FROM_RIGHT: f32 = 128.0;
@@ -177,29 +177,15 @@ fn chip(p: &mut Painter, x: f32, y: f32, label: &str, fg: Rgba, bg: Rgba) -> f32
     w
 }
 
-/// Title, artist (in the accent colour), then the app it plays in and,
-/// while paused, a "Paused" label.
-fn draw_titles(p: &mut Painter, r: RectF, s: &MediaSnapshot, accent: Rgba, playing: bool) {
-    let theme = p.theme.clone();
-    let mid = r.y + r.h / 2.0;
-    let title = TextStyle { size: 18.0, weight: 700, color: theme.text, ..TextStyle::default() };
-    let name = if s.title.is_empty() { tr("Unknown title") } else { s.title.as_str() };
-    p.text(name, RectF { y: mid - 32.0, h: 26.0, ..r }, &title);
-    let artist = TextStyle { size: 13.5, weight: 600, color: accent, ..TextStyle::default() };
-    let app = app_name(&s.app_id);
-    // Browsers often send no artist: where it plays goes in its place, once.
-    let (second, app_chip) = if s.artist.is_empty() { (app.as_str(), None) } else { (s.artist.as_str(), Some(app.as_str())) };
-    p.text(second, RectF { y: mid - 5.0, h: 20.0, ..r }, &artist);
-    let Rgba(red, green, blue, _) = theme.text;
-    let faint = Rgba(red, green, blue, 0x16);
-    let mut x = r.x;
-    if let Some(app) = app_chip.filter(|a| !a.is_empty()) {
-        x += chip(p, x, mid + 19.0, app, theme.subtext, faint) + 6.0;
-    }
-    if !playing {
-        let Rgba(ar, ag, ab, _) = accent;
-        chip(p, x, mid + 19.0, tr("Paused"), accent, Rgba(ar, ag, ab, 0x26));
-    }
+/// The album art, title and artist are enough; transport shows play state.
+fn draw_titles(p:&mut Painter,r:RectF,s:&MediaSnapshot,accent:Rgba,_playing:bool){
+    let theme=p.theme.clone();
+    let mid=r.y+r.h/2.0;
+    let title=TextStyle{size:18.0,weight:700,color:theme.text,..TextStyle::default()};
+    let name=if s.title.is_empty(){tr("Unknown title")}else{s.title.as_str()};
+    p.text(name,RectF{y:mid-23.0,h:26.0,..r},&title);
+    let artist=TextStyle{size:13.5,weight:600,color:accent,..TextStyle::default()};
+    p.text(&s.artist,RectF{y:mid+4.0,h:20.0,..r},&artist);
 }
 
 /// Previous, play/pause (a filled circle in the accent) and next, at the
@@ -248,23 +234,28 @@ fn draw_controls(
     }
 }
 
-/// The seek line: a wave for the played part (flat while paused), a pill
-/// thumb, and a plain track for the rest. `r.y` is the line's centre.
-fn draw_seek(p: &mut Painter, r: RectF, frac: f32, phase: Option<f32>, accent: Rgba) {
-    let theme = p.theme.clone();
-    let (x0, x1, y) = (r.x + 1.5, r.x + r.w - 1.5, r.y);
-    let thumb = x0 + (x1 - x0) * frac.clamp(0.0, 1.0);
-    if thumb - 6.0 > x0 {
-        let (amp, ph) = phase.map_or((0.0, 0.0), |ph| (WAVE_AMP, ph));
-        let pts = crate::ui::curves::wave_points(x0, thumb - 6.0, y, amp, WAVE_LEN, ph, 10.0);
-        // Paused, the played part rests a little dimmer.
-        let c = if phase.is_some() { accent } else { Rgba(accent.0, accent.1, accent.2, 0xA0) };
-        p.stroke(&pts, 3.0, c);
+/// Cloudtap's native timeline treatment: a real spectrum behind a
+/// straight progress rail, with a circular thumb. No travelling sine wave.
+fn draw_seek(p:&mut Painter,r:RectF,frac:f32,bands:&[f32],accent:Rgba){
+    let theme=p.theme.clone();
+    let (x0,x1,y)=(r.x+5.0,r.x+r.w-5.0,r.y);
+    let thumb=x0+(x1-x0)*frac.clamp(0.0,1.0);
+    if !bands.is_empty(){
+        let step=(x1-x0)/bands.len() as f32;
+        let width=(step*0.6).clamp(1.0,4.0);
+        for (i,&level) in bands.iter().enumerate(){
+            if level<0.02{continue}
+            let x=x0+(i as f32+0.5)*step;
+            let h=3.0+25.0*level.clamp(0.0,1.0);
+            let col=if x<=thumb{Rgba(accent.0,accent.1,accent.2,0x88)}
+                else{Rgba(theme.text.0,theme.text.1,theme.text.2,0x42)};
+            p.round_rect(RectF{x:x-width/2.0,y:y-h/2.0,w:width,h},width/2.0,col);
+        }
     }
-    if thumb + 6.0 < x1 {
-        p.stroke(&[v(thumb + 6.0, y), v(x1, y)], 3.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x2E));
-    }
-    p.round_rect(RectF { x: thumb - 2.0, y: y - 8.0, w: 4.0, h: 16.0 }, 2.0, theme.text);
+    p.stroke(&[v(x0,y),v(x1,y)],3.0,Rgba(theme.text.0,theme.text.1,theme.text.2,0x30));
+    if thumb>x0{p.stroke(&[v(x0,y),v(thumb,y)],3.0,accent);}
+    p.circle(thumb,y,5.5,Rgba(theme.tint.0,theme.tint.1,theme.tint.2,255));
+    p.circle(thumb,y,4.0,theme.text);
 }
 
 /// Lyrics kept for this many recent tracks.
@@ -358,6 +349,10 @@ pub struct MusicPanel {
     last: Option<empty::Last>,
     places: Vec<empty::Place>,
     brands: Brands,
+    open: bool,
+    capture: Option<super::spectrum::Capture>,
+    capture_app: Option<String>,
+    spectrum: [f32;super::spectrum::BANDS],
 }
 
 impl MusicPanel {
@@ -380,7 +375,19 @@ impl MusicPanel {
             last: None,
             places: Vec::new(),
             brands: Brands::default(),
+            open:false,
+            capture:None,
+            capture_app:None,
+            spectrum:[0.0;super::spectrum::BANDS],
         }
+    }
+
+    fn sync_capture(&mut self){
+        let want=self.snap.as_ref().filter(|s|self.open&&s.playing)
+            .map(|s|s.app_id.clone());
+        if self.capture_app==want{return}
+        self.capture=None;self.capture_app=want.clone();
+        if let Some(id)=want{self.capture=Some(super::spectrum::Capture::start(id,self.volume_key.clone()));}
     }
 
     /// Re-reads the default speaker (it may have changed) and the volume
@@ -505,18 +512,7 @@ impl MusicPanel {
         if phase.is_none() {
             p.round_rect(art, ART_RADIUS, Rgba(0, 0, 0, PAUSED_SHADE));
         }
-        let ring = RectF { x: art.x + art.w - 22.0, y: art.y + art.h - 22.0, w: 30.0, h: 30.0 };
-        p.round_rect(ring, 10.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF));
-        let badge = ring.inset(3.0);
-        p.round_rect(badge, 8.0, accent);
-        let ink = ink_on(accent);
-        let (bar_w, gap, tall) = (2.6, 2.4, badge.h * 0.56);
-        let x0 = badge.x + (badge.w - 3.0 * bar_w - 2.0 * gap) / 2.0;
-        let bottom = badge.y + (badge.h + tall) / 2.0;
-        for (i, h) in eq_bars(phase).into_iter().enumerate() {
-            let x = x0 + i as f32 * (bar_w + gap);
-            p.round_rect(RectF { x, y: bottom - tall * h, w: bar_w, h: tall * h }, bar_w / 2.0, ink);
-        }
+
     }
 }
 
@@ -526,12 +522,17 @@ impl Panel for MusicPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open=true;
+        self.sync_capture();
         if self.snap.is_none() {
             self.places = empty::places(ctx.dev, &ctx.cfg.music.player, ctx.cfg.taskbar.pinned.as_deref().unwrap_or_default(), ctx.cfg.music.icons_only);
         }
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open=false;
+        self.sync_capture();
+        self.spectrum.fill(0.0);
         self.drag = None;
     }
 
@@ -563,7 +564,11 @@ impl Panel for MusicPanel {
             (None, d) => pos as f32 / d as f32,
         };
         let seek_y = art.y + ART + SEEK_GAP;
-        draw_seek(p, RectF { x: area.x, y: seek_y, w: area.w, h: 0.0 }, frac, phase, accent);
+        let live=self.capture.as_ref().map(|c|c.levels()).unwrap_or([0.0;super::spectrum::BANDS]);
+        for (s,l) in self.spectrum.iter_mut().zip(live){
+            *s=if l>*s{l}else{(*s*0.82).max(l)};
+        }
+        draw_seek(p, RectF { x: area.x, y: seek_y, w: area.w, h: 0.0 }, frac, &self.spectrum, accent);
         if duration > 0 {
             hits.push(HitRegion {
                 rect: RectF { x: area.x, y: seek_y - 12.0, w: area.w, h: 24.0 },
@@ -657,6 +662,7 @@ impl Panel for MusicPanel {
                 self.update_art(ctx);
                 self.maybe_fetch_lyrics(ctx);
                 self.refresh_volume();
+                self.sync_capture();
                 true
             }
             AppEvent::Volume { level, muted } => {
@@ -684,7 +690,7 @@ impl Panel for MusicPanel {
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        let moving = self.snap.as_ref().is_some_and(|s| s.playing && s.duration_ms > 0);
+        let moving = self.snap.as_ref().is_some_and(|s| s.playing) || self.spectrum.iter().any(|&v|v>0.02);
         let age = self.pressed.map(|(_, at)| now_ms().saturating_sub(at));
         frame_interval(moving, age)
     }

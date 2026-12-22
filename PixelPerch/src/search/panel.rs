@@ -131,7 +131,7 @@ fn moved_across(selected: usize, key: VIRTUAL_KEY, rows: usize, count: usize) ->
 /// Whose icon a result shows; settings and the web have a glyph.
 fn icon_of(t: &Target) -> Option<String> {
     match t {
-        Target::App(id) => Some(format!("shell:AppsFolder\\{id}")),
+        Target::App(id) => Some(super::shell::executable(id).map(str::to_owned).unwrap_or_else(||format!("shell:AppsFolder\\{id}"))),
         Target::File(path) => Some(path.clone()),
         Target::Page(_) | Target::Web(_) | Target::Answer(_) => None,
     }
@@ -154,7 +154,7 @@ fn open(t: &Target) -> bool {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
     match t {
-        Target::App(id) => return pins::launch_app(id),
+        Target::App(id) => return super::shell::launch_entry(id),
         Target::File(path) => return pins::launch(path),
         Target::Page(address) => system::open(address),
         Target::Web(words) => system::open(&format!("{WEB}{}", url_encode(words))),

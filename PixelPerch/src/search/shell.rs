@@ -49,10 +49,7 @@ fn run(asked: &Receiver<Ask>, tx: &EventSender) {
     }
     while let Ok(ask) = asked.recv() {
         match ask {
-            Ask::Apps => match apps() {
-                Ok(list) => tx.send(AppEvent::Search(News::Apps(list))),
-                Err(e) => log::debug(&format!("listing apps failed: {e}")),
-            },
+            Ask::Apps => tx.send(AppEvent::Search(News::Apps(all_apps()))),
             // Without an icon the row keeps its plain glyph.
             Ask::Icon { of, px } => {
                 if let Ok((w, h, pixels)) = icon_pixels(&of, px) {
@@ -94,16 +91,70 @@ fn apps() -> Result<Vec<AppItem>> {
     Ok(out)
 }
 
-/// The apps Windows lists, as (name, AppUserModelID); none if they can't
-/// be read. Call with COM started on this thread.
-pub fn app_list() -> Vec<(String, String)> {
-    match apps() {
-        Ok(list) => list.into_iter().map(|a| (a.name, a.id)).collect(),
-        Err(e) => {
-            log::debug(&format!("listing apps failed: {e}"));
-            Vec::new()
+/// A local executable discovered from an existing process, never an
+/// arbitrary command line. The prefix distinguishes it from an AUMID.
+const EXE_PREFIX: &str = "nexus-exe:";
+pub fn executable(id: &str) -> Option<&str> {
+    let path=id.strip_prefix(EXE_PREFIX)?;
+    let p=std::path::Path::new(path);
+    (p.is_absolute() && p.extension().is_some_and(|e|e.eq_ignore_ascii_case("exe"))
+        && !path.chars().any(|c|c.is_control()||matches!(c,'"'|'<'|'>'|'|'))).then_some(path)
+}
+
+/// Prefer the live Cloudtap process, including when minimized to its tray.
+/// Remember only that exact verified executable locally for reopening
+/// after it exits. No scan of source trees and no hard-coded user paths.
+fn cloudtap_paths() -> Vec<String> {
+    use crate::taskmgr::sys::{ProcReader,exe_path};
+    let mut paths:Vec<String>=ProcReader::default().read().into_iter()
+        .filter(|p|p.image.eq_ignore_ascii_case("cloudtap.exe"))
+        .filter_map(|p|exe_path(p.id.pid))
+        .filter(|p|std::path::Path::new(p).file_name().is_some_and(|n|n.eq_ignore_ascii_case("cloudtap.exe")))
+        .collect();
+    paths.sort_by_key(|s|s.to_lowercase());paths.dedup_by(|a,b|a.eq_ignore_ascii_case(b));
+    let cache=crate::config::data_dir().join("portable-cloudtap.json");
+    if paths.len()==1 {
+        if crate::kept::load::<Option<String>>(&cache).as_ref()!=paths.first(){
+            let _=crate::kept::save(&cache,&paths.first());
         }
+    } else if paths.is_empty() {
+        if let Some(path)=crate::kept::load::<Option<String>>(&cache)
+            && std::path::Path::new(&path).file_name().is_some_and(|n|n.eq_ignore_ascii_case("cloudtap.exe"))
+            && std::path::Path::new(&path).is_file()
+            && executable(&format!("{EXE_PREFIX}{path}")).is_some()
+        { paths.push(path); }
     }
+    paths
+}
+
+fn all_apps() -> Vec<AppItem> {
+    let mut list=apps().unwrap_or_else(|e|{log::debug(&format!("listing apps failed: {e}"));Vec::new()});
+    // Cloudtap can have a media AUMID without an AppsFolder shortcut.
+    // Replace that non-launchable entry with its actual local exe.
+    let cloudtap=cloudtap_paths();
+    if !cloudtap.is_empty(){
+        list.retain(|a|!a.name.eq_ignore_ascii_case("cloudtap")&&!a.id.eq_ignore_ascii_case("cloudtap"));
+        for path in cloudtap {list.push(AppItem{name:"Cloudtap".into(),id:format!("{EXE_PREFIX}{path}")});}
+    }
+    list
+}
+
+pub fn launch_entry(id:&str)->bool{
+    if let Some(path)=executable(id) {
+        if !std::path::Path::new(path).is_file(){return false}
+        // Restore a running app rather than start another copy.
+        if let Some(w)=crate::taskbar::winwatch::enum_tasks().into_iter().find(|w|w.exe.eq_ignore_ascii_case(path)){
+            crate::taskbar::winwatch::activate(w.hwnd);
+            return true
+        }
+        return crate::taskbar::pins::launch(path)
+    }
+    crate::taskbar::pins::launch_app(id)
+}
+
+/// Windows AppsFolder plus the portable apps known to this machine.
+pub fn app_list() -> Vec<(String, String)> {
+    all_apps().into_iter().map(|a|(a.name,a.id)).collect()
 }
 
 /// Opens the folder `path` is in, with it selected.
