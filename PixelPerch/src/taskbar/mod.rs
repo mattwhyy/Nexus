@@ -600,7 +600,12 @@ impl Host {
             // The watchdog first: from the moment Windows' bar is hidden,
             // something outside this process can put it back.
             h.watchdog = watchdog::spawn().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
+            if h.watchdog.is_none() {
+                log::debug("Nexus: recovery watchdog unavailable; leaving Windows taskbar intact");
+                return None;
+            }
             h.marker = explorer::hide().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
+            if h.marker.is_none(){return None;}
             // Only with a marker: without one nothing could bring it back.
             h.keeper = h.marker.and_then(|_| explorer::Keeper::start());
         }

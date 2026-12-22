@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN,
     VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -40,6 +40,9 @@ pub fn number(vk: u32, m: Mods) -> Option<usize> {
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 /// The digit taken and still held, whose repeats do nothing.
 static HELD: AtomicU32 = AtomicU32::new(0);
+// Nonzero only during a potential unmodified physical Windows-key tap.
+static WIN_TAP: AtomicU32 = AtomicU32::new(0);
+pub(super) const START: usize = 9;
 /// A key Windows gives no meaning: pressed while Win is down, it keeps
 /// Start from opening when Win is let go (the digit itself never arrives).
 const VK_NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
@@ -53,6 +56,8 @@ pub struct NumberKeys {
 impl NumberKeys {
     pub fn start(target: HWND) -> Result<NumberKeys, String> {
         TARGET.store(target.0 as isize, Ordering::Relaxed);
+        WIN_TAP.store(0,Ordering::Relaxed);
+        HELD.store(0,Ordering::Relaxed);
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = std::thread::Builder::new().name("number-keys".into()).spawn(move || run(&tx)).map_err(|e| format!("number keys: {e}"))?;
         match rx.recv() {
@@ -119,12 +124,63 @@ fn press_nothing() {
     }
 }
 
-/// Runs for every key on the system: only looks closer at a digit.
+/// Keep Windows' actual lock/authentication path, not a desktop overlay.
+#[link(name="user32")]
+unsafe extern "system" { fn LockWorkStation() -> i32; }
+
+/// Replace a bare Windows-key release with a harmless key followed by the
+/// same release. The OS already saw the down event, so Win chords work
+/// normally; the dummy prevents Explorer from opening its Start menu.
+fn release_without_start(vk:u32)->bool{
+    let key=|v:VIRTUAL_KEY,flags:KEYBD_EVENT_FLAGS| INPUT{
+        r#type:INPUT_KEYBOARD,Anonymous:INPUT_0{ki:KEYBDINPUT{wVk:v,dwFlags:flags,..Default::default()}}
+    };
+    let keys=[key(VK_NOTHING,KEYBD_EVENT_FLAGS(0)),key(VK_NOTHING,KEYEVENTF_KEYUP),
+        key(VIRTUAL_KEY(vk as u16),KEYEVENTF_KEYUP|KEYEVENTF_EXTENDEDKEY)];
+    unsafe{SendInput(&keys,size_of::<INPUT>() as i32)==keys.len() as u32}
+}
+
+/// Runs for every key; remembers only whether Win was tapped or chorded.
+
 unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lParam points to the key's KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
-        let digit = (u32::from(b'1')..=u32::from(b'9')).contains(&k.vkCode) && k.flags.0 & LLKHF_INJECTED.0 == 0;
+        let injected=k.flags.0 & LLKHF_INJECTED.0 != 0;
+        let up=k.flags.0 & LLKHF_UP.0 != 0;
+        let win=k.vkCode==u32::from(VK_LWIN.0)||k.vkCode==u32::from(VK_RWIN.0);
+        if cfg!(feature="nexus"){
+            if win && !injected{
+                if up{
+                    let tap=WIN_TAP.swap(0,Ordering::Relaxed)==k.vkCode;
+                    if tap && !down(VK_CONTROL)&&!down(VK_MENU)&&!down(VK_SHIFT){
+                        let target=HWND(TARGET.load(Ordering::Relaxed) as *mut _);
+                        if !target.is_invalid() && release_without_start(k.vkCode){
+                            let _=unsafe{PostMessageW(Some(target),WM_APP_NUMBER,WPARAM(START),LPARAM(0))};
+                            return LRESULT(1);
+                        }
+                    }
+                }else if WIN_TAP.load(Ordering::Relaxed)!=k.vkCode{
+                    let m=mods();
+                    WIN_TAP.store(if !m.win&&!m.shift&&!m.other{k.vkCode}else{0},Ordering::Relaxed);
+                }
+            }else if !up{
+                // Includes the harmless injected key from our Win+S hook.
+                WIN_TAP.store(0,Ordering::Relaxed);
+            }
+            if !injected && !up && k.vkCode==u32::from(b'L'){
+                let m=mods();
+                if m.win&&!m.shift&&!m.other{
+                    // Only consume the shortcut if Windows accepted the
+                    // genuine session-lock request; otherwise pass it through.
+                    if unsafe{LockWorkStation()}!=0{
+                        press_nothing();
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+        let digit = (u32::from(b'1')..=u32::from(b'9')).contains(&k.vkCode) && !injected;
         if digit {
             let held = HELD.load(Ordering::Relaxed) == k.vkCode;
             if k.flags.0 & LLKHF_UP.0 != 0 {

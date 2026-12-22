@@ -460,6 +460,14 @@ impl Host {
     /// Win and a digit: app `n`, on the main dock.
     pub(super) fn on_number(&mut self, n: usize, new_window: bool) {
         let Some(i) = self.main_bar() else { return };
+        if cfg!(feature="nexus") && n==super::numkeys::START{
+            self.close_peek();
+            if !self.rustyfiles_menu(i,false){
+                // Preserve access to Start if Nexus cannot show its menu.
+                crate::controls::system::send_keys(&[0x5B]);
+            }
+            return;
+        }
         let Some(g) = self.bar_groups(i).get(n).cloned() else { return };
         self.close_peek();
         match tasks::number_action(&g, self.tasks.active()) {
