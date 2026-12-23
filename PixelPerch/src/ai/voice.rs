@@ -76,7 +76,8 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
     let mut add=|spoken:&str,command:&str|{
         let spoken=super::actions::app_key(spoken);
         let spoken=if mode==Mode::Wake{format!("hey nexus {spoken}")}else{spoken};
-        phrases.insert(spoken,command.to_string());
+        // Explicit commands and aliases take precedence over generated app names.
+        phrases.entry(spoken).or_insert_with(||command.to_string());
     };
     for (spoken,command) in [
         ("open cloudtap","open Cloudtap"),("open cloud tap","open Cloudtap"),("open cloutap","open Cloudtap"),
@@ -84,6 +85,12 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
         ("play music","play music"),("resume music","play music"),("pause music","pause music"),
         ("next song","next song"),("next track","next song"),("previous song","previous song"),
         ("previous track","previous song"),
+        ("open desktop folder","open desktop folder"),
+        ("open downloads","open downloads"),("open downloads folder","open downloads"),
+        ("open documents","open documents"),("open documents folder","open documents"),
+        ("open pictures","open pictures"),("open pictures folder","open pictures"),
+        ("open music folder","open music folder"),("open videos folder","open videos folder"),
+        ("open home folder","open home folder"),
     ] {add(spoken,command)}
     for (name,_) in apps.iter().take(MAX_APPS){
         let key=super::actions::app_key(name);
@@ -181,6 +188,8 @@ mod tests{
         let apps=vec![("Cloudtap".into(),"cloudtap".into()),("NVIDIA App".into(),"nvidia".into())];
         let g=grammar(&apps,Mode::Wake);
         assert!(g.contains_key("hey nexus open cloudtap"));
+        assert_eq!(g.get("hey nexus open downloads").map(String::as_str),Some("open downloads"));
+        assert_eq!(g.get("hey nexus open music folder").map(String::as_str),Some("open music folder"));
         assert!(!g.contains_key("open cloudtap"));
         assert!(!g.contains_key("hey nexus open cloudtap and delete files"));
         assert_eq!(g.get("hey nexus set volume to thirty percent").map(String::as_str),Some("set volume to 30%"));
