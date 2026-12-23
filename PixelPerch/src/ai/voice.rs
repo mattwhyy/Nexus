@@ -1,5 +1,6 @@
 //! Windows SAPI command recognition. No audio leaves Windows, no model
-//! download, no dictation grammar, and no microphone access until opt-in.
+//! download, and no microphone access until opt-in. Dictation is a separate,
+//! explicit draft-only mode; the wake grammar never enables dictation.
 //! The .NET Framework System.Speech host is an invisible, owned helper;
 //! it exits when disabled or when the Nexus process dies.
 use std::collections::BTreeMap;
@@ -14,9 +15,9 @@ static NEXT:AtomicU64=AtomicU64::new(1);
 const CONFIDENCE:f64=0.84;
 const MAX_APPS:usize=250;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Mode { Once, Wake }
+pub enum Mode { Once, Wake, Dictate }
 #[derive(Debug)]
-pub enum Notice { Ready, Command(String), Ended(String) }
+pub enum Notice { Ready, Command(String), Draft(String), Ended(String) }
 
 pub struct Session { pub id:u64, pub mode:Mode, stop:Arc<AtomicBool> }
 impl Drop for Session { fn drop(&mut self){self.stop.store(true,Ordering::Release)} }
@@ -39,12 +40,31 @@ try {
     if (-not $info) {$info=$engines | Where-Object {$_.Culture.TwoLetterISOLanguageName -eq 'en'} | Select-Object -First 1}
     if (-not $info) {Emit @{error='Install an English Windows speech recognition language in Settings.'};exit 2}
     $engine=[System.Speech.Recognition.SpeechRecognitionEngine]::new($info)
-    $choices=[System.Speech.Recognition.Choices]::new()
-    $choices.Add([string[]]$request.phrases)
-    $builder=[System.Speech.Recognition.GrammarBuilder]::new()
-    $builder.Culture=$info.Culture
-    $builder.Append($choices)
-    $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
+    if ($request.dictate) {
+        $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
+    } else {
+        $choices=[System.Speech.Recognition.Choices]::new()
+        $choices.Add([string[]]$request.phrases)
+        $builder=[System.Speech.Recognition.GrammarBuilder]::new()
+        $builder.Culture=$info.Culture
+        $builder.Append($choices)
+        $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
+        # Compositional grammar, not tens of millions of expanded phrases.
+        $numbers=[System.Speech.Recognition.Choices]::new()
+        $numbers.Add([string[]]$request.numbers)
+        $operators=[System.Speech.Recognition.Choices]::new()
+        $operators.Add([string[]]@('plus','minus','times','divided by','percent of'))
+        $prefix=[System.Speech.Recognition.Choices]::new()
+        $prefix.Add([string[]]@('what is','calculate'))
+        $math=[System.Speech.Recognition.GrammarBuilder]::new()
+        $math.Culture=$info.Culture
+        if ($request.wake) {$math.Append('hey nexus')}
+        $math.Append($prefix)
+        $math.Append($numbers)
+        $math.Append($operators)
+        $math.Append($numbers)
+        $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($math))
+    }
     $engine.BabbleTimeout=[TimeSpan]::FromSeconds(2)
     $engine.EndSilenceTimeout=[TimeSpan]::FromMilliseconds(350)
     $engine.EndSilenceTimeoutAmbiguous=[TimeSpan]::FromMilliseconds(550)
@@ -66,10 +86,29 @@ try {
 }
 "#;
 
-fn number(n:u8)->String{
+fn number(n:u16)->String{
     const SMALL:[&str;20]=["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"];
     const TENS:[&str;10]=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"];
-    match n{0..=19=>SMALL[n as usize].into(),100=>"one hundred".into(),20..=99 if n%10==0=>TENS[(n/10)as usize].into(),20..=99=>format!("{} {}",TENS[(n/10)as usize],SMALL[(n%10)as usize]),_=>n.to_string()}
+    match n{0..=19=>SMALL[n as usize].into(),100..=999 if n%100==0=>format!("{} hundred",SMALL[(n/100) as usize]),100..=999=>format!("{} hundred {}",SMALL[(n/100) as usize],number(n%100)),1000=>"one thousand".into(),20..=99 if n%10==0=>TENS[(n/10)as usize].into(),20..=99=>format!("{} {}",TENS[(n/10)as usize],SMALL[(n%10)as usize]),_=>n.to_string()}
+}
+fn spoken_number(text:&str)->Option<u16>{
+    let s=text.trim();
+    if let Ok(n)=s.parse::<u16>(){return (n<=1000).then_some(n)}
+    let s=s.replace(" and "," ");
+    static NUMBERS:std::sync::LazyLock<BTreeMap<String,u16>>=std::sync::LazyLock::new(||(0..=1000).map(|n|(number(n),n)).collect());
+    NUMBERS.get(&s).copied()
+}
+fn spoken_math(text:&str,mode:Mode)->Option<String>{
+    let s=super::actions::app_key(text);
+    let s=if mode==Mode::Wake{s.strip_prefix("hey nexus ")?}else{s.as_str()};
+    let s=s.strip_prefix("what is ").or_else(||s.strip_prefix("calculate "))?;
+    for (spoken,op) in [(" plus ","+"),(" minus ","-"),(" times ","*"),(" divided by ","/"),(" percent of ","% of ")]{
+        if let Some((a,b))=s.split_once(spoken){
+            let cmd=format!("calculate {}{op}{}",spoken_number(a)?,spoken_number(b)?);
+            return super::actions::offline_quick(&cmd).is_some().then_some(cmd)
+        }
+    }
+    None
 }
 fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
     let mut phrases=BTreeMap::new();
@@ -135,7 +174,7 @@ impl Drop for OwnedChild{
     fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
 }
 fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
-    let phrases=grammar(&app_names(),mode);
+    let phrases=if mode==Mode::Dictate{BTreeMap::new()}else{grammar(&app_names(),mode)};
     if stop.load(Ordering::Acquire){return Ok(())}
     let ps=crate::controls::system::system32(r"WindowsPowerShell\v1.0\powershell.exe").ok_or("Windows speech host not found.")?;
     // Pass only the fixed program as EncodedCommand; dynamic phrases are JSON data over stdin.
@@ -149,7 +188,8 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
     let mut input=child.0.stdin.take().ok_or("Speech input channel unavailable.")?;
     let output=child.0.stdout.take().ok_or("Speech output channel unavailable.")?;
     let keys:Vec<_>=phrases.keys().collect();
-    let request=serde_json::json!({"parent":std::process::id(),"wake":mode==Mode::Wake,"phrases":keys});
+    let numbers:Vec<_>=if mode==Mode::Dictate{Vec::new()}else{(0..=1000).map(number).collect()};
+    let request=serde_json::json!({"parent":std::process::id(),"wake":mode==Mode::Wake,"dictate":mode==Mode::Dictate,"phrases":keys,"numbers":numbers});
     writeln!(input,"{request}").map_err(|_|"Could not configure Windows speech recognition.")?;
     drop(input);
     let (sender,receiver)=mpsc::channel();
@@ -169,19 +209,24 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
                 if v["ready"]==true{ready=true;emit(tx,id,Notice::Ready);continue}
                 if v["confidence"].as_f64().is_some_and(|c|c>=CONFIDENCE)
                     && let Some(text)=v["text"].as_str()
-                    && let Some(command)=phrases.get(&super::actions::app_key(text))
+                    && text.len()<=4000
                     && last.is_none_or(|t|t.elapsed()>Duration::from_millis(1200))
                     && !stop.load(Ordering::Acquire)
                 {
-                    last=Some(Instant::now());emit(tx,id,Notice::Command(command.clone()));
-                    if mode==Mode::Once{return Ok(())}
+                    if mode==Mode::Dictate{
+                        let text=text.trim();
+                        if !text.is_empty(){emit(tx,id,Notice::Draft(text.to_owned()));return Ok(())}
+                    }else if let Some(command)=phrases.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,mode)){
+                        last=Some(Instant::now());emit(tx,id,Notice::Command(command));
+                        if mode==Mode::Once{return Ok(())}
+                    }
                 }
             }
             Err(mpsc::RecvTimeoutError::Disconnected)=>return if ready{Ok(())}else{Err("Windows speech recognition did not start.".into())},
             Err(mpsc::RecvTimeoutError::Timeout)=>{}
         }
         if !ready&&started.elapsed()>Duration::from_secs(25){return Err("Windows speech recognition took too long to start.".into())}
-        if mode==Mode::Once&&started.elapsed()>Duration::from_secs(40){return Ok(())}
+        if mode!=Mode::Wake&&started.elapsed()>Duration::from_secs(40){return Ok(())}
     }
 }
 #[cfg(test)]
@@ -200,6 +245,13 @@ mod tests{
         assert!(!g.contains_key("hey nexus open cloudtap and delete files"));
         assert_eq!(g.get("hey nexus set volume to thirty percent").map(String::as_str),Some("set volume to 30%"));
         assert_eq!(g.get("hey nexus set a timer for twenty five minutes").map(String::as_str),Some("set a timer for 25 minutes"));
+    }
+    #[test]fn spoken_math_is_local_and_bounded(){
+        assert_eq!(spoken_math("hey nexus what is fifteen percent of two hundred forty",Mode::Wake).as_deref(),Some("calculate 15% of 240"));
+        assert_eq!(spoken_math("calculate twenty times three",Mode::Once).as_deref(),Some("calculate 20*3"));
+        assert!(spoken_math("calculate one divided by zero",Mode::Once).is_none());
+        assert!(spoken_math("calculate one plus two and open cloudtap",Mode::Once).is_none());
+        assert!(spoken_math("what is one plus two",Mode::Wake).is_none());
     }
     #[test]fn one_shot_does_not_require_wake_words(){
         let g=grammar(&[],Mode::Once);
