@@ -1883,7 +1883,14 @@ pub fn main() {
                 };
                 // (the window is made from a task, as the window layer wants: made inside this start-up callback its first frame stayed
                 // on the screen while the app went on, the sidebar and the list never drawn, until something else made the window paint)
-                let first = if open_look_settings { Some(Location::Settings) } else { start };
+                let first = if open_look_settings {
+                    Some(Location::Settings)
+                } else if win_e && is_nexus_explorer()
+                    && workspace::nexus_restore_on_win_e(cx.global::<settings::Settings>()) {
+                    // Preserve the saved active tab on a cold Win+E instead
+                    // of replacing the workspace with a fresh Home/This PC.
+                    None
+                } else { start };
                 cx.spawn(async move |cx| {
                     let _ = cx.update(|cx| {
                         open_main_window(first, None, None, cx);
