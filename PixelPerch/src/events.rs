@@ -115,6 +115,7 @@ pub enum AppEvent {
     AssistantImage(crate::ai::bridge::Image),
     AssistantCaptureError(String),
     AssistantNotice { id: u64, notice: crate::ai::bridge::Notice },
+    AssistantVoice { id: u64, notice: crate::ai::voice::Notice },
     NexusAction { action: crate::ai::actions::LocalAction, ticket: std::sync::Arc<std::sync::atomic::AtomicU8>, reply: Sender<Result<serde_json::Value, String>> },
     /// The open tab is done (something was opened from it).
     CloseIsland,
