@@ -125,6 +125,11 @@ fn dir() -> PathBuf {
     d
 }
 
+// Every image written by Nexus uses its numeric item ID as the stem.
+fn safe_image_name(name: &str) -> bool {
+    name.strip_suffix(".png").is_some_and(|stem| !stem.is_empty() && stem.len() <= 20 && stem.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
@@ -141,6 +146,8 @@ pub struct ClipPanel {
     dirty: bool,
     last_save: u64,
     max_items: usize,
+    retention_days: u32,
+    last_expire: Option<u64>,
     /// When the bin was clicked once; a second click soon after clears.
     clear_armed: Option<u64>,
 }
@@ -162,6 +169,8 @@ impl ClipPanel {
             dirty: false,
             last_save: 0,
             max_items: max,
+            retention_days: 0,
+            last_expire: None,
             clear_armed: None,
         }
     }
@@ -178,10 +187,31 @@ impl ClipPanel {
         self.last_save = tick_ms();
     }
 
+    /// Run on existing clipboard/open events, not a new polling thread.
+    fn apply_retention(&mut self, days: u32, force: bool) {
+        let days = days.min(90);
+        let now = tick_ms();
+        let changed = self.retention_days != days;
+        self.retention_days = days;
+        if days == 0 { return; }
+        if !force && !changed && self.last_expire.is_some_and(|t| now.saturating_sub(t) < 60_000) { return; }
+        self.last_expire = Some(now);
+        let before = self.store.items.len();
+        let dropped = self.store.expire(now_unix_ms(), days);
+        if self.store.items.len() == before { return; }
+        self.thumbs.retain(|id, _| self.store.items.iter().any(|item| item.id == *id));
+        self.dirty = true;
+        self.save(true);
+        // Do not unlink pictures still referenced by an unsaved history.
+        if !self.dirty { self.delete_files(dropped); }
+    }
+
     fn delete_files(&mut self, files: Vec<String>) {
         let images = dir().join("images");
         for f in files {
-            let _ = std::fs::remove_file(images.join(&f));
+            if safe_image_name(&f) && !self.store.items.iter().any(|i| i.image_file.as_deref() == Some(f.as_str())) {
+                let _ = std::fs::remove_file(images.join(&f));
+            }
         }
     }
 
@@ -194,6 +224,7 @@ impl ClipPanel {
             .iter()
             .filter_map(|i| {
                 let f = i.image_file.clone()?;
+                if !safe_image_name(&f) { return None; }
                 let len = std::fs::metadata(images.join(&f)).map(|m| m.len()).unwrap_or(0);
                 Some((f, len, i.pinned, i.at_ms))
             })
@@ -203,7 +234,7 @@ impl ClipPanel {
                 let id = i.id;
                 self.store.remove(id);
             }
-            let _ = std::fs::remove_file(images.join(&f));
+            self.delete_files(vec![f]);
         }
     }
 
@@ -254,7 +285,7 @@ impl ClipPanel {
         let Some(item) = self.store.items.iter().find(|i| i.id == id) else { return };
         if item.private { return; }
         let bmp = match (&item.kind, &item.image_file, item.files.first()) {
-            (ClipKind::Image, Some(f), _) => std::fs::read(dir().join("images").join(f))
+            (ClipKind::Image, Some(f), _) if safe_image_name(f) => std::fs::read(dir().join("images").join(f))
                 .ok()
                 .and_then(|b| decode_art(dev, &b, THUMB_PX).ok())
                 .map(|a| a.bitmap),
@@ -273,11 +304,16 @@ impl ClipPanel {
     /// Puts an item back on the clipboard; true when it worked.
     fn copy_back(&mut self, id: u64, hwnd: HWND) -> bool {
         let Some(item) = self.store.items.iter().find(|i| i.id == id).cloned() else { return false };
+        if item.private && !matches!(item.kind, ClipKind::Text | ClipKind::Link) { return false; }
         let res = match item.kind {
+            ClipKind::Text | ClipKind::Link if item.private => {
+                let Some(text) = item.text.as_deref() else { return false };
+                watch::write(hwnd, Payload::PrivateText(text))
+            }
             ClipKind::Text | ClipKind::Link => watch::write(hwnd, Payload::Text(item.text.as_deref().unwrap_or(""))),
             ClipKind::Files => watch::write(hwnd, Payload::Files(&item.files)),
             ClipKind::Image => {
-                let Some(f) = &item.image_file else { return false };
+                let Some(f) = item.image_file.as_ref().filter(|f| safe_image_name(f)) else { return false };
                 match std::fs::read(dir().join("images").join(f)) {
                     Ok(png) => match imaging::png_to_dib(&png) {
                         Ok(dib) => watch::write(hwnd, Payload::Image { png: &png, dib: &dib }),
@@ -309,7 +345,7 @@ impl ClipPanel {
         let Some(item) = self.store.items.iter().find(|i| i.id == id).cloned() else { return };
         if item.private { return; }
         let image_path: Vec<String> =
-            item.image_file.iter().map(|f| dir().join("images").join(f).to_string_lossy().into_owned()).collect();
+            item.image_file.iter().filter(|f| safe_image_name(f)).map(|f| dir().join("images").join(f).to_string_lossy().into_owned()).collect();
         let res = match item.kind {
             ClipKind::Text | ClipKind::Link => dragout::drag(DragPayload::Text(item.text.as_deref().unwrap_or("")), DROPEFFECT_COPY),
             ClipKind::Files => dragout::drag(DragPayload::Files(&item.files), DROPEFFECT_COPY),
@@ -479,13 +515,15 @@ impl Panel for ClipPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.apply_retention(ctx.cfg.clipboard.retention_days, true);
         let ids: Vec<u64> = self.store.items.iter().take(MAX_THUMBS).map(|i| i.id).collect();
         for id in ids {
             self.load_thumb(id, ctx.dev);
         }
     }
 
-    fn on_close(&mut self, _ctx: &mut Ctx) {
+    fn on_close(&mut self, ctx: &mut Ctx) {
+        self.apply_retention(ctx.cfg.clipboard.retention_days, true);
         self.search.release();
         self.clear_armed = None;
         self.save(true);
@@ -591,6 +629,7 @@ impl Panel for ClipPanel {
         if !matches!(e, AppEvent::ClipboardChanged) || !ctx.cfg.clipboard.enabled {
             return false;
         }
+        self.apply_retention(ctx.cfg.clipboard.retention_days, false);
         if self.max_items != ctx.cfg.clipboard.max_items {
             self.max_items = ctx.cfg.clipboard.max_items;
             let dropped = self.store.set_max(self.max_items);

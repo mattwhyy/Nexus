@@ -113,6 +113,20 @@ impl ClipStore {
         self.items.remove(at).image_file
     }
 
+    /// Expiry is opt-in. Never expire a pin or an entry whose timestamp is
+    /// invalid/future. Return removed image names for the existing cleanup.
+    pub fn expire(&mut self, now_ms: i64, days: u32) -> Vec<String> {
+        if days == 0 || now_ms <= 0 { return Vec::new(); }
+        let cutoff = now_ms.saturating_sub(i64::from(days.min(90)) * 86_400_000);
+        let mut dropped = Vec::new();
+        self.items.retain(|i| {
+            let expired = !i.pinned && i.at_ms > 0 && i.at_ms <= cutoff;
+            if expired { dropped.extend(i.image_file.clone()); }
+            !expired
+        });
+        dropped
+    }
+
     pub fn clear_unpinned(&mut self) -> Vec<String> {
         let mut dropped = Vec::new();
         self.items.retain(|i| {
@@ -348,6 +362,23 @@ mod tests {
         let mut s = ClipStore::new(1);
         s.add(image(1, "a.png"));
         assert_eq!(s.add(text(2, "x")), vec!["a.png".to_string()]);
+    }
+
+    #[test]
+    fn expiration_is_opt_in_and_never_removes_pins() {
+        let day = 86_400_000;
+        let mut s = ClipStore::new(10);
+        s.add(ClipItem { at_ms: day, ..image(1, "1.png") });
+        s.add(ClipItem { at_ms: day, pinned: true, ..text(2, "keep") });
+        s.add(ClipItem { at_ms: 2 * day + 1, ..text(3, "recent") });
+        s.add(ClipItem { at_ms: 2 * day, ..text(4, "boundary") });
+        s.add(ClipItem { at_ms: 4 * day, ..text(5, "future") });
+        s.add(ClipItem { at_ms: 0, ..text(6, "unknown date") });
+        assert!(s.expire(3 * day, 0).is_empty());
+        assert_eq!(s.items.len(), 6);
+        assert_eq!(s.expire(3 * day, 1), vec!["1.png".to_string()]);
+        assert_eq!(s.items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![6, 5, 3, 2]);
+        assert!(s.expire(3 * day, 1).is_empty());
     }
 
     #[test]

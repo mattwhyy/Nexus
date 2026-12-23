@@ -411,6 +411,8 @@ impl Default for CalendarCfg {
 pub struct ClipboardCfg {
     pub enabled: bool,
     pub max_items: usize,
+    /// Expire unpinned entries after this many days; zero disables expiry.
+    pub retention_days: u32,
     /// Also keep copies from password managers (masked, encrypted on disk).
     pub capture_private: bool,
     /// Clicking a card also pastes it into the app you were typing in.
@@ -421,7 +423,7 @@ pub struct ClipboardCfg {
 
 impl Default for ClipboardCfg {
     fn default() -> Self {
-        Self { enabled: true, max_items: 200, capture_private: !crate::store::STORE, paste_on_click: true, skip_apps: Vec::new() }
+        Self { enabled: true, max_items: 200, retention_days: 0, capture_private: !crate::store::STORE, paste_on_click: true, skip_apps: Vec::new() }
     }
 }
 
@@ -1177,6 +1179,8 @@ speed = \"quick\"
         assert!(!c.music.screen_lyrics);
         assert!(parse("[music]\nscreen_lyrics = true").unwrap().music.screen_lyrics);
         assert_eq!(c.clipboard.max_items, 200);
+        assert_eq!(c.clipboard.retention_days, 0);
+        assert_eq!(parse("[clipboard]\nretention_days = 7").unwrap().clipboard.retention_days, 7);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
     }

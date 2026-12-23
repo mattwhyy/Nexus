@@ -150,11 +150,12 @@ fn open(hwnd: HWND) -> bool {
 }
 
 /// Bytes of a clipboard format (the clipboard must be open).
-fn bytes_of(fmt: u32) -> Option<Vec<u8>> {
+fn bytes_of(fmt: u32, max: usize) -> Option<Vec<u8>> {
     unsafe {
         let h = GetClipboardData(fmt).ok()?;
         let g = HGLOBAL(h.0);
         let size = GlobalSize(g);
+        if size == 0 || size > max { return None; }
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {
             return None;
@@ -202,7 +203,7 @@ pub fn files_in(drop: HDROP) -> Vec<String> {
 }
 
 fn text() -> Option<String> {
-    let b = bytes_of(CF_UNICODETEXT.0 as u32)?;
+    let b = bytes_of(CF_UNICODETEXT.0 as u32, 2 * super::store::MAX_TEXT_BYTES + 2)?;
     let wide: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
     Some(String::from_utf16_lossy(&wide))
 }
@@ -211,24 +212,29 @@ fn read_open(paused: bool, keep_private: bool, skip: &[String]) -> Option<(Captu
     let can = format("CanIncludeInClipboardHistory");
     let can_include = unsafe { IsClipboardFormatAvailable(can) }
         .is_ok()
-        .then(|| bytes_of(can))
+        .then(|| bytes_of(can, 4096))
         .flatten()
         .and_then(|b| b.get(..4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])));
     let private = capture_decision(paused, &format_names(), can_include, keep_private)?;
+    let app = owner_app();
+    // Excluded applications must be rejected before reading large payloads.
+    if !keep_copy(app.as_deref(), false, skip) { return None; }
     let has = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
     let png = format("PNG");
+    let picture = has(png) || has(CF_DIB.0 as u32);
+    if private && (has(CF_HDROP.0 as u32) || picture) { return None; }
+    if !has(CF_HDROP.0 as u32) && !keep_copy(app.as_deref(), picture, skip) { return None; }
     let got = if has(CF_HDROP.0 as u32) {
         files().map(Captured::Files)
     } else if has(png) {
-        bytes_of(png).map(Captured::Image)
+        bytes_of(png, super::store::MAX_IMAGE_BYTES).map(Captured::Image)
     } else if has(CF_DIB.0 as u32) {
-        bytes_of(CF_DIB.0 as u32).and_then(|d| bmp_from_dib(&d)).map(Captured::Image)
+        bytes_of(CF_DIB.0 as u32, 64 * 1024 * 1024).and_then(|d| bmp_from_dib(&d)).map(Captured::Image)
     } else if has(CF_UNICODETEXT.0 as u32) {
         text().map(Captured::Text)
     } else {
         None
     };
-    let app = owner_app();
     got.filter(|c| keep_copy(app.as_deref(), matches!(c, Captured::Image(_)), skip)).map(|c| (c, private, app))
 }
 
@@ -312,6 +318,8 @@ pub fn send_paste() {
 /// What to put back on the clipboard for an item.
 pub enum Payload<'a> {
     Text(&'a str),
+    /// Restore the privacy markers as well as the text.
+    PrivateText(&'a str),
     Files(&'a [String]),
     /// PNG bytes plus a DIB of the same picture, for apps that want either.
     Image { png: &'a [u8], dib: &'a [u8] },
@@ -325,6 +333,14 @@ pub fn write(hwnd: HWND, p: Payload) -> Result<()> {
     let res = (|| unsafe {
         EmptyClipboard()?;
         match p {
+            Payload::PrivateText(t) => {
+                // Put opt-out markers in place before exposing the text.
+                set(format("CanIncludeInClipboardHistory"), &0u32.to_le_bytes())?;
+                set(format("CanUploadToCloudClipboard"), &0u32.to_le_bytes())?;
+                set(format("ExcludeClipboardContentFromMonitorProcessing"), &1u32.to_le_bytes())?;
+                let wide: Vec<u8> = t.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
+                set(CF_UNICODETEXT.0 as u32, &wide)?;
+            }
             Payload::Text(t) => {
                 let wide: Vec<u8> = t.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
                 set(CF_UNICODETEXT.0 as u32, &wide)?;

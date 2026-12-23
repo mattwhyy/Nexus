@@ -555,6 +555,7 @@ pub fn pages() -> Vec<Page> {
                 row(k!("Paste on click"), k!("Clicking an item also pastes it where you were typing"), toggle("clipboard", "paste_on_click", |c| c.clipboard.paste_on_click)),
                 row(k!("Keep password copies"), k!("Hidden on screen and encrypted for your Windows account"), toggle("clipboard", "capture_private", |c| c.clipboard.capture_private)),
                 row(k!("Items to keep"), k!("Pinned items are always kept"), slider("clipboard", "max_items", 20.0, 500.0, 10.0, "", |c| c.clipboard.max_items as f32)),
+                row(k!("History retention"), k!("Expire unpinned entries after this many days; 0 means off"), slider("clipboard", "retention_days", 0.0, 90.0, 1.0, "d", |c| c.clipboard.retention_days.min(90) as f32)),
                 row(k!("Apps not kept"), k!("Their copies stay out of the history"), Control::Skipped),
             ],
         },
