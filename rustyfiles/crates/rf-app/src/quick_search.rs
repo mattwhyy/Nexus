@@ -790,7 +790,44 @@ pub(crate) fn score_folded(n: &str, q: &str, initials: bool) -> Option<i32> {
             }
         }
     }
+    // Only the small application-name catalog uses this fallback. A typo
+    // may suggest an app, never outrank an exact/prefix/substring match.
+    // Avoid allocating edit-distance matrices or scanning long file names.
+    if initials && q.is_ascii() && n.is_ascii() && (5..=32).contains(&q.len()) && n.len()<=40 {
+        let compact=|s:&str|s.bytes().filter(u8::is_ascii_alphanumeric).collect::<Vec<_>>();
+        let a=compact(q);let b=compact(n);
+        if a.len()>=5 && one_app_typo(&a,&b){return Some(100+short/2)}
+    }
     None
+}
+
+fn one_app_typo(a:&[u8],b:&[u8])->bool{
+    if a.len().abs_diff(b.len())>1{return false}
+    if a.len()==b.len(){
+        let mut differences=a.iter().zip(b).enumerate().filter_map(|(i,(x,y))|(x!=y).then_some(i));
+        return match (differences.next(),differences.next(),differences.next()){
+            (None,None,None)=>true, // omitted separators
+            (Some(_),None,None)=>true,
+            (Some(i),Some(j),None)=>j==i+1&&a[i]==b[j]&&a[j]==b[i],
+            _=>false,
+        };
+    }
+    let (short,long)=if a.len()<b.len(){(a,b)}else{(b,a)};
+    let i=short.iter().zip(long).position(|(x,y)|x!=y).unwrap_or(short.len());
+    short[i..]==long[i+1..]
+}
+
+#[cfg(test)]
+mod app_typo_tests{
+    use super::*;
+    #[test]fn typo_results_rank_below_normal_matches(){
+        assert!(score_with("Cloudtap","cloutap",true).is_some());
+        assert!(score_with("Cloudtap","cluodtap",true).is_some());
+        assert!(score_with("Cloudtap","cloutap",false).is_none());
+        assert!(score_with("Cloudtap","cloudtap",true)>score_with("Cloudtap","cloutap",true));
+        assert!(score_with("Cloudtap","cld",true).is_none());
+        assert!(score_with("Cloudtap","blunder",true).is_none());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
