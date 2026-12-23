@@ -148,7 +148,7 @@ pub struct App {
     dev: RenderDevice,
     visual: IslandVisual,
     screen_lyrics: crate::music::screen_lyrics::Overlay,
-    screen_lyrics_timer: bool,
+    screen_lyrics_timer: Option<u32>,
     /// The music's colour the island is tinted with, while it plays.
     tinted: Option<crate::config::Rgba>,
     /// Whether the island is solid now (see `solid_closed`).
@@ -514,7 +514,7 @@ impl App {
             dev,
             visual,
             screen_lyrics,
-            screen_lyrics_timer: false,
+            screen_lyrics_timer: None,
             tinted: None,
             solid_now: false,
             text: TextCache::default(),
@@ -1623,7 +1623,7 @@ impl App {
         if want!=self.screen_lyrics_timer{
             self.screen_lyrics_timer=want;
             unsafe{
-                if want{SetTimer(Some(self.hwnd()),TIMER_SCREEN_LYRICS,crate::music::screen_lyrics::INTERVAL_MS,None);}
+                if let Some(ms)=want{SetTimer(Some(self.hwnd()),TIMER_SCREEN_LYRICS,ms,None);}
                 else{let _=KillTimer(Some(self.hwnd()),TIMER_SCREEN_LYRICS);}
             }
         }
