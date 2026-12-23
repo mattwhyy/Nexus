@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, Result, w};
 
 use super::capture::{Shot, windows as open_windows};
-use super::markup::{self, Kind, Mark};
+use super::markup::{self, Annotation, Kind, Mark};
 use crate::config::{Backdrop, Rgba, Theme};
 use crate::events::WM_APP_PICKER;
 use crate::layout::{RectF, RectI};
@@ -51,11 +51,13 @@ pub enum Signal {
     Outline,
     Highlight,
     Undo,
+    Pen,
+    Arrow,
 }
 
 impl Signal {
     pub fn from_id(id: usize) -> Option<Signal> {
-        [Signal::Move, Signal::Down, Signal::Up, Signal::Everything, Signal::Cancel, Signal::Redact, Signal::Outline, Signal::Highlight, Signal::Undo].into_iter().find(|s| *s as usize == id)
+        [Signal::Move, Signal::Down, Signal::Up, Signal::Everything, Signal::Cancel, Signal::Redact, Signal::Outline, Signal::Highlight, Signal::Undo, Signal::Pen, Signal::Arrow].into_iter().find(|s| *s as usize == id)
     }
 }
 
@@ -102,6 +104,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_KEYDOWN if wp.0==0x42 => Some(Signal::Outline),
         WM_KEYDOWN if wp.0==0x48 => Some(Signal::Highlight),
         WM_KEYDOWN if wp.0==0x55 => Some(Signal::Undo),
+        WM_KEYDOWN if wp.0==0x50 => Some(Signal::Pen),
+        WM_KEYDOWN if wp.0==0x41 => Some(Signal::Arrow),
         // Another window came to the front.
         WM_ACTIVATE if wp.0 as u32 & 0xFFFF == WA_INACTIVE => Some(Signal::Cancel),
         _ => None,
@@ -129,7 +133,9 @@ pub struct Picker {
     shown: Option<(RectI, bool)>,
     edit: bool,
     crop: Option<RectI>,
-    marks: Vec<Mark>,
+    marks: Vec<Annotation>,
+    points: Vec<(i32,i32)>,
+    limit_hit: bool,
     tool: Kind,
     /// The window that had the keyboard before.
     prev: HWND,
@@ -154,7 +160,7 @@ impl Picker {
             let prev = GetForegroundWindow();
             // From here on dropping it destroys the window.
             let mut p =
-                Picker { hwnd, visual, shot, picture, windows, screens: monitors::enumerate(), from: None, at: (pt.x, pt.y), shown: None, edit, crop: None, marks: Vec::new(), tool: Kind::default(), prev };
+                Picker { hwnd, visual, shot, picture, windows, screens: monitors::enumerate(), from: None, at: (pt.x, pt.y), shown: None, edit, crop: None, marks: Vec::new(), points: Vec::new(), limit_hit: false, tool: Kind::default(), prev };
             let size = Vector2 { x: w as f32, y: h as f32 };
             p.visual.set_theme(&Theme { backdrop: Backdrop::Solid, tint: Rgba(0, 0, 0, 0xFF), ..theme.clone() })?;
             p.visual.resize_content(dev, size.x, size.y)?;
@@ -174,6 +180,18 @@ impl Picker {
         part(self.from, self.at, &self.windows, &screens, self.shot.at)
     }
 
+    fn preview_mark(&self,crop:RectI)->Option<Annotation>{
+        let from=self.from?;
+        if self.tool.is_ink(){
+            let points=if self.tool==Kind::Arrow{vec![from,self.at]}else{self.points.clone()};
+            markup::stroke(self.tool,&points,crop)
+        }else{markup::drag(from,self.at,crop).map(|rect|Mark{kind:self.tool,rect}.into())}
+    }
+    fn sample_pen(&mut self,point:(i32,i32)){
+        if self.points.last()==Some(&point){return}
+        if self.points.len()<markup::MAX_POINTS{self.points.push(point)}
+        else if let Some(last)=self.points.last_mut(){*last=point}
+    }
     /// `Some` once something (or nothing) was picked.
     pub fn on_signal(&mut self, s: Signal, lp: LPARAM, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Option<Picked> {
         let here = ((lp.0 & 0xFFFF) as i16 as i32 + self.shot.at.left, ((lp.0 >> 16) & 0xFFFF) as i16 as i32 + self.shot.at.top);
@@ -181,33 +199,47 @@ impl Picker {
             match s {
                 Signal::Cancel=>return Some(Picked::Nothing),
                 Signal::Everything=>{
+                    // Do not export while the pointer is still painting a redaction.
+                    if self.from.is_some(){return None}
                     let Some(mut shot)=self.shot.cut(crop)else{return Some(Picked::Nothing)};
                     // A failed flatten must never fall back to an original image.
                     return Some(if markup::flatten(&mut shot,&self.marks){Picked::Part(shot)}else{Picked::Nothing});
                 }
-                Signal::Redact=>{self.tool=Kind::Redact;self.from=None;}
-                Signal::Outline=>{self.tool=Kind::Outline;self.from=None;}
-                Signal::Highlight=>{self.tool=Kind::Highlight;self.from=None;}
-                Signal::Undo=>{self.marks.pop();self.from=None;}
+                Signal::Redact|Signal::Outline|Signal::Highlight|Signal::Pen|Signal::Arrow=>{
+                    if self.from.is_some(){return None}
+                    self.tool=match s{Signal::Redact=>Kind::Redact,Signal::Outline=>Kind::Outline,Signal::Highlight=>Kind::Highlight,Signal::Pen=>Kind::Pen,_=>Kind::Arrow};
+                    self.limit_hit=false;
+                }
+                Signal::Undo=>{
+                    if self.from.is_some(){return None}
+                    self.marks.pop();self.limit_hit=false;
+                }
                 Signal::Down=>{
                     self.at=here;
                     self.from=(crop.contains(here.0,here.1)&&self.marks.len()<markup::MAX_MARKS).then_some(here);
+                    self.points.clear();self.limit_hit=false;
+                    if self.from.is_some(){self.points.push(here)}
+                    else if crop.contains(here.0,here.1){self.limit_hit=true;}
                 }
                 Signal::Up=>{
                     self.at=here;
-                    if let Some(from)=self.from.take(){
-                        if let Some(rect)=markup::drag(from,here,crop){
-                            self.marks.push(Mark{kind:self.tool,rect});
+                    if self.from.is_some(){
+                        self.sample_pen(here);
+                        match self.preview_mark(crop){
+                            Some(mark) if markup::accepts(&self.marks,&mark)=>self.marks.push(mark),
+                            _=>self.limit_hit=true,
                         }
+                        self.from=None;
+                        self.points.clear();
                     }
                 }
                 Signal::Move=>{
                     if self.from.is_none(){return None}
-                    let mut pt=POINT::default();
-                    if unsafe{GetCursorPos(&mut pt)}.is_ok(){
-                        if self.at==(pt.x,pt.y){return None}
-                        self.at=(pt.x,pt.y);
-                    }
+                    // Preserve the actual queued mouse coordinates for
+                    // freehand strokes rather than skipping to the latest cursor.
+                    if self.at==here{return None}
+                    self.at=here;
+                    if self.tool==Kind::Pen{self.sample_pen(here);}
                 }
             }
             if let Err(e)=self.draw(dev,text,theme){
@@ -222,7 +254,7 @@ impl Picker {
                 if !self.edit{return self.take(self.shot.at)}
                 self.crop=Some(self.shot.at);self.from=None;
             }
-            Signal::Redact | Signal::Outline | Signal::Highlight | Signal::Undo => return None,
+            Signal::Redact | Signal::Outline | Signal::Highlight | Signal::Undo | Signal::Pen | Signal::Arrow => return None,
             Signal::Down => (self.from, self.at) = (Some(here), here),
             // Pressed before the picker was there: not meant for it.
             Signal::Up if self.from.is_none() => {}
@@ -277,19 +309,17 @@ impl Picker {
             p.scaled_image(picture, full);
             p.pop_clip();
             if let Some(crop)=self.crop {
-                let mut marks=self.marks.clone();
-                if let Some(rect)=self.from.and_then(|from|markup::drag(from,self.at,crop)){
-                    marks.push(Mark{kind:self.tool,rect});
-                }
+                let preview=self.preview_mark(crop);
+                let allowed=preview.as_ref().filter(|m|markup::accepts(&self.marks,m));
                 p.push_clip(bright);
-                for mark in markup::ordered(&marks){
-                    for strip in markup::strips(mark){p.round_rect(local(strip),0.0,mark.kind.color());}
+                for mark in markup::ordered(&self.marks,allowed){
+                    for strip in mark.spans(){p.round_rect(local(*strip),0.0,mark.kind.color());}
                 }
                 p.pop_clip();
                 // Toolbar is not part of the encoded crop. Keep it on the
                 // active screen and away from the top edge of the selection
                 // where possible.
-                let caption=format!("{} · {}/{} marks",self.tool.label(),self.marks.len(),markup::MAX_MARKS);
+                let caption=if self.limit_hit||(dragging&&allowed.is_none()){"Mark limit reached · Undo or draw a shorter stroke".into()}else{format!("{} · {}/{} marks",self.tool.label(),self.marks.len(),markup::MAX_MARKS)};
                 let width=(600.0*s).min((sr.w-24.0*s).max(1.0));
                 let h=64.0*s;
                 let y=if bright.y-sr.y>=h+12.0*s{bright.y-h-6.0*s}
@@ -298,7 +328,7 @@ impl Picker {
                 let bar=RectF{x:sr.x+(sr.w-width)/2.0,y,w:width,h};
                 p.round_rect(bar,10.0*s,PILL);
                 p.text(&caption,RectF{h:24.0*s,..bar},&st);
-                p.text("R Redact  ·  B Box  ·  H Highlight  ·  U Undo",RectF{y:y+24.0*s,h:20.0*s,..bar},&st);
+                p.text("R Redact  ·  B Box  ·  H Highlight  ·  P Pen  ·  A Arrow  ·  U Undo",RectF{y:y+24.0*s,h:20.0*s,..bar},&st);
                 p.text("Enter Save  ·  Esc Cancel",RectF{y:y+44.0*s,h:20.0*s,..bar},&st);
                 return;
             }

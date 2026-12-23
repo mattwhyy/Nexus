@@ -771,6 +771,11 @@ impl App {
                         Err(message) => tx.send(AppEvent::AssistantCaptureError(message)),
                     }
                 });
+            } else if purpose == capture::Purpose::Qr {
+                let seq=unsafe{windows::Win32::System::DataExchange::GetClipboardSequenceNumber()};
+                if let Err(message)=tools::qr::start(shot,seq,self.tx.clone()){
+                    self.note(tools::panel::GLYPH_TROUBLE,"Couldn't read QR",&message);
+                }
             } else if purpose == capture::Purpose::Text {
                 let seq = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
                 if let Err(message) = tools::ocr::start(shot, seq, self.tx.clone()) {
@@ -1694,6 +1699,27 @@ impl App {
                 self.shot_purpose = capture::Purpose::Assistant;
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
+                }
+            }
+            AppEvent::CaptureQr => {
+                self.collapse();
+                self.shot_whole=false;
+                self.shot_purpose=capture::Purpose::Qr;
+                unsafe{SetTimer(Some(self.hwnd()),TIMER_SHOT,SHOT_WAIT_MS,None);}
+            }
+            AppEvent::CaptureQrResult{sequence,result}=>{
+                match result{
+                    Ok(text)=>{
+                        let current=unsafe{windows::Win32::System::DataExchange::GetClipboardSequenceNumber()};
+                        if current!=sequence{
+                            self.note(tools::panel::GLYPH_TROUBLE,"QR not copied","Clipboard changed during recognition. Select the region again.");
+                        }else if crate::clipboard::watch::write(self.hwnd(),crate::clipboard::watch::Payload::PrivateText(&text)).is_ok(){
+                            self.note(tools::panel::GLYPH_SHOT,"QR copied","Decoded locally. Paste to review; no link opened.");
+                        }else{
+                            self.note(tools::panel::GLYPH_TROUBLE,"QR not copied","The clipboard is unavailable.");
+                        }
+                    }
+                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't read QR",&message),
                 }
             }
             AppEvent::CaptureEdit => {

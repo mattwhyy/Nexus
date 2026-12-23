@@ -51,6 +51,7 @@ pub enum ToolAction {
     AssistantArea,
     TextArea,
     EditArea,
+    QrArea,
     WindowsCapture,
     OpenShot(usize),
     /// The folder the screenshots are in.
@@ -204,7 +205,11 @@ impl ToolsPanel {
         head(p, r, if cfg!(feature = "nexus") { "Capture" } else { tr("Screenshot") });
         let inner = r.inset(PAD);
         let st = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
-        p.text(&self.key, RectF { h: HEAD, w: inner.w - 28.0, ..inner }, &st);
+        if cfg!(feature="nexus"){
+            button(p,RectF{x:inner.x+inner.w-62.0,y:inner.y,w:30.0,h:HEAD},None,"Win",ToolAction::WindowsCapture,hits);
+        }else{
+            p.text(&self.key, RectF { h: HEAD, w: inner.w - 28.0, ..inner }, &st);
+        }
         corner(p, r, GLYPH_FOLDER, 13.0, ToolAction::Folder, hits);
         let y = inner.y + HEAD + 8.0;
         let w = if cfg!(feature = "nexus") { (inner.w - 2.0 * GAP) / 3.0 } else { (inner.w - GAP) / 2.0 };
@@ -217,9 +222,9 @@ impl ToolsPanel {
         if cfg!(feature = "nexus") && inner.y + inner.h - bottom >= BUTTON_H + GAP + 24.0 {
             let w = (inner.w - 2.0 * GAP) / 3.0;
             let y = bottom + GAP;
-            button(p, RectF { x: inner.x, y, w, h: BUTTON_H }, None, "Copy text", ToolAction::TextArea, hits);
-            button(p, RectF { x: inner.x + w + GAP, y, w, h: BUTTON_H }, None, "Edit area", ToolAction::EditArea, hits);
-            button(p, RectF { x: inner.x + 2.0*(w + GAP), y, w, h: BUTTON_H }, None, "Windows tool", ToolAction::WindowsCapture, hits);
+            button(p, RectF { x: inner.x, y, w, h: BUTTON_H }, None, "Text", ToolAction::TextArea, hits);
+            button(p, RectF { x: inner.x + w + GAP, y, w, h: BUTTON_H }, None, "Edit", ToolAction::EditArea, hits);
+            button(p, RectF { x: inner.x + 2.0*(w + GAP), y, w, h: BUTTON_H }, None, "QR", ToolAction::QrArea, hits);
             bottom = y + BUTTON_H;
         }
         let row = RectF { y: bottom + 10.0, h: (inner.y + inner.h - bottom - 10.0).max(0.0), ..inner };
@@ -375,6 +380,7 @@ impl Panel for ToolsPanel {
             ToolAction::AssistantArea => ctx.tx.send(AppEvent::AssistantScreenshot),
             ToolAction::TextArea => ctx.tx.send(AppEvent::CaptureText),
             ToolAction::EditArea => ctx.tx.send(AppEvent::CaptureEdit),
+            ToolAction::QrArea => ctx.tx.send(AppEvent::CaptureQr),
             ToolAction::WindowsCapture => {
                 ctx.tx.send(AppEvent::CloseIsland);
                 system::open("ms-screenclip:");

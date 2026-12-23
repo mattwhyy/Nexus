@@ -35,6 +35,7 @@ pub enum Purpose {
     Assistant,
     Text,
     Edit,
+    Qr,
 }
 
 fn frame_bytes(w: i32, h: i32) -> Option<usize> {

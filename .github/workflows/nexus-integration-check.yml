@@ -78,6 +78,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib tools::ocr::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib tools::qr::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib tools::markup::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib tools::picker::tests
