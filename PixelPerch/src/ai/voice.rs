@@ -1,0 +1,194 @@
+//! Windows SAPI command recognition. No audio leaves Windows, no model
+//! download, no dictation grammar, and no microphone access until opt-in.
+//! The .NET Framework System.Speech host is an invisible, owned helper;
+//! it exits when disabled or when the Nexus process dies.
+use std::collections::BTreeMap;
+use std::io::{BufRead,BufReader,Write};
+use std::os::windows::process::CommandExt;
+use std::process::{Child,Command,Stdio};
+use std::sync::{Arc,atomic::{AtomicBool,AtomicU64,Ordering},mpsc};
+use std::time::{Duration,Instant};
+use crate::events::{AppEvent,EventSender};
+
+static NEXT:AtomicU64=AtomicU64::new(1);
+const CONFIDENCE:f64=0.84;
+const MAX_APPS:usize=250;
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Mode { Once, Wake }
+#[derive(Debug)]
+pub enum Notice { Ready, Command(String), Ended(String) }
+
+pub struct Session { pub id:u64, pub mode:Mode, stop:Arc<AtomicBool> }
+impl Drop for Session { fn drop(&mut self){self.stop.store(true,Ordering::Release)} }
+
+const HOST:&str=r#"
+$ErrorActionPreference='Stop'
+[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$engine=$null
+function Emit($message) {
+    [Console]::WriteLine(($message | ConvertTo-Json -Compress))
+    [Console]::Out.Flush()
+}
+try {
+    $request=[Console]::ReadLine() | ConvertFrom-Json
+    $parent=[Diagnostics.Process]::GetProcessById([int]$request.parent)
+    Add-Type -AssemblyName System.Speech
+    $engines=@([System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers())
+    $info=$engines | Where-Object {$_.Culture.Name -eq 'en-US'} | Select-Object -First 1
+    if (-not $info) {$info=$engines | Where-Object {$_.Culture.TwoLetterISOLanguageName -eq 'en'} | Select-Object -First 1}
+    if (-not $info) {Emit @{error='Install an English Windows speech recognition language in Settings.'};exit 2}
+    $engine=[System.Speech.Recognition.SpeechRecognitionEngine]::new($info)
+    $choices=[System.Speech.Recognition.Choices]::new()
+    $choices.Add([string[]]$request.phrases)
+    $builder=[System.Speech.Recognition.GrammarBuilder]::new()
+    $builder.Culture=$info.Culture
+    $builder.Append($choices)
+    $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($builder))
+    $engine.BabbleTimeout=[TimeSpan]::FromSeconds(2)
+    $engine.EndSilenceTimeout=[TimeSpan]::FromMilliseconds(350)
+    $engine.EndSilenceTimeoutAmbiguous=[TimeSpan]::FromMilliseconds(550)
+    $engine.SetInputToDefaultAudioDevice()
+    Emit @{ready=$true}
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while (-not $parent.HasExited -and ($request.wake -or $clock.Elapsed.TotalSeconds -lt 12)) {
+        $recognized=$engine.Recognize([TimeSpan]::FromMilliseconds(850))
+        if ($recognized -and $recognized.Confidence -ge 0.84) {
+            Emit @{text=$recognized.Text;confidence=$recognized.Confidence}
+            if (-not $request.wake) {break}
+        }
+    }
+} catch {
+    Emit @{error='Windows speech recognition is unavailable. Check microphone privacy, the default input and installed speech language.'}
+    exit 1
+} finally {
+    if ($engine) {$engine.Dispose()}
+}
+"#;
+
+fn number(n:u8)->String{
+    const SMALL:[&str;20]=["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"];
+    const TENS:[&str;10]=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"];
+    match n{0..=19=>SMALL[n as usize].into(),100=>"one hundred".into(),20..=99 if n%10==0=>TENS[(n/10)as usize].into(),20..=99=>format!("{} {}",TENS[(n/10)as usize],SMALL[(n%10)as usize]),_=>n.to_string()}
+}
+fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
+    let mut phrases=BTreeMap::new();
+    let mut add=|spoken:&str,command:&str|{
+        let spoken=super::actions::app_key(spoken);
+        let spoken=if mode==Mode::Wake{format!("hey nexus {spoken}")}else{spoken};
+        phrases.insert(spoken,command.to_string());
+    };
+    for (spoken,command) in [
+        ("open cloudtap","open Cloudtap"),("open cloud tap","open Cloudtap"),("open cloutap","open Cloudtap"),
+        ("open nvidia geforce","open Nvidia GeForce"),("open geforce","open Nvidia GeForce"),
+        ("play music","play music"),("resume music","play music"),("pause music","pause music"),
+        ("next song","next song"),("next track","next song"),("previous song","previous song"),
+        ("previous track","previous song"),
+    ] {add(spoken,command)}
+    for (name,_) in apps.iter().take(MAX_APPS){
+        let key=super::actions::app_key(name);
+        if key.is_empty()||key.len()>80||!key.chars().all(|c|c.is_ascii_alphanumeric()||c==' '){continue}
+        add(&format!("open {key}"),&format!("open {name}"));
+        // Keep launch targets in the existing installed-app resolver.
+    }
+    for n in 0..=100{
+        let text=number(n);
+        add(&format!("set volume to {text} percent"),&format!("set volume to {n}%"));
+        if n>0&&n<=60{
+            let unit=if n==1{"minute"}else{"minutes"};
+            add(&format!("set a timer for {text} {unit}"),&format!("set a timer for {n} {unit}"));
+        }
+    }
+    phrases
+}
+fn app_names()->Vec<(String,String)>{
+    use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED};
+    if unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED)}.is_err(){return Vec::new()}
+    let apps=crate::search::shell::app_list();
+    unsafe{CoUninitialize()};
+    apps
+}
+fn emit(tx:&EventSender,id:u64,notice:Notice){tx.send(AppEvent::AssistantVoice{id,notice})}
+pub fn start(mode:Mode,tx:EventSender)->Result<Session,String>{
+    let id=NEXT.fetch_add(1,Ordering::Relaxed);
+    let stop=Arc::new(AtomicBool::new(false));let cancel=stop.clone();
+    std::thread::Builder::new().name("nexus-voice".into()).spawn(move||{
+        let outcome=run(mode,id,&tx,&cancel);
+        if !cancel.load(Ordering::Acquire){
+            emit(&tx,id,Notice::Ended(outcome.err().unwrap_or_else(||"Voice listening ended.".into())));
+        }
+    }).map_err(|_|"Could not start speech recognition.".to_string())?;
+    Ok(Session{id,mode,stop})
+}
+struct OwnedChild(Child);
+impl Drop for OwnedChild{
+    fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
+}
+fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
+    let phrases=grammar(&app_names(),mode);
+    if stop.load(Ordering::Acquire){return Ok(())}
+    let ps=crate::controls::system::system32(r"WindowsPowerShell\v1.0\powershell.exe").ok_or("Windows speech host not found.")?;
+    // Pass only the fixed program as EncodedCommand; dynamic phrases are JSON data over stdin.
+    let utf16:Vec<u8>=HOST.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded=super::bridge::image_url(&utf16);
+    let encoded=encoded.strip_prefix("data:image/png;base64,").ok_or("Could not encode speech host.")?;
+    let child=Command::new(ps).args(["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",encoded])
+        .creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_|"Could not start the Windows speech host.")?;
+    let mut child=OwnedChild(child);
+    let mut input=child.0.stdin.take().ok_or("Speech input channel unavailable.")?;
+    let output=child.0.stdout.take().ok_or("Speech output channel unavailable.")?;
+    let keys:Vec<_>=phrases.keys().collect();
+    let request=serde_json::json!({"parent":std::process::id(),"wake":mode==Mode::Wake,"phrases":keys});
+    writeln!(input,"{request}").map_err(|_|"Could not configure Windows speech recognition.")?;
+    drop(input);
+    let (sender,receiver)=mpsc::channel();
+    std::thread::Builder::new().name("nexus-voice-reader".into()).spawn(move||{
+        for line in BufReader::new(output).lines(){
+            let Ok(line)=line else{break};
+            if line.len()>4096||sender.send(line).is_err(){break}
+        }
+    }).map_err(|_|"Could not read Windows speech recognition.")?;
+    let started=Instant::now();let mut ready=false;let mut last=None::<Instant>;
+    loop{
+        if stop.load(Ordering::Acquire){return Ok(())}
+        match receiver.recv_timeout(Duration::from_millis(100)){
+            Ok(line)=>{
+                let Ok(v)=serde_json::from_str::<serde_json::Value>(&line)else{continue};
+                if let Some(error)=v["error"].as_str(){return Err(error.to_string())}
+                if v["ready"]==true{ready=true;emit(tx,id,Notice::Ready);continue}
+                if v["confidence"].as_f64().is_some_and(|c|c>=CONFIDENCE)
+                    && let Some(text)=v["text"].as_str()
+                    && let Some(command)=phrases.get(&super::actions::app_key(text))
+                    && last.is_none_or(|t|t.elapsed()>Duration::from_millis(1200))
+                    && !stop.load(Ordering::Acquire)
+                {
+                    last=Some(Instant::now());emit(tx,id,Notice::Command(command.clone()));
+                    if mode==Mode::Once{return Ok(())}
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected)=>return if ready{Ok(())}else{Err("Windows speech recognition did not start.".into())},
+            Err(mpsc::RecvTimeoutError::Timeout)=>{}
+        }
+        if !ready&&started.elapsed()>Duration::from_secs(25){return Err("Windows speech recognition took too long to start.".into())}
+        if mode==Mode::Once&&started.elapsed()>Duration::from_secs(40){return Ok(())}
+    }
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn wake_grammar_does_not_accept_bare_or_compound_commands(){
+        let apps=vec![("Cloudtap".into(),"cloudtap".into()),("NVIDIA App".into(),"nvidia".into())];
+        let g=grammar(&apps,Mode::Wake);
+        assert!(g.contains_key("hey nexus open cloudtap"));
+        assert!(!g.contains_key("open cloudtap"));
+        assert!(!g.contains_key("hey nexus open cloudtap and delete files"));
+        assert_eq!(g.get("hey nexus set volume to thirty percent").map(String::as_str),Some("set volume to 30%"));
+        assert_eq!(g.get("hey nexus set a timer for twenty five minutes").map(String::as_str),Some("set a timer for 25 minutes"));
+    }
+    #[test]fn one_shot_does_not_require_wake_words(){
+        let g=grammar(&[],Mode::Once);
+        assert_eq!(g.get("open cloud tap").map(String::as_str),Some("open Cloudtap"));
+        assert!(!g.contains_key("hey nexus open cloud tap"));
+    }
+}
