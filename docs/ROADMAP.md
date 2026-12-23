@@ -29,13 +29,16 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Nexus: verify recency breaks ties in island Search without overtaking stronger matches or introducing stale targets.
 - [ ] iOS: verify missing artwork variants cool down for five minutes and cached lower-resolution covers appear immediately; transient failures must still retry.
 
+- [ ] Test Nexus on-screen lyrics: default off, saved opt-in, music-tab toggle, voice and typed enable/disable, click-through and no focus stealing, resize/DPI/multi-monitor behavior, seek/track changes, pause, instrumental gaps, no lyrics, fullscreen and reduced motion. Verify the inline panel and overlay share a lookup. The first implementation estimates individual word timing from LRCLIB line timestamps; compare with Cloudtap's timed-word lyrics and consider sharing corrections through the companion later.
+- [ ] Verify cold Win+E restores the saved Nexus Explorer workspace and active tab with Continue selected, without leaving Explorer running in the background. Explicit folder launches and New Tab/Pages startup preferences must remain unchanged.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
 - [ ] Extend voice to spoken arithmetic and explicitly requested AI questions; known folders and confirmed Cloudtap likes are staged. Retain opt-in listening and typed/offline routes.
 - [ ] Measure cold/warm first-open latency of Start, Search, Explorer and Settings; improve without making heavy runtimes permanently resident.
 - [ ] Profile idle CPU/RAM, background polling, unnecessary repaints and process lifetimes.
 - [ ] Improve remaining file/settings search ranking and typo tolerance; island search recency tie-breaking is staged.
-- [ ] Verify and improve Explorer tab/folder restoration.
+- [ ] Verify staged cold Win+E restoration, existing session persistence, split panes and tab marks; no duplicate restoration subsystem.
 - [ ] Audit notification delivery, shortcuts, Windows fallback, visual consistency and visible legacy labels.
 - [ ] Build speed: identify costly crates/linking from Cargo reports, compare LLVM lld-link with MSVC on equivalent warm/cold builds, improve cache reuse, audit unused inherited features and dependencies. Keep the unified executable.
 
