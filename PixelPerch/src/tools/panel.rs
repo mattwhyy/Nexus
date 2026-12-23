@@ -49,6 +49,8 @@ pub enum ToolAction {
     Area,
     Screen,
     AssistantArea,
+    TextArea,
+    WindowsCapture,
     OpenShot(usize),
     /// The folder the screenshots are in.
     Folder,
@@ -198,7 +200,7 @@ impl ToolsPanel {
 
     fn draw_shots(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        head(p, r, tr("Screenshot"));
+        head(p, r, if cfg!(feature = "nexus") { "Capture" } else { tr("Screenshot") });
         let inner = r.inset(PAD);
         let st = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
         p.text(&self.key, RectF { h: HEAD, w: inner.w - 28.0, ..inner }, &st);
@@ -210,7 +212,15 @@ impl ToolsPanel {
         if cfg!(feature = "nexus") {
             button(p, RectF { x: inner.x + 2.0 * (w + GAP), y, w, h: BUTTON_H }, None, "Ask AI", ToolAction::AssistantArea, hits);
         }
-        let row = RectF { y: y + BUTTON_H + 10.0, h: inner.y + inner.h - y - BUTTON_H - 10.0, ..inner };
+        let mut bottom = y + BUTTON_H;
+        if cfg!(feature = "nexus") && inner.y + inner.h - bottom >= BUTTON_H + GAP + 24.0 {
+            let w = (inner.w - GAP) / 2.0;
+            let y = bottom + GAP;
+            button(p, RectF { x: inner.x, y, w, h: BUTTON_H }, None, "Copy text", ToolAction::TextArea, hits);
+            button(p, RectF { x: inner.x + w + GAP, y, w, h: BUTTON_H }, None, "Windows tool", ToolAction::WindowsCapture, hits);
+            bottom = y + BUTTON_H;
+        }
+        let row = RectF { y: bottom + 10.0, h: (inner.y + inner.h - bottom - 10.0).max(0.0), ..inner };
         if self.shots.is_empty() {
             let st = TextStyle { size: 12.0, align: Align::Center, ..st };
             p.text(tr("The last ones show here"), row, &st);
@@ -361,6 +371,11 @@ impl Panel for ToolsPanel {
             ToolAction::Area => ctx.tx.send(AppEvent::Screenshot { whole: false }),
             ToolAction::Screen => ctx.tx.send(AppEvent::Screenshot { whole: true }),
             ToolAction::AssistantArea => ctx.tx.send(AppEvent::AssistantScreenshot),
+            ToolAction::TextArea => ctx.tx.send(AppEvent::CaptureText),
+            ToolAction::WindowsCapture => {
+                ctx.tx.send(AppEvent::CloseIsland);
+                system::open("ms-screenclip:");
+            }
             ToolAction::OpenShot(i) => {
                 if let Some((file, ..)) = self.shots.get(*i) {
                     system::open(&file.to_string_lossy());

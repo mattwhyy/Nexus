@@ -11,6 +11,10 @@ on:
       - 'PixelPerch/src/ai/**'
       - 'PixelPerch/Cargo.toml'
       - 'assistant/runtime/**'
+      - 'PixelPerch/src/tools/**'
+      - 'PixelPerch/src/window/nexus_shortcuts.rs'
+      - 'PixelPerch/src/app.rs'
+      - 'PixelPerch/src/events.rs'
   workflow_dispatch:
 
 permissions:
@@ -63,4 +67,15 @@ jobs:
         shell: pwsh
         run: |
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib ai::usage::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test capture, OCR bounds and shortcut routing
+        shell: pwsh
+        run: |
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib tools::capture::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib tools::ocr::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib tools::picker::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib window::nexus_shortcuts::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

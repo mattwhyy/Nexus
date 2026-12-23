@@ -111,8 +111,11 @@ pub enum AppEvent {
     /// Take a screenshot once the island is out of the way: of the whole
     /// screen, or of what is picked.
     Screenshot { whole: bool },
-    /// Select a region for ChatGPT; copy only after the user confirms the crop.
+    /// Select a region for Assistant without saving or copying the picture.
     AssistantScreenshot,
+    /// Explicit local screenshot OCR; no image file is written.
+    CaptureText,
+    CaptureTextResult { sequence: u32, result: Result<String, String> },
     AssistantOpen,
     AssistantImage(crate::ai::bridge::Image),
     AssistantCaptureError(String),

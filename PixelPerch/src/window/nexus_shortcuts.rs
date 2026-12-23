@@ -12,6 +12,7 @@ use crate::events::WM_APP_NEXUS_SHORTCUT;
 
 pub const SEARCH: usize = 1;
 pub const TASK_MANAGER: usize = 2;
+pub const CAPTURE: usize = 3;
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static HELD: AtomicU32 = AtomicU32::new(0);
 
@@ -28,6 +29,7 @@ fn down(key: VIRTUAL_KEY) -> bool {
 fn action(vk: u32, win: bool, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
     match (vk, win, ctrl, shift, alt) {
         (0x53, true, false, false, false) => Some(SEARCH),
+        (0x53, true, false, true, false) => Some(CAPTURE),
         (0x1B, false, true, true, false) => Some(TASK_MANAGER),
         _ => None,
     }
@@ -54,7 +56,7 @@ unsafe extern "system" fn hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let hwnd = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
                 if unsafe { PostMessageW(Some(hwnd), WM_APP_NEXUS_SHORTCUT, WPARAM(job), LPARAM(0)) }.is_ok() {
                     HELD.fetch_or(bit, Ordering::Relaxed);
-                    if job == SEARCH {
+                    if matches!(job, SEARCH | CAPTURE) {
                         // Same harmless key used by the existing Win+digit
                         // hook to stop a bare Win release opening Start.
                         crate::controls::system::send_keys(&[0xE8]);
@@ -75,7 +77,8 @@ mod tests {
         assert_eq!(action(0x53, true, false, false, false), Some(SEARCH));
         assert_eq!(action(0x1B, false, true, true, false), Some(TASK_MANAGER));
         assert_eq!(action(0x53, false, true, false, false), None);
-        assert_eq!(action(0x53, true, false, true, false), None);
+        assert_eq!(action(0x53, true, false, true, false), Some(CAPTURE));
+        assert_eq!(action(0x53, true, true, true, false), None);
         assert_eq!(action(0x1B, false, false, false, false), None);
         assert_eq!(action(0x1B, false, true, true, true), None);
     }

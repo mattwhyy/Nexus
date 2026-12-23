@@ -25,6 +25,22 @@ use crate::render::picture::{self, Format};
 /// Screenshots on view in the tab, and their size (px).
 pub const SHOWN: usize = 2;
 const THUMB_PX: u32 = 320;
+// Bound virtual-desktop allocation before GDI or a graphics texture is created.
+const MAX_CAPTURE_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Purpose {
+    #[default]
+    Screenshot,
+    Assistant,
+    Text,
+}
+
+fn frame_bytes(w: i32, h: i32) -> Option<usize> {
+    if w <= 0 || h <= 0 { return None; }
+    let n = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    (n <= MAX_CAPTURE_BYTES).then_some(n)
+}
 
 /// The screen as it was: solid BGRA rows from the top, and where it is.
 pub struct Shot {
@@ -68,9 +84,7 @@ pub fn whole() -> RectI {
 /// What the screen shows in `at` right now.
 pub fn grab(at: RectI) -> Result<Shot> {
     let (w, h) = (at.width(), at.height());
-    if w <= 0 || h <= 0 {
-        return Err(Error::empty());
-    }
+    let len = frame_bytes(w, h).ok_or_else(Error::empty)?;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -94,7 +108,10 @@ pub fn grab(at: RectI) -> Result<Shot> {
             let done = BitBlt(dc, 0, 0, w, h, Some(screen), at.left, at.top, SRCCOPY | CAPTUREBLT);
             let _ = GdiFlush();
             // SAFETY: the section holds w × h pixels of four bytes.
-            let px = done.map(|_| std::slice::from_raw_parts(bits.cast::<u8>(), w as usize * h as usize * 4).to_vec());
+            let px = done.and_then(|_| {
+                if bits.is_null() { return Err(Error::empty()); }
+                Ok(std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec())
+            });
             SelectObject(dc, old);
             let _ = DeleteObject(bmp.into());
             px
@@ -111,6 +128,7 @@ pub fn grab(at: RectI) -> Result<Shot> {
 impl Shot {
     /// The part of it in `r` (screen px).
     pub fn cut(&self, r: RectI) -> Option<Shot> {
+        if self.px.len() != frame_bytes(self.at.width(), self.at.height())? { return None; }
         let r = RectI { left: r.left.max(self.at.left), top: r.top.max(self.at.top), right: r.right.min(self.at.right), bottom: r.bottom.min(self.at.bottom) };
         if r.width() <= 0 || r.height() <= 0 {
             return None;
@@ -224,6 +242,17 @@ mod tests {
     fn numbered(at: RectI) -> Shot {
         let px = (0..at.width() * at.height()).flat_map(|i| [i as u8, 0, 0, 0xFF]).collect();
         Shot { at, px }
+    }
+
+    #[test]
+    fn rejects_invalid_and_oversized_frames() {
+        assert_eq!(frame_bytes(1920, 1080), Some(1920 * 1080 * 4));
+        for (w, h) in [(0, 20), (-1, 1), (i32::MAX, i32::MAX), (20000, 20000)] {
+            assert_eq!(frame_bytes(w, h), None);
+        }
+        let r = RectI { left: 0, top: 0, right: 3, bottom: 3 };
+        let bad = Shot { at: r, px: vec![0; 8] };
+        assert!(bad.cut(r).is_none());
     }
 
     #[test]

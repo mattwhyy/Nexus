@@ -233,8 +233,8 @@ pub struct App {
     picker: Option<Picker>,
     /// The screenshot waiting for the island to close is of the whole screen.
     shot_whole: bool,
-    shot_assistant: bool,
-    picker_assistant: bool,
+    shot_purpose: capture::Purpose,
+    picker_purpose: capture::Purpose,
     /// The wallpaper section a new picture comes from every day.
     daily_from: Option<crate::wallpaper::sources::Section>,
     /// The calendar was opened for want of music, not picked.
@@ -568,8 +568,8 @@ impl App {
             preview: None,
             picker: None,
             shot_whole: false,
-            shot_assistant: false,
-            picker_assistant: false,
+            shot_purpose: capture::Purpose::Screenshot,
+            picker_purpose: capture::Purpose::Screenshot,
             daily_from: None,
             stood_in: false,
             tray,
@@ -732,13 +732,13 @@ impl App {
     }
 
     /// The screenshot key, or the Tools tab once the island has closed.
-    fn take_shot(&mut self, whole: bool, assistant: bool) {
+    fn take_shot(&mut self, whole: bool, purpose: capture::Purpose) {
         // Pressed again: never mind.
         if self.picker.take().is_some() {
-            self.picker_assistant = false;
+            self.picker_purpose = capture::Purpose::Screenshot;
             return;
         }
-        self.picker_assistant = assistant;
+        self.picker_purpose = purpose;
         let at = if whole { self.monitor.rect } else { capture::whole() };
         let grabbed = capture::grab(at).and_then(|shot| {
             if whole {
@@ -749,7 +749,7 @@ impl App {
             Ok(())
         });
         if let Err(e) = grabbed {
-            self.picker_assistant = false;
+            self.picker_purpose = capture::Purpose::Screenshot;
             log::debug(&format!("screenshot failed: {e}"));
             self.note(tools::panel::GLYPH_TROUBLE, tr("No screenshot"), tr("Windows didn't allow it just now"));
         }
@@ -759,9 +759,9 @@ impl App {
         let Some(p) = &mut self.picker else { return };
         let Some(end) = p.on_signal(s, lparam, &self.dev, &self.text, self.cfg.current.active_theme()) else { return };
         self.picker = None;
-        let assistant = std::mem::take(&mut self.picker_assistant);
+        let purpose = std::mem::take(&mut self.picker_purpose);
         if let Picked::Part(shot) = end {
-            if assistant {
+            if purpose == capture::Purpose::Assistant {
                 // The selected crop stays in memory; no clipboard or upload.
                 self.open_assistant();
                 let tx = self.tx.clone();
@@ -771,6 +771,11 @@ impl App {
                         Err(message) => tx.send(AppEvent::AssistantCaptureError(message)),
                     }
                 });
+            } else if purpose == capture::Purpose::Text {
+                let seq = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+                if let Err(message) = tools::ocr::start(shot, seq, self.tx.clone()) {
+                    self.note(tools::panel::GLYPH_TROUBLE, "Couldn't read text", &message);
+                }
             } else {
                 capture::save(shot, self.tx.clone());
             }
@@ -1674,7 +1679,7 @@ impl App {
             AppEvent::Screenshot { whole } => {
                 self.collapse();
                 self.shot_whole = whole;
-                self.shot_assistant = false;
+                self.shot_purpose = capture::Purpose::Screenshot;
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
@@ -1686,9 +1691,30 @@ impl App {
             AppEvent::AssistantScreenshot => {
                 self.collapse();
                 self.shot_whole = false;
-                self.shot_assistant = true;
+                self.shot_purpose = capture::Purpose::Assistant;
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
+                }
+            }
+            AppEvent::CaptureText => {
+                self.collapse();
+                self.shot_whole = false;
+                self.shot_purpose = capture::Purpose::Text;
+                unsafe { SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None); }
+            }
+            AppEvent::CaptureTextResult { sequence, result } => {
+                match result {
+                    Ok(text) => {
+                        let current = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+                        if current != sequence {
+                            self.note(tools::panel::GLYPH_TROUBLE, "Text not copied", "Clipboard changed during recognition. Select the region again.");
+                        } else if crate::clipboard::watch::write(self.hwnd(), crate::clipboard::watch::Payload::Text(&text)).is_ok() {
+                            self.note(tools::panel::GLYPH_SHOT, "Text copied", "Recognized locally. No screenshot was saved.");
+                        } else {
+                            self.note(tools::panel::GLYPH_TROUBLE, "Text not copied", "The clipboard is unavailable.");
+                        }
+                    }
+                    Err(message) => self.note(tools::panel::GLYPH_TROUBLE, "Couldn't read text", &message),
                 }
             }
             AppEvent::Preview(n) => {
@@ -2474,7 +2500,7 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_SHOT);
                 }
-                self.take_shot(self.shot_whole, self.shot_assistant);
+                self.take_shot(self.shot_whole, self.shot_purpose);
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_PREVIEW => {
@@ -2501,6 +2527,9 @@ impl App {
                             crate::controls::system::send_keys(&[crate::controls::system::VK_LWIN, b'S' as u16]);
                         }
                     }
+                    crate::window::nexus_shortcuts::CAPTURE => {
+                        self.tx.send(AppEvent::Screenshot { whole: false });
+                    }
                     crate::window::nexus_shortcuts::TASK_MANAGER => {
                         if !crate::controls::rustyfiles::task_manager() {
                             crate::controls::system::open("taskmgr.exe");
@@ -2513,7 +2542,7 @@ impl App {
             WM_HOTKEY => {
                 match Job::from_id(wparam.0) {
                     Some(Job::Search) if self.picker.is_none() => self.toggle_search(),
-                    Some(Job::Screenshot) => self.take_shot(false, false),
+                    Some(Job::Screenshot) => self.tx.send(AppEvent::Screenshot { whole: false }),
                     Some(Job::Assistant) if self.picker.is_none() => {
                         if self.size == SizeClass::Expanded && self.panels[self.active].id() == PanelId::Ai { self.collapse(); }
                         else if self.show_tab(PanelId::Ai) { self.panel_action(&Action::Ai(6)); self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS); }

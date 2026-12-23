@@ -20,6 +20,12 @@ Use the existing response headers only. Capture valid RPD and TPM limit/remainin
 
 Codex and Claude Code adapters remain deferred until a provider-supported read-only mechanism is verified. No upstream OAuth refresh code or other applications' credentials copied. The separate island-wide multi-provider dashboard remains outstanding.
 
+## Batch 4: Kiri-inspired Capture (initial implementation)
+
+Retain the native shell picker for region/window/display selection and Assistant attachments, and route Win+Shift+S through the same screenshot event and delayed collapse. Explicit capture purpose distinguishes save, private Assistant attachment, and local OCR. Add Copy text to the Capture tools card, with an explicit original Windows tool fallback. Windows OCR runs only on demand in a bounded worker, returns text without saving the picture or contacting a provider, and refuses to replace a clipboard that has changed during recognition. Require an installed OCR language, and report size/engine failures. Cap virtual desktop frame allocations and validate frame geometry before cropping.
+
+No Tauri frontend or upstream updater has been added; this is a native implementation inspired by Kiri. The standalone GPUI snip remains separate pending a common backend and interprocess routing review. Annotation editor, true redaction, QR, scrolling capture, richer history and recording are still outstanding. Test OCR on a real Windows desktop, mixed DPI, hotkey conflicts, cancellation, clipboard behavior and memory limits before publication.
+
 ## Next independently validated batches
 
 1. EcoPaste-inspired clipboard: retain the existing event listener and DPAPI path; add whole-history deduplication, favorites/groups, privacy exclusions, retention and bounded search. Upstream now uses Go; no Go runtime.
