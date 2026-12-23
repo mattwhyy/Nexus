@@ -48,7 +48,7 @@ fn scan(point:bool)->(Option<(i32,i32)>,Vec<Entry>){
             let mut p=POINT::default();
             unsafe{GetCursorPos(&mut p)}.ok().map(|_|(p.x,p.y))
         }else{None};
-        let mut rows=Vec::new();
+        let mut rows:Vec<Entry>=Vec::new();
         let _=unsafe{EnumWindows(Some(visit),LPARAM(&mut rows as *mut Vec<Entry> as isize))};
         if let Some((x,y))=cursor{rows.retain(|e|contains(e.bounds,x,y)||e.frame.is_some_and(|r|contains(r,x,y)));}
         rows.sort_by_key(|e|(area(e.frame.unwrap_or(e.bounds)),e.pid,e.handle));
@@ -99,7 +99,7 @@ impl Render for Inspector{
             let state=if row.minimized{"Minimized"}else if row.cloaked{"Cloaked"}else if row.visible{"Visible"}else{"Hidden"};
             list=list.child(v_flex().p_2().gap_1().rounded_md()
                 .child(h_flex().justify_between()
-                    .child(div().font_semibold().child(format!("{name} · PID {pid} · {state}")))
+                    .child(div().font_bold().child(format!("{name} · PID {pid} · {state}")))
                     .child(Button::new(SharedString::from(format!("copy-window-pid-{:X}",row.handle))).label("Copy PID").ghost().small()
                         .on_click(move|_,_,cx|cx.write_to_clipboard(ClipboardItem::new_string(pid.to_string())))))
                 .child(div().text_sm().child(if row.title.is_empty(){format!("Untitled · {}",row.class)}else{format!("{} · {}",row.title,row.class)}))
