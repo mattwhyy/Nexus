@@ -4,14 +4,14 @@ Compare MSVC and LLVM lld-link with isolated Cargo target directories.
 .DESCRIPTION
 Optional developer benchmark. Does not package, install, or launch Nexus,
 does not change tracked files, and never modifies the usual target cache.
-Requires a Windows Rust/MSVC toolchain; lld-link.exe must be on PATH.
+Requires a Windows Rust/MSVC toolchain and a current committed Cargo.lock;
+lld-link.exe must be on PATH. Cargo is always invoked with --locked.
 Each linker gets a cold build, then a warm dependency rebuild of rf-app.
 A no-op build is recorded separately (not a claim about incremental edits).
 The output directory and timing reports are retained for analysis.
 #>
 param(
-    [string]$OutputRoot,
-    [switch]$Locked
+    [string]$OutputRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,10 +35,9 @@ $oldLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
 $results = New-Object 'System.Collections.Generic.List[object]'
 
 function Invoke-MeasuredBuild([string]$Label, [string]$Phase, [string]$Target) {
-    $args = @('build','--profile','fast','-p','rf-app','--features','nexus','--bin','nexus','--target-dir',$Target,'--timings')
-    if ($Locked) { $args += '--locked' }
+    $cargoArgs = @('build','--locked','--profile','fast','-p','rf-app','--features','nexus','--bin','nexus','--target-dir',$Target,'--timings')
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    & cargo @args
+    & cargo @cargoArgs
     $code = $LASTEXITCODE
     $clock.Stop()
     $report = Join-Path $Target 'cargo-timings\cargo-timing.html'
