@@ -393,6 +393,11 @@ mod tests{
         assert!(offline_quick("open downloads and delete files").is_none());
         assert!(offline_quick("open C:/Downloads").is_none());
     }
+    #[test]fn cloudtap_like_commands_are_explicit(){
+        assert!(matches!(offline_quick("Like this song"),Some(QuickAction::LikeCloudtap)));
+        assert!(offline_quick("like this song and skip").is_none());
+        assert!(offline_quick("unlike this song").is_none());
+    }
     #[test]fn quick_commands_are_narrow(){
         assert!(matches!(offline_quick("Set volume to 30%"),Some(QuickAction::Volume(30))));
         assert!(offline_quick("set volume to 101 percent").is_none());
