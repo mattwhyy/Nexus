@@ -1,9 +1,11 @@
-param([switch]$Locked, [string]$BundlePath, [switch]$FastLinker)
+param([switch]$Locked, [string]$BundlePath, [switch]$FastLinker, [switch]$Timings)
 
 $ErrorActionPreference = 'Stop'
 # One Cargo graph: the existing GPUI workspace owns the lockfile and links
 # PixelPerch as a Rust library. The first merged build must resolve the new
 # dependency graph; use -Locked once the updated Cargo.lock is committed.
+$totalClock = [Diagnostics.Stopwatch]::StartNew()
+$cargoClock = [Diagnostics.Stopwatch]::new()
 $previousLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
 if ($FastLinker) {
     $lld = Get-Command lld-link.exe -ErrorAction SilentlyContinue
@@ -14,10 +16,12 @@ Push-Location (Join-Path $PSScriptRoot 'rustyfiles')
 try {
     $cargoArgs = @('build', '--profile', 'fast', '-p', 'rf-app', '--features', 'nexus', '--bin', 'nexus', '--target-dir', 'target')
     if ($Locked) { $cargoArgs += '--locked' }
-    if ($env:GITHUB_ACTIONS -eq 'true') { $cargoArgs += '--timings' }
+    if ($Timings -or $env:GITHUB_ACTIONS -eq 'true') { $cargoArgs += '--timings' }
+    $cargoClock.Start()
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw 'Unified Nexus build failed.' }
 } finally {
+    $cargoClock.Stop()
     Pop-Location
     if ($FastLinker) {
         $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $previousLinker
@@ -100,4 +104,5 @@ $revision = & git -C $PSScriptRoot rev-parse HEAD
 if ($LASTEXITCODE -eq 0 -and $revision -match '^[0-9a-f]{40}$') {
     Set-Content -LiteralPath (Join-Path $bundle 'build-revision.txt') -Value $revision -Encoding Ascii
 }
+Write-Host ('Nexus timings: Cargo {0:N1}s; packaging {1:N1}s; total {2:N1}s.' -f $cargoClock.Elapsed.TotalSeconds, ($totalClock.Elapsed.TotalSeconds - $cargoClock.Elapsed.TotalSeconds), $totalClock.Elapsed.TotalSeconds)
 Write-Output $bundle
