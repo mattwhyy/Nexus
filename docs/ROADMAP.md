@@ -11,6 +11,10 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Cloudtap: verify the event-driven companion listener works with Nexus and shuts down without polling.
 - [ ] Compile on Windows and smoke-test before marking complete. Batch iOS changes for an explicitly authorized build.
 
+- [ ] Verify the registered Cloudtap fast-launch path and compare app lookup timings (local debugger log); fallback remains unchanged.
+- [ ] Cloudtap: compare stream preparation time before/after overlapping HLS init and media downloads, including MP3/progressive sources and slow connections; check for regressions in underruns.
+- [ ] Cloudtap: verify local selection wins over pending remote restore; disconnect during session upload, reconnect, and confirm the latest local session is retried rather than lost.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
 - [ ] Extend voice to useful folders, Cloudtap likes, spoken arithmetic and explicitly requested AI questions; retain opt-in listening and typed/offline routes.
