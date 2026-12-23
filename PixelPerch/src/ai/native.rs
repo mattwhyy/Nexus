@@ -9,6 +9,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState,VIRTUAL_KEY,VK_SHIFT};
 use super::bridge::{self,Kind,Notice,Operation};
 use super::actions::LocalAction;
+use super::voice::{self,Mode as VoiceMode,Notice as VoiceNotice};
 use crate::config::Rgba;
 use crate::events::AppEvent;
 use crate::layout::RectF;
@@ -36,8 +37,10 @@ const USAGE_DETAILS:usize=19;
 const PEN:usize=20;
 const HIGHLIGHT:usize=21;
 const UNDO_MARK:usize=22;
+const VOICE_WAKE:usize=23;
+const VOICE_ONCE:usize=24;
 
-struct Active{id:u64,cancel:Arc<AtomicBool>}
+struct Active{id:u64,cancel:Arc<AtomicBool>,local:bool}
 struct Approval{action:LocalAction,reply:mpsc::Sender<bool>}
 struct Attachment{png:Vec<u8>,pixels:Vec<u8>,bitmap:Option<ID2D1Bitmap1>,width:u32,height:u32,strokes:Vec<Mark>}
 struct Mark{points:Vec<(f32,f32)>,highlight:bool}
@@ -70,6 +73,9 @@ pub(super) struct NativeAssistant{
     pen:Option<bool>,
     marking:bool,
     last_usage:String,
+    voice:Option<voice::Session>,
+    voice_status:String,
+    voice_ready:bool,
 }
 
 impl Drop for NativeAssistant{
@@ -90,21 +96,25 @@ fn button(p:&mut Painter,r:RectF,label:&str,id:usize,primary:bool,enabled:bool,h
 impl NativeAssistant{
     pub fn on_open(&mut self,ctx:&mut Ctx){
         if !self.checked&&self.active.is_none(){self.refresh(ctx)}
+        if self.voice_status.is_empty(){self.voice_status="Voice off · mic to speak · top mic for hands-free".into();}
     }
     pub fn on_close(&mut self){
         self.input.keys.release();
         self.marking=false;
+        if self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once){self.stop_voice();}
         // Leaving the tab never approves a pending write/read.
         if let Some(p)=self.approval.take(){let _=p.reply.send(false);}
     }
     fn begin(&mut self,op:Operation,ctx:&Ctx){
         if self.active.is_some(){return}
+        let local=matches!(&op,Operation::Local{..}|Operation::LaunchApp{..}|Operation::Quick{..});
         let (id,cancel,kind)=bridge::start(op,ctx.tx.clone(),true);
-        self.active=Some(Active{id,cancel});
+        self.active=Some(Active{id,cancel,local});
         self.status=match kind{
             Kind::Session=>"Checking connection…",Kind::SignIn=>"Complete sign-in in your browser…",
             Kind::Models=>"Loading your models…",Kind::Disconnect=>"Disconnecting…",Kind::Turn=>"Thinking…",
         }.into();
+        if local{self.status="Working locally…".into();}
     }
     fn refresh(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
@@ -126,25 +136,47 @@ impl NativeAssistant{
             self.status=value["error"]["message"].as_str().unwrap_or("Connect a Groq Free-plan API key.").to_string();
         }
     }
+    /// Typed and recognised commands share the exact same local-only route.
+    fn local_operation(text:&str)->Option<Operation>{
+        if let Some(action)=super::actions::offline_timer(text){return Some(Operation::Local{action})}
+        if let Some(action)=super::actions::offline_quick(text){return Some(Operation::Quick{action})}
+        super::actions::offline_app(text).map(|name|Operation::LaunchApp{name:name.to_string()})
+    }
+    fn submit_local(&mut self,text:&str,op:Operation,ctx:&Ctx){
+        self.last_prompt=text.to_string();self.replayable=false;self.last_answer.clear();
+        // Keep local command receipts visible without adding them to provider history.
+        self.transcript.push(format!("You\n{text}"));
+        self.partial.clear();self.scroll=0.0;
+        self.begin(op,ctx);
+    }
+    fn stop_voice(&mut self){
+        self.voice=None;
+        self.voice_ready=false;
+        self.voice_status="Voice off".into();
+    }
+    pub fn on_visibility(&mut self,visible:bool){
+        if !visible&&self.voice.is_some(){self.stop_voice();}
+    }
+    pub fn voice_active(&self)->bool{self.voice.is_some()&&self.voice_ready}
+    fn toggle_voice(&mut self,mode:VoiceMode,ctx:&Ctx){
+        if self.voice.is_some(){
+            self.stop_voice();
+            return
+        }
+        self.voice_ready=false;
+        self.voice_status="Starting Windows microphone…".into();
+        match voice::start(mode,ctx.tx.clone()){
+            Ok(s)=>self.voice=Some(s),
+            Err(e)=>self.voice_status=e,
+        }
+    }
     fn send(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
         let text=self.input.text().trim().to_owned();
         if text.is_empty(){return}
-        if self.attachment.is_none() && let Some(action)=super::actions::offline_timer(&text) {
-            self.last_prompt=text.clone();self.replayable=false;self.last_answer.clear();
-            self.transcript.push(format!("You\n{text}"));
-            self.history.push(json!({"role":"user","content":text}));
-            self.input.set("");self.partial.clear();self.scroll=0.0;
-            self.begin(Operation::Local{action},ctx);
-            return
-        }
-        if self.attachment.is_none() && let Some(name)=super::actions::offline_app(&text) {
-            let name=name.to_owned();
-            self.last_prompt=text.clone();self.replayable=false;self.last_answer.clear();
-            self.transcript.push(format!("You\n{text}"));
-            self.history.push(json!({"role":"user","content":text}));
-            self.input.set("");self.partial.clear();self.scroll=0.0;
-            self.begin(Operation::LaunchApp{name},ctx);
+        if self.attachment.is_none() && let Some(op)=Self::local_operation(&text){
+            self.input.set("");
+            self.submit_local(&text,op,ctx);
             return
         }
         if !self.sharing{return}
@@ -168,6 +200,30 @@ impl NativeAssistant{
     }
     pub fn on_event(&mut self,e:&AppEvent,ctx:&mut Ctx)->bool{
         match e{
+            AppEvent::AssistantVoice{id,notice}=>{
+                if !self.voice.as_ref().is_some_and(|s|s.id==*id){return false}
+                match notice{
+                    VoiceNotice::Ready=>{
+                        self.voice_ready=true;
+                        self.voice_status=if self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Wake){"Listening · say Hey Nexus, then a command"}else{"Listening · say a command"}.into();
+                    }
+                    VoiceNotice::Command(text)=>{
+                        let once=self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once);
+                        if once{self.stop_voice();}
+                        if self.active.is_some(){self.voice_status="Assistant busy; repeat your command when ready.".into();}
+                        else if let Some(op)=Self::local_operation(text){
+                            // Never send a recognised phrase or a pending image to Groq.
+                            self.submit_local(text,op,ctx);
+                            if !once{self.voice_status="Listening · say Hey Nexus, then a command".into();}
+                        }
+                    }
+                    VoiceNotice::Ended(message)=>{
+                        self.stop_voice();
+                        self.voice_status=message.clone();
+                    }
+                }
+                true
+            }
             AppEvent::AssistantImage(image)=>{
                 match crate::render::image::upload_pbgra(ctx.dev,image.width,image.height,&image.pixels) {
                     Ok(bitmap)=>{
@@ -180,6 +236,7 @@ impl NativeAssistant{
             }
             AppEvent::AssistantNotice{id,notice}=>{
                 if !self.active.as_ref().is_some_and(|a|a.id==*id){return false}
+                let was_local=self.active.as_ref().is_some_and(|a|a.local);
                 match notice{
                     Notice::Delta(s)=>{if self.partial.len()<128_000{self.partial.push_str(s)}}
                     Notice::Approve{action,reply}=>{
@@ -216,7 +273,7 @@ impl NativeAssistant{
                                 if !text.is_empty(){
                                     self.last_answer=text.to_string();
                                     self.replayable &= value["toolCalls"].as_u64()==Some(0);
-                                    self.history.push(json!({"role":"assistant","content":text}));
+                                    if !was_local{self.history.push(json!({"role":"assistant","content":text}));}
                                     // Local operations already have a verified receipt. Avoid
                                     // presenting the same outcome as a second chat bubble.
                                     let local_receipt=value["local"]==true && self.transcript.last().is_some_and(|s|s.starts_with("Nexus action\n")||s.starts_with("Action failed\n"));
@@ -231,7 +288,7 @@ impl NativeAssistant{
                                     if value["toolCalls"].as_u64()==Some(0) && self.last_prompt.to_ascii_lowercase().contains("reminder"){
                                         self.transcript.push("Nexus · No local actions executed.".into());
                                     }
-                                }else{self.history.pop();self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
+                                }else{if !was_local{self.history.pop();}self.transcript.push("Assistant\nNo final text. Check the actual Nexus action results above.".into());}
                                 self.partial.clear();
                                 {
                                     // Do not retain or resend a previously submitted image.
@@ -253,7 +310,7 @@ impl NativeAssistant{
                         if *kind==Kind::Turn{
                             self.replayable=false;
                             // Do not feed a failed action request back into another turn.
-                            self.history.pop();
+                            if !was_local{self.history.pop();}
                             if !self.partial.is_empty(){self.transcript.push(format!("Assistant (partial)\n{}",self.partial))}
                             self.partial.clear();
                             self.transcript.push(format!("Request stopped\n{message}"));
@@ -284,6 +341,8 @@ impl NativeAssistant{
                 }
             }
             USAGE_DETAILS=>self.usage_details=!self.usage_details,
+            VOICE_WAKE=>self.toggle_voice(VoiceMode::Wake,ctx),
+            VOICE_ONCE=>self.toggle_voice(VoiceMode::Once,ctx),
             PEN if idle=>self.pen=if self.pen==Some(false){None}else{Some(false)},
             HIGHLIGHT if idle=>self.pen=if self.pen==Some(true){None}else{Some(true)},
             UNDO_MARK if idle=>{if let Some(a)=self.attachment.as_mut(){a.strokes.pop();}}
@@ -379,7 +438,7 @@ impl NativeAssistant{
         // Native scrollbar uses absolute top offset, while chat scroll follows
         // the bottom by default.
         crate::ui::scroll::report(inner,offset,total,false);
-        self.desired_height=(((total+170.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0})/24.0).ceil()*24.0).max(250.0);
+        self.desired_height=(((total+170.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0}+if self.voice_status.is_empty(){0.0}else{22.0})/24.0).ceil()*24.0).max(250.0);
         p.push_clip(inner);
         let mut y=inner.y-offset;
         for (user,action,role,blocks,w,h) in measured{
@@ -441,6 +500,7 @@ impl NativeAssistant{
         icon(p,'\u{E8AC}',DISCONNECT,false,idle&&connected,hits);
         icon(p,'\u{E9D9}',USAGE_DETAILS,self.usage_details,true,hits);
         icon(p,'\u{E710}',NEW,false,idle,hits);
+        icon(p,'\u{E720}',VOICE_WAKE,self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Wake),true,hits);
         if !connected{icon(p,'\u{E72C}',REFRESH,false,idle,hits);}
         let mut x=head.x+34.0;
         p.text("AI Assistant",RectF{x,y:head.y+2.0,w:if connected{(right-x-4.0).max(1.0)}else{(right-x-4.0).clamp(1.0,160.0)},h:27.0},&TextStyle{size:12.0,weight:600,color:t.text,..Default::default()});
@@ -452,6 +512,11 @@ impl NativeAssistant{
         let status=RectF{x:area.x+2.0,y:area.y+35.0,w:area.w-4.0,h:17.0};
         if !self.status.is_empty(){p.text(&self.status,status,&style(t.subtext,11.0));}
         let mut top=if self.status.is_empty(){head.y+head.h+8.0}else{status.y+status.h+6.0};
+        if !self.voice_status.is_empty(){
+            let r=RectF{x:area.x+2.0,y:top,w:area.w-4.0,h:18.0};
+            p.text(&self.voice_status,r,&style(if self.voice_ready{t.accent}else{t.subtext},11.0));
+            top+=22.0;
+        }
         if self.usage_details{
             let r=RectF{x:area.x,y:top,w:area.w,h:20.0};
             p.round_rect(r,6.0,faint(t.text,0x0F));
@@ -516,13 +581,15 @@ impl NativeAssistant{
         }
         let send=RectF{x:footer.x+footer.w-36.0,w:36.0,..footer};
         let capture=RectF{x:send.x-40.0,w:36.0,..footer};
-        let input=RectF{w:(capture.x-footer.x-5.0).max(1.0),..footer};
+        let mic=RectF{x:capture.x-40.0,w:36.0,..footer};
+        let input=RectF{w:(mic.x-footer.x-5.0).max(1.0),..footer};
         // Match Calendar and To-do's borderless entry fields.
         p.round_rect(input,input.h/2.0,faint(t.text,if self.input.keys.active(){0x2A}else{0x17}));
         self.input.draw(p,input.inset(11.0),if connected{"Message Nexus…"}else{"Type a local command…"},12.5);
         if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
         icon_button(p,capture,'\u{E722}',CAPTURE,false,idle,hits);
-        let local=self.attachment.is_none()&&(super::actions::offline_timer(self.input.text()).is_some()||super::actions::offline_app(self.input.text()).is_some());
+        icon_button(p,mic,'\u{E720}',VOICE_ONCE,self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once),idle||self.voice.is_some(),hits);
+        let local=self.attachment.is_none()&&Self::local_operation(self.input.text()).is_some();
         icon_button(p,send,if idle{'\u{E724}'}else{'\u{E71A}'},if idle{SEND}else{STOP},true,!idle||local||(connected&&self.selected.is_some()),hits);
     }
 }
