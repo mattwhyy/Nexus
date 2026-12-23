@@ -36,6 +36,10 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Nexus screen lyrics: measure redraw CPU with cached word layout, move the taskbar/work area while lyrics play, and verify full-line fallback for right-to-left text.
 - [ ] Run the optional locked Windows `tools/Benchmark-Build.ps1` on a machine with LLVM and MSVC. It records isolated cold, no-op and warm-dependency rebuild timings for both linkers without touching the usual target cache. Requires sufficient disk space for two complete Cargo target directories. No benchmark was run on the device yet.
 
+- [ ] Notifications: confirm Windows snapshots remain stable when enumeration order changes; test notification identity changes, center-only unread badges, single dismiss/clear all confirmations, permission revocation and reacquisition. Investigate actual toast delivery and identity registration on Windows; no device result yet.
+- [ ] Cloudtap iOS: verify zero-length or missing cache files are rejected and missing synced local overrides resolve normally. Offline AAC eligibility restrictions remain unchanged (no preview, blocked, expired authorization or protected-media fallback).
+- [ ] Cloudtap desktop: verify bounded initialization/media segment retries on network interruptions, 403/404, 429 with short/long/absent Retry-After, and dropped preloads. Measure underruns and transitions on slow connections. Existing retry-policy tests are present but desktop execution remains pending.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
 - [ ] Extend voice to spoken arithmetic and explicitly requested AI questions; known folders and confirmed Cloudtap likes are staged. Retain opt-in listening and typed/offline routes.
