@@ -97,7 +97,7 @@ fn button(p:&mut Painter,r:RectF,label:&str,id:usize,primary:bool,enabled:bool,h
 impl NativeAssistant{
     pub fn on_open(&mut self,ctx:&mut Ctx){
         if !self.checked&&self.active.is_none(){self.refresh(ctx)}
-        if self.voice_status.is_empty(){self.voice_status="Voice off · tap the mic to speak".into();}
+        if self.voice_status.is_empty(){self.voice_status="Voice off · mic for commands".into();}
     }
     pub fn on_close(&mut self){
         self.input.keys.release();
@@ -530,7 +530,7 @@ impl NativeAssistant{
         if !self.voice_status.is_empty(){
             let toggle=RectF{x:area.x+area.w-92.0,y:top,w:92.0,h:20.0};
             let dictate=self.voice.is_none()&&area.w>=300.0;
-            let r=RectF{x:area.x+2.0,y:top,w:(area.w-if dictate{178.0}else{102.0}).max(1.0),h:20.0};
+            let r=RectF{x:area.x+2.0,y:top,w:(area.w-(if dictate{178.0}else{102.0})).max(1.0),h:20.0};
             p.text(&self.voice_status,r,&style(if self.voice_ready{t.accent}else{t.subtext},11.0));
             if dictate{
                 button(p,RectF{x:toggle.x-76.0,w:72.0,..toggle},"Dictate",VOICE_DICTATE,false,idle&&self.input.text().trim().is_empty()&&self.attachment.is_none(),hits);
