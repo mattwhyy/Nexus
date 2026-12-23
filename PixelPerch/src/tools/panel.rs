@@ -50,6 +50,7 @@ pub enum ToolAction {
     Screen,
     AssistantArea,
     TextArea,
+    EditArea,
     WindowsCapture,
     OpenShot(usize),
     /// The folder the screenshots are in.
@@ -214,10 +215,11 @@ impl ToolsPanel {
         }
         let mut bottom = y + BUTTON_H;
         if cfg!(feature = "nexus") && inner.y + inner.h - bottom >= BUTTON_H + GAP + 24.0 {
-            let w = (inner.w - GAP) / 2.0;
+            let w = (inner.w - 2.0 * GAP) / 3.0;
             let y = bottom + GAP;
             button(p, RectF { x: inner.x, y, w, h: BUTTON_H }, None, "Copy text", ToolAction::TextArea, hits);
-            button(p, RectF { x: inner.x + w + GAP, y, w, h: BUTTON_H }, None, "Windows tool", ToolAction::WindowsCapture, hits);
+            button(p, RectF { x: inner.x + w + GAP, y, w, h: BUTTON_H }, None, "Edit area", ToolAction::EditArea, hits);
+            button(p, RectF { x: inner.x + 2.0*(w + GAP), y, w, h: BUTTON_H }, None, "Windows tool", ToolAction::WindowsCapture, hits);
             bottom = y + BUTTON_H;
         }
         let row = RectF { y: bottom + 10.0, h: (inner.y + inner.h - bottom - 10.0).max(0.0), ..inner };
@@ -372,6 +374,7 @@ impl Panel for ToolsPanel {
             ToolAction::Screen => ctx.tx.send(AppEvent::Screenshot { whole: true }),
             ToolAction::AssistantArea => ctx.tx.send(AppEvent::AssistantScreenshot),
             ToolAction::TextArea => ctx.tx.send(AppEvent::CaptureText),
+            ToolAction::EditArea => ctx.tx.send(AppEvent::CaptureEdit),
             ToolAction::WindowsCapture => {
                 ctx.tx.send(AppEvent::CloseIsland);
                 system::open("ms-screenclip:");

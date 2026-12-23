@@ -744,7 +744,7 @@ impl App {
             if whole {
                 capture::save(shot, self.tx.clone());
             } else {
-                self.picker = Some(Picker::open(shot, self.hwnd(), &self.dev, &self.text, self.cfg.current.active_theme())?);
+                self.picker = Some(Picker::open(shot, self.hwnd(), &self.dev, &self.text, self.cfg.current.active_theme(), purpose == capture::Purpose::Edit)?);
             }
             Ok(())
         });
@@ -1695,6 +1695,12 @@ impl App {
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
+            }
+            AppEvent::CaptureEdit => {
+                self.collapse();
+                self.shot_whole = false;
+                self.shot_purpose = capture::Purpose::Edit;
+                unsafe { SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None); }
             }
             AppEvent::CaptureText => {
                 self.collapse();

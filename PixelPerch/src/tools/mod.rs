@@ -1,6 +1,7 @@
 //! The Tools tab: screenshots, and files into other formats.
 
 pub mod capture;
+mod markup;
 pub mod ocr;
 pub mod choose;
 pub mod convert;

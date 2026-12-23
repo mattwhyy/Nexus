@@ -34,6 +34,7 @@ pub enum Purpose {
     Screenshot,
     Assistant,
     Text,
+    Edit,
 }
 
 fn frame_bytes(w: i32, h: i32) -> Option<usize> {

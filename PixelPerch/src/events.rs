@@ -116,6 +116,7 @@ pub enum AppEvent {
     AssistantScreenshot,
     /// Explicit local screenshot OCR; no image file is written.
     CaptureText,
+    CaptureEdit,
     CaptureTextResult { sequence: u32, result: Result<String, String> },
     AssistantOpen,
     AssistantImage(crate::ai::bridge::Image),
