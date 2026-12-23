@@ -97,7 +97,7 @@ fn button(p:&mut Painter,r:RectF,label:&str,id:usize,primary:bool,enabled:bool,h
 impl NativeAssistant{
     pub fn on_open(&mut self,ctx:&mut Ctx){
         if !self.checked&&self.active.is_none(){self.refresh(ctx)}
-        if self.voice_status.is_empty(){self.voice_status="Voice off · mic for commands".into();}
+        if self.voice_status.is_empty(){self.voice_status="Voice off · tap the microphone to enable".into();}
     }
     pub fn on_close(&mut self){
         self.input.keys.release();
@@ -268,7 +268,8 @@ impl NativeAssistant{
                             else{"Completed in Nexus.".to_string()}
                         }else{result["error"].as_str().unwrap_or("Local action failed.").to_string()};
                         let role=if result["ok"]==true{"Nexus action"}else{"Action failed"};
-                        self.transcript.push(format!("{role}\n{description}\n{actual}"));self.status.clear();self.scroll=0.0;
+                        let detail=if was_local&&result["ok"]==true {description.clone()}else if description==&actual{actual}else{format!("{description}\n{actual}")};
+                        self.transcript.push(format!("{role}\n{detail}"));self.status.clear();self.scroll=0.0;
                     }
                     Notice::Done{kind,value}=>{
                         self.active=None;self.approval=None;
@@ -292,12 +293,7 @@ impl NativeAssistant{
                                     // Local operations already have a verified receipt. Avoid
                                     // presenting the same outcome as a second chat bubble.
                                     let local_receipt=value["local"]==true && self.transcript.last().is_some_and(|s|s.starts_with("Nexus action\n")||s.starts_with("Action failed\n"));
-                                    if local_receipt{
-                                        if let Some(receipt)=self.transcript.last_mut(){
-                                            let lower=receipt.to_ascii_lowercase();
-                                            if !lower.contains("no ai request")&&!lower.contains("0 ai request"){receipt.push_str(" · 0 AI requests");}
-                                        }
-                                    }else{
+                                    if !local_receipt{
                                         self.transcript.push(format!("Assistant\n{text}"));
                                     }
                                     if value["toolCalls"].as_u64()==Some(0) && self.last_prompt.to_ascii_lowercase().contains("reminder"){
@@ -357,7 +353,7 @@ impl NativeAssistant{
             }
             USAGE_DETAILS=>self.usage_details=!self.usage_details,
             VOICE_WAKE=>self.toggle_voice(VoiceMode::Wake,ctx),
-            VOICE_ONCE=>self.toggle_voice(VoiceMode::Once,ctx),
+            VOICE_ONCE=>self.toggle_voice(VoiceMode::Wake,ctx),
             VOICE_DICTATE if idle&&self.voice.is_none()&&self.input.text().trim().is_empty()&&self.attachment.is_none()=>self.toggle_voice(VoiceMode::Dictate,ctx),
             PEN if idle=>self.pen=if self.pen==Some(false){None}else{Some(false)},
             HIGHLIGHT if idle=>self.pen=if self.pen==Some(true){None}else{Some(true)},
@@ -390,7 +386,7 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
-    pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking{Some(33)}else if self.input.keys.active(){Some(250)}else{None}}
+    pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking{Some(16)}else if self.input.keys.active(){Some(250)}else{None}}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
     pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
         if self.active.is_some()||!self.annotation.contains(x,y){return false}
@@ -420,7 +416,7 @@ impl NativeAssistant{
             items.push(("Review action".into(),format!("{}\n\nConfirm before Nexus executes this action.",a.action.description())));
         }else if self.transcript.is_empty()&&self.partial.is_empty(){
             let welcome=if self.sharing{
-                "Ask me anything. I can also create calendar reminders, notes and timers.\n\nTry **Open Cloudtap** or **Set a 25-minute timer** — no AI requests.\n\nYour conversation stays here until you start a new chat."
+                "Ask me anything. I can also create calendar reminders, notes and timers.\n\nTry **Open Cloudtap** or **Set a 25-minute timer** .\n\nYour conversation stays here until you start a new chat."
             }else{
                 "Connect a **free Groq key** to start chatting. Use Connect key, then Refresh. Local app and timer commands work without an AI account."
             };
@@ -528,14 +524,8 @@ impl NativeAssistant{
         if !self.status.is_empty(){p.text(&self.status,status,&style(t.subtext,11.0));}
         let mut top=if self.status.is_empty(){head.y+head.h+8.0}else{status.y+status.h+6.0};
         if !self.voice_status.is_empty(){
-            let toggle=RectF{x:area.x+area.w-92.0,y:top,w:92.0,h:20.0};
-            let dictate=self.voice.is_none()&&area.w>=300.0;
-            let r=RectF{x:area.x+2.0,y:top,w:(area.w-(if dictate{178.0}else{102.0})).max(1.0),h:20.0};
+            let r=RectF{x:area.x+2.0,y:top,w:area.w-4.0,h:20.0};
             p.text(&self.voice_status,r,&style(if self.voice_ready{t.accent}else{t.subtext},11.0));
-            if dictate{
-                button(p,RectF{x:toggle.x-76.0,w:72.0,..toggle},"Dictate",VOICE_DICTATE,false,idle&&self.input.text().trim().is_empty()&&self.attachment.is_none(),hits);
-            }
-            button(p,toggle,if self.voice.is_some(){"Turn off"}else{"Hands-free"},VOICE_WAKE,self.voice.is_some(),true,hits);
             top+=24.0;
         }
         if self.usage_details{
@@ -609,8 +599,10 @@ impl NativeAssistant{
         self.input.draw(p,input.inset(11.0),if connected{"Message Nexus…"}else{"Type a local command…"},12.5);
         if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
         icon_button(p,capture,'\u{E722}',CAPTURE,false,idle,hits);
-        let once=self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once);
-        icon_button(p,mic,'\u{E720}',VOICE_ONCE,once,once||(idle&&self.voice.is_none()),hits);
+        let listening=self.voice.is_some();
+        p.round_rect(mic,18.0,faint(if listening{t.accent}else{t.text},if listening{0x60}else{0x13}));
+        p.icon(if listening{'\u{E720}'}else{'\u{EC54}'},mic,15.0,if listening{t.accent}else{t.subtext});
+        hits.push(HitRegion{rect:mic,action:Action::Ai(VOICE_ONCE),drag:false});
         let local=self.attachment.is_none()&&Self::local_operation(self.input.text()).is_some();
         icon_button(p,send,if idle{'\u{E724}'}else{'\u{E71A}'},if idle{SEND}else{STOP},true,!idle||local||(connected&&self.selected.is_some()),hits);
     }
