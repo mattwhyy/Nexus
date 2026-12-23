@@ -32,6 +32,10 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Test Nexus on-screen lyrics: default off, saved opt-in, music-tab toggle, voice and typed enable/disable, click-through and no focus stealing, resize/DPI/multi-monitor behavior, seek/track changes, pause, instrumental gaps, no lyrics, fullscreen and reduced motion. Verify the inline panel and overlay share a lookup. The first implementation estimates individual word timing from LRCLIB line timestamps; compare with Cloudtap's timed-word lyrics and consider sharing corrections through the companion later.
 - [ ] Verify cold Win+E restores the saved Nexus Explorer workspace and active tab with Continue selected, without leaving Explorer running in the background. Explicit folder launches and New Tab/Pages startup preferences must remain unchanged.
 
+- [ ] Cloudtap desktop/iOS: test same-millisecond session revisions, offline upload retry, remote restore interrupted by local selection/seek, and exit during pending restore. Verify a rejected old state does not create a repeated upload loop. A failed restore must preserve the previous playable session.
+- [ ] Nexus screen lyrics: measure redraw CPU with cached word layout, move the taskbar/work area while lyrics play, and verify full-line fallback for right-to-left text.
+- [ ] Run the optional locked Windows `tools/Benchmark-Build.ps1` on a machine with LLVM and MSVC. It records isolated cold, no-op and warm-dependency rebuild timings for both linkers without touching the usual target cache. Requires sufficient disk space for two complete Cargo target directories. No benchmark was run on the device yet.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
 - [ ] Extend voice to spoken arithmetic and explicitly requested AI questions; known folders and confirmed Cloudtap likes are staged. Retain opt-in listening and typed/offline routes.
@@ -40,7 +44,7 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Improve remaining file/settings search ranking and typo tolerance; island search recency tie-breaking is staged.
 - [ ] Verify staged cold Win+E restoration, existing session persistence, split panes and tab marks; no duplicate restoration subsystem.
 - [ ] Audit notification delivery, shortcuts, Windows fallback, visual consistency and visible legacy labels.
-- [ ] Build speed: identify costly crates/linking from Cargo reports, compare LLVM lld-link with MSVC on equivalent warm/cold builds, improve cache reuse, audit unused inherited features and dependencies. Keep the unified executable.
+- [ ] Build speed: identify costly crates/linking from Cargo reports, compare LLVM lld-link with MSVC using the staged isolated benchmark (cold, no-op and warm-dependency rebuild), improve cache reuse, audit unused inherited features and dependencies. Keep the unified executable.
 
 ## Next: Cloudtap
 - [ ] Measure and improve time-to-first-audio, preload and gapless behavior.
