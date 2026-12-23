@@ -77,6 +77,12 @@ pub(super) struct NativeAssistant{
     voice:Option<voice::Session>,
     voice_status:String,
     voice_ready:bool,
+    voice_armed:bool,
+    voice_turn:bool,
+    voice_speaking:bool,
+    voice_resume:bool,
+    voice_result_until:u64,
+    voice_replies_off:bool,
 }
 
 impl Drop for NativeAssistant{
@@ -153,23 +159,24 @@ impl NativeAssistant{
     fn stop_voice(&mut self){
         self.voice=None;
         self.voice_ready=false;
+        self.voice_armed=false;self.voice_turn=false;self.voice_speaking=false;self.voice_resume=false;
         self.voice_status="Voice off".into();
     }
     pub fn on_visibility(&mut self,visible:bool){
         if !visible&&self.voice.is_some(){self.stop_voice();}
     }
     pub fn voice_active(&self)->bool{self.voice.is_some()&&self.voice_ready}
+    fn start_voice(&mut self,mode:VoiceMode,ctx:&Ctx){
+        self.voice_ready=false;
+        self.voice_status="Starting Windows microphone…".into();
+        match voice::start(mode,ctx.tx.clone()){Ok(s)=>self.voice=Some(s),Err(e)=>self.voice_status=e}
+    }
     fn toggle_voice(&mut self,mode:VoiceMode,ctx:&Ctx){
         if self.voice.is_some(){
             self.stop_voice();
             return
         }
-        self.voice_ready=false;
-        self.voice_status="Starting Windows microphone…".into();
-        match voice::start(mode,ctx.tx.clone()){
-            Ok(s)=>self.voice=Some(s),
-            Err(e)=>self.voice_status=e,
-        }
+        self.start_voice(mode,ctx);
     }
     fn send(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
@@ -212,19 +219,50 @@ impl NativeAssistant{
                             _=>"Listening · say a command",
                         }.into();
                     }
+                    VoiceNotice::Wake=>{
+                        self.voice_armed=true;
+                        self.voice_status="Listening for your command…".into();
+                    }
+                    VoiceNotice::WakeExpired=>{
+                        self.voice_armed=false;
+                        if !self.voice_speaking{self.voice_status="Say Hey Nexus · then a command".into();}
+                    }
+                    VoiceNotice::Spoken=>{
+                        self.voice_speaking=false;
+                        self.voice_status="Say Hey Nexus · then a command".into();
+                    }
                     VoiceNotice::Command(text)=>{
+                        self.voice_armed=false;
+                        if text=="dictate a question"&&self.active.is_none(){
+                            if self.attachment.is_some()||!self.input.text().trim().is_empty(){
+                                self.voice_status="Clear the message and attachment before dictating.".into();
+                                return true
+                            }
+                            self.voice=None;
+                            self.voice_resume=true;
+                            self.start_voice(VoiceMode::Dictate,ctx);
+                            return true
+                        }
+                        if text=="turn off voice replies"||text=="turn on voice replies"{
+                            self.voice_replies_off=text=="turn off voice replies";
+                            self.voice_status=if self.voice_replies_off{"Voice replies off"}else{"Voice replies on"}.into();
+                            return true
+                        }
                         let once=self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once);
                         if once{self.stop_voice();}
                         if self.active.is_some(){self.voice_status="Assistant busy; repeat your command when ready.".into();}
                         else if let Some(op)=Self::local_operation(text){
                             // Never send a recognised phrase or a pending image to Groq.
                             self.submit_local(text,op,ctx);
-                            if !once{self.voice_status="Listening · say Hey Nexus, then a command".into();}
+                            self.voice_turn=true;
+                            self.voice_status="Command recognised · working…".into();
                         }
                     }
                     VoiceNotice::Draft(text)=>{
                         if !self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Dictate){return false}
+                        let resume=self.voice_resume;
                         self.stop_voice();
+                        if resume{self.start_voice(VoiceMode::Wake,ctx);}
                         if self.input.text().trim().is_empty(){
                             self.input.set(text);
                             self.status="Voice draft ready. Review it, then press Send.".into();
@@ -233,8 +271,9 @@ impl NativeAssistant{
                         }
                     }
                     VoiceNotice::Ended(message)=>{
+                        let resume=self.voice_resume;
                         self.stop_voice();
-                        self.voice_status=message.clone();
+                        if resume{self.start_voice(VoiceMode::Wake,ctx);}else{self.voice_status=message.clone();}
                     }
                 }
                 true
@@ -268,7 +307,7 @@ impl NativeAssistant{
                             else{"Completed in Nexus.".to_string()}
                         }else{result["error"].as_str().unwrap_or("Local action failed.").to_string()};
                         let role=if result["ok"]==true{"Nexus action"}else{"Action failed"};
-                        let detail=if was_local&&result["ok"]==true {description.clone()}else if description==&actual{actual}else{format!("{description}\n{actual}")};
+                        let detail=if was_local&&result["ok"]==true&&result["result"]["app"].is_null(){description.clone()}else if description==&actual{actual}else{format!("{description}\n{actual}")};
                         self.transcript.push(format!("{role}\n{detail}"));self.status.clear();self.scroll=0.0;
                     }
                     Notice::Done{kind,value}=>{
@@ -312,12 +351,19 @@ impl NativeAssistant{
                                     self.status.clear();
                                     if value["local"]!=true{self.last_usage=format!("{} tokens · {} requests · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));}
                                 }
+                                if self.voice_turn{
+                                    self.voice_turn=false;
+                                    self.voice_result_until=unsafe{GetTickCount64()}+1100;
+                                    self.voice_speaking=!self.voice_replies_off&&self.voice.as_ref().is_some_and(|s|voice::speak(s,text,ctx.tx.clone()));
+                                    self.voice_status=if self.voice_speaking{"Speaking…"}else{"Response ready · say Hey Nexus"}.into();
+                                }
                                 self.scroll=0.0;
                             }
                         }
                     }
                     Notice::Failed{kind,message}=>{
                         self.active=None;self.approval=None;
+                        self.voice_turn=false;
                         if *kind==Kind::Turn{
                             self.replayable=false;
                             // Do not feed a failed action request back into another turn.
@@ -353,7 +399,10 @@ impl NativeAssistant{
             }
             USAGE_DETAILS=>self.usage_details=!self.usage_details,
             VOICE_WAKE=>self.toggle_voice(VoiceMode::Wake,ctx),
-            VOICE_ONCE=>self.toggle_voice(VoiceMode::Wake,ctx),
+            VOICE_ONCE=>{
+                let dictate=self.voice.is_none()&&idle&&self.input.text().trim().is_empty()&&self.attachment.is_none()&&unsafe{GetKeyState(VK_SHIFT.0 as i32)}<0;
+                self.toggle_voice(if dictate{VoiceMode::Dictate}else{VoiceMode::Wake},ctx);
+            },
             VOICE_DICTATE if idle&&self.voice.is_none()&&self.input.text().trim().is_empty()&&self.attachment.is_none()=>self.toggle_voice(VoiceMode::Dictate,ctx),
             PEN if idle=>self.pen=if self.pen==Some(false){None}else{Some(false)},
             HIGHLIGHT if idle=>self.pen=if self.pen==Some(true){None}else{Some(true)},
@@ -386,7 +435,7 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
-    pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking{Some(16)}else if self.input.keys.active(){Some(250)}else{None}}
+    pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking||self.voice_armed||self.voice_speaking||unsafe{GetTickCount64()}<self.voice_result_until{Some(16)}else if self.input.keys.active(){Some(250)}else{None}}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
     pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
         if self.active.is_some()||!self.annotation.contains(x,y){return false}
@@ -502,7 +551,7 @@ impl NativeAssistant{
         self.annotation=RectF::default();
         if area.h<80.0||area.w<200.0{return}
         let head=RectF{h:32.0,..area};
-        if self.active.is_some(){orb(p,head.x+15.0,head.y+16.0,11.0,t.accent,true)}else{orb_static(p,head.x+15.0,head.y+16.0,11.0,t.accent)}
+        if self.active.is_some()||self.voice_armed||self.voice_speaking||unsafe{GetTickCount64()}<self.voice_result_until{orb(p,head.x+15.0,head.y+16.0,11.0,t.accent,true)}else{orb_static(p,head.x+15.0,head.y+16.0,11.0,t.accent)}
         // Small icon controls, separate from the provider/model selector.
         let mut right=head.x+head.w;
         let mut icon=|p:&mut Painter,glyph,id,on,enabled,hits:&mut Vec<HitRegion>|{
@@ -601,7 +650,8 @@ impl NativeAssistant{
         icon_button(p,capture,'\u{E722}',CAPTURE,false,idle,hits);
         let listening=self.voice.is_some();
         p.round_rect(mic,18.0,faint(if listening{t.accent}else{t.text},if listening{0x60}else{0x13}));
-        p.icon(if listening{'\u{E720}'}else{'\u{EC54}'},mic,15.0,if listening{t.accent}else{t.subtext});
+        p.icon('\u{E720}',mic,15.0,if listening{t.accent}else{t.subtext});
+        if !listening{p.stroke(&[Vector2{x:mic.x+11.0,y:mic.y+25.0},Vector2{x:mic.x+25.0,y:mic.y+11.0}],1.8,t.subtext);}
         hits.push(HitRegion{rect:mic,action:Action::Ai(VOICE_ONCE),drag:false});
         let local=self.attachment.is_none()&&Self::local_operation(self.input.text()).is_some();
         icon_button(p,send,if idle{'\u{E724}'}else{'\u{E71A}'},if idle{SEND}else{STOP},true,!idle||local||(connected&&self.selected.is_some()),hits);
