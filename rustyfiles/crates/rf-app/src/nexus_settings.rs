@@ -16,6 +16,8 @@ use super::{button, card, switch};
 thread_local! {
     static CACHE: RefCell<Option<(Instant, Result<native::Config, String>)>> = const { RefCell::new(None) };
     static ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static UPDATE_CHILD: RefCell<Option<std::process::Child>> = const { RefCell::new(None) };
+    static UPDATE_RESULT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn read() -> Result<native::Config, String> {
@@ -45,6 +47,96 @@ fn launch(args: &[&str], cx: &mut App) {
     report(result, cx);
 }
 
+// The transaction stays in the shared installer; Settings owns the visible
+// progress and diagnostics. Capture stdout/stderr even if the script cannot start.
+fn update_log_path() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(exe.with_file_name("data").join("update-console.log"))
+}
+fn update_tail() -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(update_log_path().ok()?).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(8192))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(8192).read_to_end(&mut bytes).ok()?;
+    let raw = String::from_utf8_lossy(&bytes);
+    let status = raw.lines().rev().map(str::trim).find(|line| {
+        ["Checking for Nexus", "Downloading published Nexus", "Prebuilt Nexus downloaded",
+         "Closing Nexus safely", "Building Nexus", "Nexus updated and restarted",
+         "Nexus is up to date", "Nexus already has the newest", "No newer compatible",
+         "No compatible published", "Nexus update stopped:"].iter().any(|prefix| line.starts_with(prefix))
+    });
+    status.map(|line| line.chars().take(240).collect())
+}
+fn update_running() -> bool {
+    UPDATE_CHILD.with(|c| c.borrow().is_some())
+}
+fn poll_update() -> bool {
+    UPDATE_CHILD.with(|c| {
+        let mut c = c.borrow_mut();
+        let Some(child) = c.as_mut() else { return false };
+        match child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                *c = None;
+                let message = if status.success() {
+                    update_tail().unwrap_or_else(|| "Update check completed. See update log for details.".into())
+                } else {
+                    format!("Update failed ({status}). {}", update_tail().unwrap_or_else(|| "Open the update log for details.".into()))
+                };
+                UPDATE_RESULT.with(|r| *r.borrow_mut() = Some(message));
+                false
+            }
+            Err(e) => {
+                *c = None;
+                UPDATE_RESULT.with(|r| *r.borrow_mut() = Some(format!("Could not monitor update: {e}")));
+                false
+            }
+        }
+    })
+}
+fn start_update(cx: &mut App) {
+    if update_running() { return; }
+    let result = (|| -> Result<std::process::Child, String> {
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let script = exe.with_file_name("Update.ps1");
+        if !script.is_file() { return Err("Update.ps1 is missing; rebuild Nexus first".into()); }
+        let root = std::env::var_os("SystemRoot").ok_or("Windows directory not found")?;
+        let ps = std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let log = update_log_path()?;
+        std::fs::create_dir_all(log.parent().ok_or("Update log directory missing")?).map_err(|e| e.to_string())?;
+        let file = std::fs::File::create(log).map_err(|e| e.to_string())?;
+        let err = file.try_clone().map_err(|e| e.to_string())?;
+        std::process::Command::new(ps)
+            .args(["-NoProfile", "-NonInteractive", "-File"]).arg(script)
+            .env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "Never")
+            .stdin(Stdio::null()).stdout(Stdio::from(file)).stderr(Stdio::from(err))
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .spawn().map_err(|e| e.to_string())
+    })();
+    match result {
+        Ok(child) => {
+            UPDATE_CHILD.with(|c| *c.borrow_mut() = Some(child));
+            UPDATE_RESULT.with(|r| *r.borrow_mut() = None);
+            report(Ok(()), cx);
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(750)).await;
+                    let running = cx.update(|cx| {
+                        let running = poll_update();
+                        cx.refresh_windows();
+                        running
+                    });
+                    if !running { break; }
+                }
+            }).detach();
+        }
+        Err(e) => report(Err(e), cx),
+    }
+}
 fn error_row(p: &Palette) -> Option<AnyElement> {
     ERROR.with(|e| e.borrow().clone()).map(|e| div().p_3().text_sm().text_color(p.text_secondary).child(format!("Settings: {e}")).into_any_element())
 }
@@ -153,24 +245,26 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
             button("nexus-performance-log",p,"Open log",|_,cx|{
                 report(native::open_performance_log(),cx);
             })));
-        out.push(card(p, L::Download, "Nexus updates",
-            Some("Download and verify the newest published build, close Nexus safely, install and restart automatically. Settings are retained."),
-            button("nexus-update-now", p, "Update now", |_, cx| {
-                let result = (|| -> Result<(), String> {
-                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-                    let script = exe.with_file_name("Update.ps1");
-                    if !script.is_file() { return Err("Update.ps1 is missing; rebuild Nexus first".into()); }
-                    let root = std::env::var_os("SystemRoot").ok_or("Windows directory not found")?;
-                    let ps = std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-                    use std::os::windows::process::CommandExt;
-                    // Keep even startup, parsing and execution-policy errors visible.
-                    // Do not change the user's PowerShell execution policy.
-                    std::process::Command::new(ps).args(["-NoProfile", "-File"]).arg(script).arg("-Interactive")
-                        .creation_flags(0x00000010) // CREATE_NEW_CONSOLE
-                        .spawn().map(|_| ()).map_err(|e| e.to_string())
-                })();
+        let running = update_running();
+        let status = if running {
+            update_tail().unwrap_or_else(|| "Checking for updates…".into())
+        } else {
+            UPDATE_RESULT.with(|r| r.borrow().clone()).or_else(update_tail)
+                .unwrap_or_else(|| "Download and verify the newest published build, then restart safely. Settings are retained.".into())
+        };
+        let mut controls = h_flex().gap_2();
+        if running {
+            controls = controls.child(div().text_sm().text_color(p.text_secondary).child("Updating…"));
+        } else {
+            controls = controls.child(button("nexus-update-now", p, "Update now", |_, cx| start_update(cx)));
+        }
+        if update_log_path().is_ok_and(|path| path.is_file()) {
+            controls = controls.child(button("nexus-update-log", p, "View log", |_, cx| {
+                let result = update_log_path().and_then(|path| std::process::Command::new("notepad.exe").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string()));
                 report(result, cx);
-            })));
+            }));
+        }
+        out.push(card(p, L::Download, "Nexus updates", Some(&status), controls.into_any_element()));
     }
     if index == 4 {
         let on = native::explorer_pinned(&cfg);
