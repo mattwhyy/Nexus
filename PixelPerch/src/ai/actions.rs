@@ -264,7 +264,7 @@ impl KnownFolder {
             s.map_err(|_|"Windows returned an invalid folder.".to_string())?
         };
         if !std::path::Path::new(&path).is_dir(){return Err(format!("{} is unavailable.",self.label()))}
-        if crate::controls::rustyfiles::open(&[&path]){Ok(format!("Opened {} in Nexus Explorer.",self.label()))}
+        if crate::controls::rustyfiles::open(&[&path]){Ok(format!("Open requested for {} in Nexus Explorer.",self.label()))}
         else{Err(format!("Could not open {} in Nexus Explorer.",self.label()))}
     }
 }
