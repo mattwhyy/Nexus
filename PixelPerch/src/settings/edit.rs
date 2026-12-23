@@ -213,6 +213,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recovery_accepts_only_valid_toml() {
+        let path=std::env::temp_dir().join(format!("nexus-settings-recovery-{}.toml",std::process::id()));
+        let backup=recovery_path(&path);
+        write_atomic(&backup,b"theme = \"black\"\n").unwrap();
+        assert!(recovery_text(&path).is_some());
+        write_atomic(&backup,b"theme = ").unwrap();
+        assert!(recovery_text(&path).is_none());
+        std::fs::remove_file(backup).unwrap();
+    }
+
+    #[test]
     fn replaces_a_key_in_its_table_and_keeps_comments() {
         let t = "# mine\n[island]\n# delay\nhover_delay_ms = 250 # fast\nshape = \"hanging\"\n";
         assert_eq!(
