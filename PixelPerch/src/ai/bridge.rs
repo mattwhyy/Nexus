@@ -54,6 +54,7 @@ pub enum Operation{
 #[derive(Debug)]
 pub enum Notice{
     Delta(String),
+    Quota(Value),
     Approve{action:LocalAction,reply:mpsc::Sender<bool>},
     ApprovalEnded,
     ActionResult{description:String,result:Value},
@@ -213,6 +214,7 @@ fn run(request:&Value,tx:&EventSender,id:u64,cancel:&AtomicBool,allowed:bool,sec
         let event:Value=serde_json::from_str(&line).map_err(|_|"Invalid assistant event.")?;
         match event["type"].as_str(){
             Some("delta")=>if let Some(s)=event["text"].as_str(){emit(tx,id,Notice::Delta(s.into()))},
+            Some("quota")=>emit(tx,id,Notice::Quota(event["quota"].clone())),
             Some("tool")=>{
                 let (Some(call_id),Some(name),Some(args))=(event["call_id"].as_str(),event["name"].as_str(),event["arguments"].as_str())else{return Err("Invalid local call.".into())};
                 if event["namespace"]!="nexus"||call_id.is_empty()||call_id.len()>64||seen.len()>=4||!seen.insert(call_id.to_string()){return Err("Duplicate or unknown local action.".into())}

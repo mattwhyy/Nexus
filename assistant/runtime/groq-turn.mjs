@@ -89,8 +89,33 @@ export async function runGroq(req,{round,execute,signal,onDelta=()=>{},now}){
  }
  fail('limit','Local action limit reached.');
 }
-export async function groqRound(key,body,signal,onDelta=()=>{}){
+// Groq documents requests as RPD and tokens as TPM, not daily tokens.
+export function readRateLimits(headers){
+ const number=name=>{
+  const raw=headers.get(name);
+  if(raw===null||!/^\d{1,15}$/.test(raw))return null;
+  const n=Number(raw);return Number.isSafeInteger(n)?n:null;
+ };
+ const duration=name=>{
+  const raw=headers.get(name);
+  if(!raw||raw.length>64)return null;
+  const m=/^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?$/.exec(raw);
+  if(!m)return null;
+  const n=Math.ceil((Number(m[1]??0)*86400+Number(m[2]??0)*3600+Number(m[3]??0)*60+Number(m[4]??0))*1000+Number(m[5]??0));
+  return Number.isSafeInteger(n)&&n<=7*86400000?n:null;
+ };
+ const window=kind=>{
+  const limit=number('x-ratelimit-limit-'+kind),remaining=number('x-ratelimit-remaining-'+kind);
+  if(limit===null||limit===0||remaining===null||remaining>limit)return null;
+  return {limit,remaining,resetMs:duration('x-ratelimit-reset-'+kind)};
+ };
+ return {requests:window('requests'),tokens:window('tokens'),retryAfter: number('retry-after')};
+}
+export async function groqRound(key,body,signal,onDelta=()=>{},onQuota=()=>{}){
  const res=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({...body,stream:true,stream_options:{include_usage:true}}),redirect:'error',signal});
+ // Notify before reading the body, even for 429 or interrupted streams.
+ const quota=readRateLimits(res.headers);
+ if(quota.requests||quota.tokens||res.status===429)onQuota(quota);
  if(!res.ok){
   await res.body?.cancel().catch(()=>{});
   if(res.status===429)fail('rate_limit','Groq limit reached. Check Usage; no retry or paid fallback.');

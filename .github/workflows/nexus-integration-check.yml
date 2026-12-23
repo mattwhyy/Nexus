@@ -10,6 +10,7 @@ on:
       - 'PixelPerch/src/clipboard/**'
       - 'PixelPerch/src/ai/**'
       - 'PixelPerch/Cargo.toml'
+      - 'assistant/runtime/**'
   workflow_dispatch:
 
 permissions:
@@ -36,6 +37,11 @@ jobs:
             ~/.cargo/git
           key: integration-shell-${{ runner.os }}-${{ hashFiles('PixelPerch/Cargo.lock', 'PixelPerch/Cargo.toml', 'rustyfiles/crates/nexus-calc/Cargo.toml') }}
           restore-keys: integration-shell-${{ runner.os }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test Groq transport and quota headers
+        run: node --test assistant/runtime/groq-turn.test.mjs
       - name: Test Fend wrapper independently of GPUI
         shell: pwsh
         run: |
@@ -52,4 +58,9 @@ jobs:
         shell: pwsh
         run: |
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib ai::actions::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test native quota snapshot validation
+        shell: pwsh
+        run: |
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib ai::usage::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

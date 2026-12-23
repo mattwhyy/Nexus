@@ -74,6 +74,7 @@ pub(super) struct NativeAssistant{
     pen:Option<bool>,
     marking:bool,
     last_usage:String,
+    quota:Option<super::usage::Snapshot>,
     voice:Option<voice::Session>,
     voice_status:String,
     voice_ready:bool,
@@ -126,6 +127,8 @@ impl NativeAssistant{
     fn refresh(&mut self,ctx:&Ctx){
         if self.active.is_some(){return}
         self.checked=true;
+        self.quota=None;
+        self.last_usage.clear();
         self.runtime_ready=bridge::groq_runtime().is_some();
         if !self.runtime_ready{
             self.sharing=false;self.status="Groq needs Node.js 22.12+. Install it and restart Nexus.".into();
@@ -135,6 +138,8 @@ impl NativeAssistant{
         self.history.clear();self.transcript.clear();self.partial.clear();self.input.set("");self.attachment=None;self.scroll=0.0;self.desired_height=0.0;self.last_prompt.clear();self.last_answer.clear();self.replayable=false;self.pen=None;self.marking=false;
     }
     fn session(&mut self,value:&Value,ctx:&Ctx){
+        self.quota=None;
+        self.last_usage.clear();
         self.sharing=value["sharing"].as_bool().unwrap_or(false)&&value["status"]=="connected";
         self.account=value["identity"]["email"].as_str().or_else(||value["identity"]["name"].as_str()).unwrap_or("Groq").to_string();
         self.models.clear();self.selected=None;
@@ -293,6 +298,7 @@ impl NativeAssistant{
                 let was_local=self.active.as_ref().is_some_and(|a|a.local);
                 match notice{
                     Notice::Delta(s)=>{if self.partial.len()<128_000{self.partial.push_str(s)}}
+                    Notice::Quota(value)=>{if !was_local{self.quota=super::usage::Snapshot::parse(value,unsafe{GetTickCount64()});}}
                     Notice::Approve{action,reply}=>{
                         if self.active.as_ref().is_some_and(|a|a.cancel.load(Ordering::Acquire)){let _=reply.send(false);}
                         else{self.approval=Some(Approval{action:action.clone(),reply:reply.clone()});self.scroll=0.0;self.status="Review the local action (30 seconds).".into();}
@@ -349,7 +355,7 @@ impl NativeAssistant{
                                         }
                                     }
                                     self.status.clear();
-                                    if value["local"]!=true{self.last_usage=format!("{} tokens · {} requests · {} left",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0),value["remaining"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"unknown".into()));}
+                                    if value["local"]!=true{self.last_usage=format!("Last completed turn · {} tokens · {} requests",value["tokens"].as_u64().unwrap_or(0),value["requests"].as_u64().unwrap_or(0));}
                                 }
                                 if self.voice_turn{
                                     self.voice_turn=false;
@@ -499,7 +505,7 @@ impl NativeAssistant{
         // Native scrollbar uses absolute top offset, while chat scroll follows
         // the bottom by default.
         crate::ui::scroll::report(inner,offset,total,false);
-        self.desired_height=(((total+170.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{18.0}else{0.0}+if self.voice_status.is_empty(){0.0}else{22.0})/24.0).ceil()*24.0).max(250.0);
+        self.desired_height=(((total+170.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{78.0}else{0.0}+if self.voice_status.is_empty(){0.0}else{22.0})/24.0).ceil()*24.0).max(250.0);
         p.push_clip(inner);
         let mut y=inner.y-offset;
         for (user,action,role,blocks,w,h) in measured{
@@ -578,12 +584,32 @@ impl NativeAssistant{
             top+=24.0;
         }
         if self.usage_details{
-            let r=RectF{x:area.x,y:top,w:area.w,h:20.0};
+            let expanded=area.y+area.h-36.0-top>=114.0;
+            let r=RectF{x:area.x,y:top,w:area.w,h:if expanded{76.0}else{20.0}};
             p.round_rect(r,6.0,faint(t.text,0x0F));
-            let usage=if self.last_usage.is_empty(){"Usage · open provider limits"}else{self.last_usage.as_str()};
-            p.text(usage,RectF{x:r.x+6.0,w:r.w-32.0,..r},&style(t.subtext,10.5));
-            icon_button(p,RectF{x:r.x+r.w-24.0,w:24.0,..r},'\u{E8A7}',USAGE,false,true,hits);
-            top+=24.0;
+            let usage=if self.last_usage.is_empty(){"Groq usage · last API response"}else{self.last_usage.as_str()};
+            p.text(usage,RectF{x:r.x+6.0,w:(r.w-32.0).max(1.0),h:20.0,..r},&style(t.subtext,10.5));
+            icon_button(p,RectF{x:r.x+r.w-24.0,w:24.0,h:20.0,..r},'\u{E8A7}',USAGE,false,true,hits);
+            if expanded{
+                let now=unsafe{GetTickCount64()};
+                for (i,(label,window)) in [
+                    ("Requests/day",self.quota.as_ref().and_then(|q|q.requests.as_ref())),
+                    ("Tokens/min",self.quota.as_ref().and_then(|q|q.tokens.as_ref())),
+                ].into_iter().enumerate(){
+                    let row=RectF{x:r.x+6.0,y:r.y+22.0+i as f32*24.0,w:(r.w-12.0).max(1.0),h:17.0};
+                    let observed=self.quota.as_ref().map_or(now,|q|q.observed);
+                    let text=super::usage::line(label,window,now.saturating_sub(observed));
+                    p.text(&text,row,&style(t.subtext,10.5));
+                    let bar=RectF{y:row.y+17.0,h:3.0,..row};
+                    p.round_rect(bar,1.5,faint(t.text,0x20));
+                    if let Some(window)=window.filter(|w|!w.expired(now.saturating_sub(observed))){
+                        let fraction=window.remaining as f64/window.limit as f64;
+                        let width=bar.w*fraction.clamp(0.0,1.0) as f32;
+                        if width>0.0{p.round_rect(RectF{w:width,..bar},1.5,t.accent);}
+                    }
+                }
+            }
+            top+=r.h+4.0;
         }
         let footer=RectF{x:area.x,y:area.y+area.h-36.0,w:area.w,h:36.0};
         let controls=idle&&!self.last_prompt.is_empty()&&self.approval.is_none();

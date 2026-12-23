@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {prepare,runGroq,groqRound} from './groq-turn.mjs';
+import {prepare,runGroq,groqRound,readRateLimits} from './groq-turn.mjs';
 const req={model:'qwen/qwen3.8-27b',messages:[{role:'user',content:'hi'}],tools:[{type:'namespace',name:'nexus',tools:[{type:'function',name:'start_timer',description:'Timer',parameters:{type:'object'}},{type:'function',name:'get_local_time'}]}]};
 const answer={data:{choices:[{finish_reason:'stop',message:{content:'Hello'}}],usage:{total_tokens:300}},remaining:99};
 const call={id:'a',type:'function',function:{name:'start_timer',arguments:'{"minutes":5}'}};
@@ -41,4 +41,21 @@ test('streamed tool arguments are assembled only after completion',async()=>{
   globalThis.fetch=async()=>new Response('data: '+JSON.stringify(events[0])+'\n\n');
   await assert.rejects(groqRound('mock',{},undefined),/interrupted/);
  }finally{globalThis.fetch=old;}
+});
+
+test('quota snapshots distinguish daily requests from minute tokens',()=>{
+ const q=readRateLimits(new Headers({'x-ratelimit-limit-requests':'100','x-ratelimit-remaining-requests':'87','x-ratelimit-reset-requests':'2m59.56s','x-ratelimit-limit-tokens':'8000','x-ratelimit-remaining-tokens':'4200','x-ratelimit-reset-tokens':'7.66s'}));
+ assert.deepEqual(q.requests,{limit:100,remaining:87,resetMs:179560});
+ assert.deepEqual(q.tokens,{limit:8000,remaining:4200,resetMs:7660});
+ assert.equal(readRateLimits(new Headers({'x-ratelimit-limit-tokens':'10','x-ratelimit-remaining-tokens':'11'})).tokens,null);
+ assert.equal(readRateLimits(new Headers()).requests,null);
+});
+test('429 publishes the quota without retrying',async()=>{
+ const old=globalThis.fetch;
+ try{
+  let calls=0;const snapshots=[];
+  globalThis.fetch=async()=>{calls++;return new Response('',{status:429,headers:{'x-ratelimit-limit-requests':'100','x-ratelimit-remaining-requests':'0','x-ratelimit-reset-requests':'1h','retry-after':'30'}})};
+  await assert.rejects(groqRound('mock',{},undefined,()=>{},q=>snapshots.push(q)),/limit reached/);
+  assert.equal(calls,1);assert.equal(snapshots.length,1);assert.equal(snapshots[0].requests.remaining,0);assert.equal(snapshots[0].retryAfter,30);
+ }finally{globalThis.fetch=old}
 });

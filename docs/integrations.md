@@ -14,6 +14,12 @@ Implemented within the existing Rust clipboard: whole-history text/link/file ded
 
 Remaining: user-defined groups, favorites distinct from pins, expiry settings, rich text/plain-text paste, image hashing, OCR and broader sensitive-content detection. Before merge test migrations, pin stability, separate provenance, private captures, image cleanup, UI layout at narrow widths and existing clipboard operations on Windows.
 
+## Batch 3: AI Usage Bar-inspired monitoring (Groq first)
+
+Use the existing response headers only. Capture valid RPD and TPM limit/remaining/reset snapshots before the streamed response body, including HTTP 429; forward only numeric quota metadata over existing worker IPC. Native Assistant usage details display the most recent response, sample age, remaining bars and expired-window status. No inferred daily token limit, no fake refresh requests, no additional network calls, no credential reuse, no persisted account data. Clear on reconnect/disconnect and preserve during local actions. Source: https://console.groq.com/docs/rate-limits.
+
+Codex and Claude Code adapters remain deferred until a provider-supported read-only mechanism is verified. No upstream OAuth refresh code or other applications' credentials copied. The separate island-wide multi-provider dashboard remains outstanding.
+
 ## Next independently validated batches
 
 1. EcoPaste-inspired clipboard: retain the existing event listener and DPAPI path; add whole-history deduplication, favorites/groups, privacy exclusions, retention and bounded search. Upstream now uses Go; no Go runtime.
