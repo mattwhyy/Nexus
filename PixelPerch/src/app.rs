@@ -2798,9 +2798,24 @@ fn colours_changed(lparam: LPARAM) -> bool {
 
 /// Loads config at startup; on error returns defaults plus the error.
 pub fn load_startup_config() -> (Config, Option<config::ConfigError>) {
-    match config::parse_live(&read_config_text()) {
-        Ok(c) => (c, None),
-        Err(e) => (Config::default(), Some(e)),
+    let path = config::config_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (config::parse_live("").unwrap_or_default(), None),
+        Err(e) => {
+            let backup = crate::settings::edit::recovery_text(&path).and_then(|text| config::parse_live(&text).ok());
+            return (backup.unwrap_or_default(), Some(config::ConfigError { line: None, message: format!("Cannot read settings: {e}") }));
+        }
+    };
+    match config::parse_live(&text) {
+        Ok(c) => {
+            crate::settings::edit::keep_recovery(&path, &text);
+            (c, None)
+        }
+        Err(e) => {
+            let backup = crate::settings::edit::recovery_text(&path).and_then(|text| config::parse_live(&text).ok());
+            (backup.unwrap_or_default(), Some(e))
+        }
     }
 }
 
