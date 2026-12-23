@@ -209,11 +209,25 @@ fn one_typo(a:&str,b:&str)->bool{
     let i=short.iter().zip(long).position(|(x,y)|x!=y).unwrap_or(short.len());
     short[i..]==long[i+1..]
 }
+fn cloudtap_command(name:&str)->bool{
+    matches!(app_key(name).as_str(),"cloudtap"|"cloud tap"|"cloutap"|"clou tap")
+}
 pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Result<String,String>{
     use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED};
     if cancel.load(Ordering::Acquire){return Err("Launch cancelled.".into())}
     if unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED)}.is_err(){return Err("Windows application lookup unavailable.".into())}
+    let started=std::time::Instant::now();
     let result=(||{
+        // A registered Cloudtap installation is already authoritative in
+        // the general app index. Avoid building that entire index to open it.
+        if cloudtap_command(name)
+            && let Some(id)=crate::search::shell::registered_cloudtap()
+        {
+            if cancel.load(Ordering::Acquire){return Err("Launch cancelled.".into())}
+            if crate::search::shell::launch_entry(&id){return Ok("Cloudtap".into())}
+            // Registration may have changed between validation and launch;
+            // use the ordinary discovery route as a fallback.
+        }
         let apps=crate::search::shell::app_list();
         let (label,id)=resolve_app(name,&apps)?;
         if cancel.load(Ordering::Acquire){return Err("Launch cancelled.".into())}
@@ -221,6 +235,7 @@ pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Re
         else{Err(format!("Windows could not launch {label}. No AI request used."))}
     })();
     unsafe{CoUninitialize()};
+    crate::log::debug(&format!("local app launch: {} ms, success={}",started.elapsed().as_millis(),result.is_ok()));
     result
 }
 /// These explicit, non-destructive commands never reach the provider.
@@ -327,6 +342,10 @@ mod tests{
         assert!(!one_typo("cat","dog"));
         assert!(one_typo("cloudtap","cloudta"));
         assert!(one_typo("cloudap","cloudtap"));
+    }
+    #[test]fn registered_cloudtap_fast_path_is_narrow(){
+        for name in ["Cloudtap","cloud tap","Cloutap","CLOUDTAP"]{assert!(cloudtap_command(name));}
+        for name in ["Cloudtap Beta","Cloudtap Installer","Cloudtap Settings","cloud"]{assert!(!cloudtap_command(name));}
     }
     #[test]fn quick_commands_are_narrow(){
         assert!(matches!(offline_quick("Set volume to 30%"),Some(QuickAction::Volume(30))));
