@@ -25,12 +25,16 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Cloudtap: verify atomic config saves and recovery of non-secret preferences; sign-in and connection details must not be restored from a backup.
 - [ ] Test "Like this song" by voice and text while Cloudtap is playing, after a track change, without Cloudtap running, with an old companion build, and on an account-write failure. No successful receipt before SoundCloud confirms the like; no Groq request. Check slower polling when disconnected.
 
+- [ ] iOS: inspect the static scrubber thumb, absence of halo/trails, and crisp lavender/white timed lyric shimmer on the phone. Check Reduced Motion, scrubbing, track transitions and waveform/ribbon preservation.
+- [ ] Nexus: verify recency breaks ties in island Search without overtaking stronger matches or introducing stale targets.
+- [ ] iOS: verify missing artwork variants cool down for five minutes and cached lower-resolution covers appear immediately; transient failures must still retry.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
 - [ ] Extend voice to spoken arithmetic and explicitly requested AI questions; known folders and confirmed Cloudtap likes are staged. Retain opt-in listening and typed/offline routes.
 - [ ] Measure cold/warm first-open latency of Start, Search, Explorer and Settings; improve without making heavy runtimes permanently resident.
 - [ ] Profile idle CPU/RAM, background polling, unnecessary repaints and process lifetimes.
-- [ ] Improve file/settings search ranking, recency and typo tolerance where missing.
+- [ ] Improve remaining file/settings search ranking and typo tolerance; island search recency tie-breaking is staged.
 - [ ] Verify and improve Explorer tab/folder restoration.
 - [ ] Audit notification delivery, shortcuts, Windows fallback, visual consistency and visible legacy labels.
 - [ ] Build speed: identify costly crates/linking from Cargo reports, compare LLVM lld-link with MSVC on equivalent warm/cold builds, improve cache reuse, audit unused inherited features and dependencies. Keep the unified executable.
