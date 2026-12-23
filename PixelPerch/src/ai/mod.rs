@@ -6,6 +6,7 @@ pub mod panel;
 pub(crate) mod actions;
 pub(crate) mod bridge;
 pub(crate) mod native;
+pub(crate) mod voice;
 
 use crate::config::{AiApp, AiCfg};
 use crate::settings::edit::toml_string;
