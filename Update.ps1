@@ -81,7 +81,15 @@ public static class NexusUpdateNative {
     $pipeAsked = @{}
     do {
         $processes = @(Running-Nexus)
-        if ($processes.Count -eq 0) { Assert-Stopped; return }
+        if ($processes.Count -eq 0) {
+            # Image handles can outlive the last reported process briefly.
+            # Keep waiting rather than fail on the first transient file lock.
+            try { Assert-Stopped; return } catch {
+                if ([DateTime]::UtcNow -ge $deadline) { throw }
+                Start-Sleep -Milliseconds 250
+                continue
+            }
+        }
         $ids = [uint32[]]@($processes.ProcessId)
         $new = [uint32[]]@($ids | Where-Object { -not $asked.ContainsKey($_) })
         if ($new.Count) {
