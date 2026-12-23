@@ -87,6 +87,10 @@ impl Panel for AiPanel {
         }
     }
 
+    fn on_visibility(&mut self,visible:bool){if cfg!(feature="nexus"){self.native.on_visibility(visible);}}
+    fn strip_indicator(&self)->Option<crate::panels::StripIndicator>{
+        (cfg!(feature="nexus")&&self.native.voice_active()).then_some(crate::panels::StripIndicator{glyph:'\u{E720}',color:Rgba(185,156,255,255),badge:None})
+    }
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         if cfg!(feature = "nexus") {
             return if let Action::Ai(i) = a { self.native.on_action(*i, ctx) } else { false };
