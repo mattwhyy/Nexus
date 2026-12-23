@@ -67,6 +67,16 @@ const CONTROLS_CY: f32 = 34.0;
 const NO_LYRICS: &str = k!("No lyrics for this track");
 
 /// The note shown in place of lyrics once a lookup found none.
+fn draw_screen_lyrics_toggle(p:&mut Painter,r:RectF,hits:&mut Vec<HitRegion>){
+    let on=super::screen_lyrics::enabled();
+    let t=p.theme.clone();
+    if on{p.round_rect(r,8.0,Rgba(t.accent.0,t.accent.1,t.accent.2,0x24));}
+    p.text(if on{"Lyrics · On"}else{"Lyrics · Off"},r,&TextStyle{
+        size:11.5,weight:600,align:Align::Center,color:if on{t.accent}else{t.subtext},..Default::default()
+    });
+    p.light_as(r,8.0);
+    hits.push(HitRegion{rect:r,action:Action::MusicLyrics,drag:false});
+}
 fn lyric_note(on: bool, lines: Option<&Vec<LyricLine>>) -> Option<&'static str> {
     (on && lines.is_some_and(|l| l.is_empty())).then_some(NO_LYRICS)
 }
@@ -555,7 +565,13 @@ impl Panel for MusicPanel {
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let Some(s) = self.snap.clone() else { return empty::draw(p, area, self.last.as_ref(), &self.places, &mut self.brands, hits) };
+        let Some(s) = self.snap.clone() else {
+            empty::draw(p, area, self.last.as_ref(), &self.places, &mut self.brands, hits);
+            if cfg!(feature="nexus") {
+                draw_screen_lyrics_toggle(p,RectF{x:area.x+area.w-104.0,y:area.y,w:104.0,h:22.0},hits);
+            }
+            return;
+        };
         self.sync_volume();
         let accent = self.accent(theme.accent);
         let now = now_ms();
@@ -607,6 +623,9 @@ impl Panel for MusicPanel {
         p.text(&fmt_time(shown_ms), times, &mono);
         let rem = format!("-{}", fmt_time(left_ms(duration, shown_ms)));
         p.text(&rem, times, &TextStyle { align: Align::Right, ..mono });
+        if cfg!(feature="nexus") {
+            draw_screen_lyrics_toggle(p,RectF{x:area.x+(area.w-104.0)/2.0,y:times.y-2.0,w:104.0,h:22.0},hits);
+        }
 
         if let Some((cur, next)) = lyric {
             let y = times.y + 24.0;
