@@ -121,6 +121,18 @@ fn spoken_math(text:&str,mode:Mode)->Option<String>{
     }
     None
 }
+fn spoken_control(text:&str,mode:Mode)->Option<String>{
+    let s=super::actions::app_key(text);
+    let s=if mode==Mode::Wake{s.strip_prefix("hey nexus ")?}else{s.as_str()};
+    if let Some(v)=s.strip_prefix("set volume to ").and_then(|v|spoken_number(v.strip_suffix(" percent").unwrap_or(v))){
+        return (v<=100).then(||format!("set volume to {v}%"))
+    }
+    let n=if let Some(v)=s.strip_prefix("set a timer for "){
+        v.strip_suffix(" minutes").or_else(||v.strip_suffix(" minute"))
+    }else if let Some(v)=s.strip_prefix("set a "){v.strip_suffix(" minute timer")}else{None};
+    let n=spoken_number(n?)?;
+    (1..=60).contains(&n).then(||format!("set a timer for {n} {}",if n==1{"minute"}else{"minutes"}))
+}
 fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
     let mut phrases=BTreeMap::new();
     let mut add=|spoken:&str,command:&str|{
@@ -130,7 +142,7 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
         phrases.entry(spoken).or_insert_with(||command.to_string());
     };
     for (spoken,command) in [
-        ("what can you do","what can you do"),("show commands","what can you do"),("dictate a question","dictate a question"),("open cloudtap","open Cloudtap"),("open cloud tap","open Cloudtap"),("open cloutap","open Cloudtap"),
+        ("turn on voice replies","turn on voice replies"),("turn off voice replies","turn off voice replies"),("what can you do","what can you do"),("show commands","what can you do"),("dictate a question","dictate a question"),("open cloudtap","open Cloudtap"),("open cloud tap","open Cloudtap"),("open cloutap","open Cloudtap"),
         ("open nvidia","open Nvidia GeForce"),("open nvidia app","open Nvidia GeForce"),("open nvidia geforce","open Nvidia GeForce"),("open geforce","open Nvidia GeForce"),
         ("play music","play music"),("resume music","play music"),("pause music","pause music"),
         ("next song","next song"),("next track","next song"),("previous song","previous song"),
@@ -157,6 +169,7 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
         if n>0&&n<=60{
             let unit=if n==1{"minute"}else{"minutes"};
             add(&format!("set a timer for {text} {unit}"),&format!("set a timer for {n} {unit}"));
+            add(&format!("set a {text} minute timer"),&format!("set a timer for {n} {unit}"));
         }
     }
     phrases
@@ -237,8 +250,8 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool)->
                         if !text.is_empty(){emit(tx,id,Notice::Draft(text.to_owned()));return Ok(())}
                     }else if mode==Mode::Wake&&super::actions::app_key(text)=="hey nexus"{
                         armed=Some(Instant::now()+Duration::from_secs(8));emit(tx,id,Notice::Wake);
-                    }else if let Some(command)=phrases.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,mode))
-                        .or_else(||armed.filter(|until|Instant::now()<*until).and_then(|_|bare.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,Mode::Once)))){
+                    }else if let Some(command)=phrases.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,mode)).or_else(||spoken_control(text,mode))
+                        .or_else(||armed.filter(|until|Instant::now()<*until).and_then(|_|bare.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,Mode::Once)).or_else(||spoken_control(text,Mode::Once)))){
                         armed=None;last=Some(Instant::now());emit(tx,id,Notice::Command(command));
                         if mode==Mode::Once{return Ok(())}
                     }
@@ -266,7 +279,8 @@ pub fn speak(session:&Session,text:&str,tx:EventSender)->bool{
         use windows::core::PCWSTR;
         if unsafe{CoInitializeEx(None,COINIT_MULTITHREADED)}.is_ok(){
             unsafe{
-                if let Ok(voice)=CoCreateInstance::<_,ISpVoice>(&SpVoice,None,CLSCTX_INPROC_SERVER){
+                let speech:windows::core::Result<ISpVoice>=CoCreateInstance(&SpVoice,None,CLSCTX_INPROC_SERVER);
+                if let Ok(voice)=speech{
                     let wide:Vec<u16>=text.encode_utf16().chain(Some(0)).collect();
                     let _=voice.SetRate(0);
                     if !stop.load(Ordering::Acquire)&&voice.Speak(PCWSTR(wide.as_ptr()),(SPF_ASYNC.0|SPF_IS_NOT_XML.0) as u32,None).is_ok(){
@@ -307,6 +321,12 @@ mod tests{
         assert!(!g.contains_key("hey nexus open cloudtap and delete files"));
         assert_eq!(g.get("hey nexus set volume to thirty percent").map(String::as_str),Some("set volume to 30%"));
         assert_eq!(g.get("hey nexus set a timer for twenty five minutes").map(String::as_str),Some("set a timer for 25 minutes"));
+    }
+    #[test]fn spoken_controls_are_normalized_and_bounded(){
+        assert_eq!(spoken_control("hey nexus set volume to 30 percent",Mode::Wake).as_deref(),Some("set volume to 30%"));
+        assert_eq!(spoken_control("set a five minute timer",Mode::Once).as_deref(),Some("set a timer for 5 minutes"));
+        assert!(spoken_control("set volume to 101 percent",Mode::Once).is_none());
+        assert!(spoken_control("set a timer for five minutes",Mode::Wake).is_none());
     }
     #[test]fn spoken_math_is_local_and_bounded(){
         assert_eq!(spoken_math("hey nexus what is fifteen percent of two hundred forty",Mode::Wake).as_deref(),Some("calculate 15% of 240"));
