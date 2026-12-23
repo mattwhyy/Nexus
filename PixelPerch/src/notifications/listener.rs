@@ -145,7 +145,7 @@ fn run(tx: &EventSender, rx: &Receiver<Cmd>, refresh: Sender<Cmd>, status: UserN
 fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, events: bool) {
     log::debug(&format!("notifications: change events {}", if events { "on" } else { "off, polling" }));
     let mut active = true;
-    let mut last = 0u64;
+    let mut last = None;
     let mut access_ok = true;
     let mut send = |l: &UserNotificationListener| {
         if let Ok(access) = l.GetAccessStatus() {
@@ -155,7 +155,7 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
                     tx.send(AppEvent::NotificationAccess(false));
                 }
                 status("Windows notification access is not allowed. Check privacy settings.");
-                last = 0;
+                last = None;
                 return;
             }
         }
@@ -169,8 +169,8 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
                     items.len(), if events { "registered" } else { "unavailable" },
                     if cfg!(feature = "nexus") { "on" } else { "normal" }));
                 let h = digest(&items);
-                if h != last {
-                    last = h;
+                if Some(h) != last {
+                    last = Some(h);
                     tx.send(AppEvent::Notifications(items));
                 }
             }
@@ -255,8 +255,13 @@ fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
 
 fn digest(items: &[NotifItem]) -> u64 {
     let mut h = DefaultHasher::new();
-    for i in items {
-        (i.id, &i.title, &i.body).hash(&mut h);
+    // Windows need not return the same enumeration order each time.
+    // Include creation time and app identity so reused IDs and metadata
+    // changes are not mistaken for an unchanged snapshot.
+    let mut sorted: Vec<_> = items.iter().collect();
+    sorted.sort_by_key(|i| (i.id, i.at_ms));
+    for i in sorted {
+        (i.id, i.at_ms, &i.aumid, &i.app, &i.title, &i.body).hash(&mut h);
     }
     h.finish().max(1)
 }
@@ -264,6 +269,17 @@ fn digest(items: &[NotifItem]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digest_is_order_independent_but_not_identity_blind() {
+        let item = |id| NotifItem { id, aumid:"app".into(), app:"App".into(), title:"Title".into(), body:String::new(), at_ms:100 };
+        let a = item(1); let b = item(2);
+        assert_eq!(digest(&[a.clone(), b.clone()]), digest(&[b.clone(), a.clone()]));
+        let mut changed = a.clone(); changed.at_ms += 1;
+        assert_ne!(digest(&[a.clone()]), digest(&[changed]));
+        let mut changed = a.clone(); changed.aumid = "other".into();
+        assert_ne!(digest(&[a]), digest(&[changed]));
+    }
 
     #[test]
     fn winrt_time_converts_to_unix_ms() {
