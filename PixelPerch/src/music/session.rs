@@ -167,6 +167,23 @@ impl MusicService {
     }
 }
 
+/// Use the same dedicated player the island shows, not an arbitrary browser session.
+/// Called on the assistant's MTA worker; wait for Windows to acknowledge the action.
+#[derive(Clone,Copy,Debug)]
+pub(crate) enum QuickMedia { Play, Pause, Next, Previous }
+pub(crate) fn quick_media(action:QuickMedia)->std::result::Result<String,String>{
+    let shared=LIVE.lock().ok().and_then(|l|l.as_ref()?.upgrade()).ok_or("No music session is available.")?;
+    let session=shared.shown.lock().ok().and_then(|s|s.session.clone()).ok_or("No music player is currently connected.")?;
+    let result=match action{
+        QuickMedia::Play=>session.TryPlayAsync(),
+        QuickMedia::Pause=>session.TryPauseAsync(),
+        QuickMedia::Next=>session.TrySkipNextAsync(),
+        QuickMedia::Previous=>session.TrySkipPreviousAsync(),
+    }.and_then(|op|op.join()).map_err(|_|"Windows could not control the music player.".to_string())?;
+    if !result{return Err("The music player declined that command.".into())}
+    Ok(match action{QuickMedia::Play=>"Playback resumed.",QuickMedia::Pause=>"Playback paused.",QuickMedia::Next=>"Next track.",QuickMedia::Previous=>"Previous track."}.into())
+}
+
 impl Drop for MusicService {
     fn drop(&mut self) {
         if let Ok(mut st) = self.shared.state.lock() {
