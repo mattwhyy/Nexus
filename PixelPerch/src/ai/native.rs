@@ -39,6 +39,7 @@ const HIGHLIGHT:usize=21;
 const UNDO_MARK:usize=22;
 const VOICE_WAKE:usize=23;
 const VOICE_ONCE:usize=24;
+const VOICE_DICTATE:usize=25;
 
 struct Active{id:u64,cancel:Arc<AtomicBool>,local:bool}
 struct Approval{action:LocalAction,reply:mpsc::Sender<bool>}
@@ -101,7 +102,7 @@ impl NativeAssistant{
     pub fn on_close(&mut self){
         self.input.keys.release();
         self.marking=false;
-        if self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once){self.stop_voice();}
+        if self.voice.as_ref().is_some_and(|s|s.mode!=VoiceMode::Wake){self.stop_voice();}
         // Leaving the tab never approves a pending write/read.
         if let Some(p)=self.approval.take(){let _=p.reply.send(false);}
     }
@@ -205,7 +206,11 @@ impl NativeAssistant{
                 match notice{
                     VoiceNotice::Ready=>{
                         self.voice_ready=true;
-                        self.voice_status=if self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Wake){"Listening · say Hey Nexus, then a command"}else{"Listening · say a command"}.into();
+                        self.voice_status=match self.voice.as_ref().map(|s|s.mode){
+                            Some(VoiceMode::Wake)=>"Listening · say Hey Nexus, then a command",
+                            Some(VoiceMode::Dictate)=>"Speak a question · review before sending",
+                            _=>"Listening · say a command",
+                        }.into();
                     }
                     VoiceNotice::Command(text)=>{
                         let once=self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once);
@@ -215,6 +220,16 @@ impl NativeAssistant{
                             // Never send a recognised phrase or a pending image to Groq.
                             self.submit_local(text,op,ctx);
                             if !once{self.voice_status="Listening · say Hey Nexus, then a command".into();}
+                        }
+                    }
+                    VoiceNotice::Draft(text)=>{
+                        if !self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Dictate){return false}
+                        self.stop_voice();
+                        if self.input.text().trim().is_empty(){
+                            self.input.set(text);
+                            self.status="Voice draft ready. Review it, then press Send.".into();
+                        }else{
+                            self.status="Voice draft discarded because the input changed.".into();
                         }
                     }
                     VoiceNotice::Ended(message)=>{
@@ -343,6 +358,7 @@ impl NativeAssistant{
             USAGE_DETAILS=>self.usage_details=!self.usage_details,
             VOICE_WAKE=>self.toggle_voice(VoiceMode::Wake,ctx),
             VOICE_ONCE=>self.toggle_voice(VoiceMode::Once,ctx),
+            VOICE_DICTATE if idle&&self.voice.is_none()&&self.input.text().trim().is_empty()&&self.attachment.is_none()=>self.toggle_voice(VoiceMode::Dictate,ctx),
             PEN if idle=>self.pen=if self.pen==Some(false){None}else{Some(false)},
             HIGHLIGHT if idle=>self.pen=if self.pen==Some(true){None}else{Some(true)},
             UNDO_MARK if idle=>{if let Some(a)=self.attachment.as_mut(){a.strokes.pop();}}
@@ -513,8 +529,12 @@ impl NativeAssistant{
         let mut top=if self.status.is_empty(){head.y+head.h+8.0}else{status.y+status.h+6.0};
         if !self.voice_status.is_empty(){
             let toggle=RectF{x:area.x+area.w-92.0,y:top,w:92.0,h:20.0};
-            let r=RectF{x:area.x+2.0,y:top,w:(area.w-102.0).max(1.0),h:20.0};
+            let dictate=self.voice.is_none()&&area.w>=300.0;
+            let r=RectF{x:area.x+2.0,y:top,w:(area.w-if dictate{178.0}else{102.0}).max(1.0),h:20.0};
             p.text(&self.voice_status,r,&style(if self.voice_ready{t.accent}else{t.subtext},11.0));
+            if dictate{
+                button(p,RectF{x:toggle.x-76.0,w:72.0,..toggle},"Dictate",VOICE_DICTATE,false,idle&&self.input.text().trim().is_empty()&&self.attachment.is_none(),hits);
+            }
             button(p,toggle,if self.voice.is_some(){"Turn off"}else{"Hands-free"},VOICE_WAKE,self.voice.is_some(),true,hits);
             top+=24.0;
         }
