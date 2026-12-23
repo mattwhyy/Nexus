@@ -102,9 +102,24 @@ jobs:
             }
             $next[$rel] = @{ blob = $blob; ticks = [string]([IO.File]::GetLastWriteTimeUtc($path).Ticks) }
           }
+          # nexus-task/build.rs watches the locale directory itself to notice
+          # additions/removals. A fresh checkout otherwise dirties the crate
+          # even when every locale file and the whole tracked tree are identical.
+          $localeRel = 'rustyfiles/crates/nexus-task/locales'
+          $localePath = Join-Path $env:GITHUB_WORKSPACE $localeRel
+          $localeTree = git rev-parse "HEAD:$localeRel"
+          if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $localePath -PathType Container)) {
+            $directoryKey = "dir:$localeRel"
+            if ($old.Contains($directoryKey) -and $old[$directoryKey].blob -eq $localeTree) {
+              try {
+                [IO.Directory]::SetLastWriteTimeUtc($localePath, [DateTime]::new([long]$old[$directoryKey].ticks, [DateTimeKind]::Utc))
+              } catch { Write-Warning 'Could not restore unchanged locale directory timestamp.' }
+            }
+            $next[$directoryKey] = @{ blob = $localeTree; ticks = [string]([IO.Directory]::GetLastWriteTimeUtc($localePath).Ticks) }
+          }
           New-Item -ItemType Directory -Force -Path (Split-Path $manifest) | Out-Null
           $next | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $manifest -Encoding utf8
-          Write-Host "Restored timestamps for $restored unchanged files out of $($next.Count) tracked sources."
+          Write-Host "Restored timestamps for $restored unchanged tracked files."
       - name: Test assistant transport
         uses: actions/setup-node@v4
         with:
@@ -132,7 +147,8 @@ jobs:
             $env:SCCACHE_GHA_ENABLED = 'true'
             $env:CARGO_INCREMENTAL = '0'
           }
-          ./Build.ps1 -FastLinker:($env:NEXUS_LLD -eq '1')
+          ./Build.ps1 -FastLinker:($env:NEXUS_LLD -eq '1') -Timings
+          if ($LASTEXITCODE -ne 0) { throw 'Nexus build failed.' }
           if ($env:NEXUS_SCCACHE -eq '1') { sccache --show-stats }
       - name: Publish the prebuilt archive
         if: ${{ !inputs.compiler_cache && !inputs.fast_linker }}
@@ -160,7 +176,7 @@ jobs:
         continue-on-error: true
         with:
           name: nexus-cargo-timings
-          path: rustyfiles/target/cargo-timings/cargo-timing.html
+          path: rustyfiles/target/cargo-timings/cargo-timing*.html
           if-no-files-found: warn
 
       - name: Upload experimental build
