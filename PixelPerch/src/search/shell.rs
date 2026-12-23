@@ -104,15 +104,21 @@ pub fn executable(id: &str) -> Option<&str> {
 /// Prefer the registered Cloudtap installation, even when it is closed.
 /// Fall back to the running process, pins and the last known verified path.
 /// No scan of source trees and no hard-coded user paths.
-fn cloudtap_paths() -> Vec<String> {
-    // Registration is authoritative even when multiple helper processes exist.
-    if let Some(path) = std::env::var_os("LOCALAPPDATA")
+/// Resolve the registered executable without enumerating AppsFolder, pins or
+/// process metadata. The same validated installation record is used by search.
+pub fn registered_cloudtap() -> Option<String> {
+    std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .and_then(|p| std::fs::read_to_string(p.join("Cloudtap").join("install-path.txt")).ok())
         .map(|s| s.trim().to_owned())
         .filter(|s| valid_cloudtap_path(s))
-    {
-        return vec![path];
+        .map(|path| format!("{EXE_PREFIX}{path}"))
+}
+
+fn cloudtap_paths() -> Vec<String> {
+    // Registration is authoritative even when multiple helper processes exist.
+    if let Some(id) = registered_cloudtap() {
+        if let Some(path) = executable(&id) { return vec![path.to_owned()]; }
     }
     use crate::taskmgr::sys::{ProcReader,exe_path};
     let mut paths:Vec<String>=ProcReader::default().read().into_iter()
