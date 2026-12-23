@@ -1025,7 +1025,7 @@ fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool, 
     }
     let local = search_local(query, engine, with_bookmarks);
     let mut files = search_files(query, index_on);
-    let answer = crate::calc::answer(query);
+    let answer = nexus_calc::preview(query).or_else(|| crate::calc::answer(query));
     // the "*" of a multiplication is not a wildcard: what the index matched with it is noise
     if answer.is_some() && query.contains('*') {
         files.items.clear();

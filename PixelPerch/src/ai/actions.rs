@@ -307,6 +307,7 @@ pub fn offline_quick(text:&str)->Option<QuickAction>{
         let v=v.trim_end_matches('%').trim_end_matches(" percent").trim().parse::<u8>().ok()?;
         return (v<=100).then_some(QuickAction::Volume(v))
     }
+    if let Some(answer)=nexus_calc::assistant_preview(text){return Some(QuickAction::Answer(answer))}
     let expr=s.strip_prefix("calculate ").or_else(||s.strip_prefix("what is ")).or_else(||s.strip_prefix("what's "))?;
     let expr=expr.replace(" percent of ","% of ").replace(" multiplied by "," * ").replace(" divided by "," / ").replace(" plus "," + ").replace(" minus "," - ");
     let parse=|x:&str|x.trim().parse::<f64>().ok().filter(|v|v.is_finite()&&v.abs()<=1e15);

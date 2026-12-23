@@ -19,6 +19,7 @@ name = "rustyfiles"
 path = "src/main.rs"
 
 [dependencies]
+nexus-calc = { path = "../nexus-calc" }
 # the speed test asks rustyfiles.com for a short result link (already in the tree through velopack)
 # socks-proxy: a SOCKS5 proxy in ALL_PROXY is used, not refused (issue 1243: the update check failed with "Connection refused"). The
 # feature has no dependencies of its own, and it reaches Velopack's downloads too (one ureq in the tree).

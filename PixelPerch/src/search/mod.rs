@@ -285,7 +285,7 @@ fn rank_with_recent(apps: &[AppItem], files: &[String], query: &str, lang: Lang,
     // then preserve the original order (files: newest first).
     all.sort_by_key(|(s, f)| (*s, recent.iter().position(|r| r.target == f.target).unwrap_or(usize::MAX)));
     let web = Found { name: trf("Search the web for “{}”", &[&query]), detail: String::new(), target: Target::Web(query.into()) };
-    let answer = calc::eval(query).map(|v| Found { name: format!("= {}", calc::shown(v)), detail: k!("Copy").into(), target: Target::Answer(calc::shown(v)) });
+    let answer = nexus_calc::preview(query).or_else(|| calc::eval(query).map(calc::shown)).map(|v| Found { name: format!("= {v}"), detail: k!("Copy").into(), target: Target::Answer(v) });
     answer.into_iter().chain(all.into_iter().map(|(_, f)| f).take(MOST)).chain([web]).collect()
 }
 
