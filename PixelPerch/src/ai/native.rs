@@ -353,7 +353,7 @@ impl NativeAssistant{
                                 }
                                 if self.voice_turn{
                                     self.voice_turn=false;
-                                    self.voice_result_until=unsafe{GetTickCount64()}+1100;
+                                    self.voice_result_until=unsafe{GetTickCount64()}+2200;
                                     self.voice_speaking=!self.voice_replies_off&&self.voice.as_ref().is_some_and(|s|voice::speak(s,text,ctx.tx.clone()));
                                     self.voice_status=if self.voice_speaking{"Speaking…"}else{"Response ready · say Hey Nexus"}.into();
                                 }
@@ -433,7 +433,7 @@ impl NativeAssistant{
     pub fn on_key(&mut self,k:VIRTUAL_KEY)->bool{
         self.active.is_none()&&self.input.keys.active()&&self.input.on_key(k)
     }
-    pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking}
+    pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking||self.voice_armed||self.voice_turn||self.voice_speaking||unsafe{GetTickCount64()}<self.voice_result_until}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
     pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking||self.voice_armed||self.voice_speaking||unsafe{GetTickCount64()}<self.voice_result_until{Some(16)}else if self.input.keys.active(){Some(250)}else{None}}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
