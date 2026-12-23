@@ -37,6 +37,7 @@ pub enum Action {
     ToggleMute,
     /// Open Cloudtap's own equalizer window through its local bridge.
     MusicEqualizer,
+    MusicLyrics,
 }
 
 /// A clickable rectangle (DIPs, relative to the island content) and what it does.
