@@ -1880,6 +1880,12 @@ impl From<Option<Location>> for WindowStart {
     }
 }
 
+/// Nexus intentionally keeps Explorer out of the background on new profiles.
+/// A normal Win+E should still restore its last workspace when Continue is selected.
+pub(crate) fn nexus_restore_on_win_e(prefs: &crate::settings::Settings) -> bool {
+    prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty()
+}
+
 pub(crate) fn can_restore_win_e_session(prefs: &crate::settings::Settings) -> bool {
     prefs.run_in_background && prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty()
 }
@@ -1915,7 +1921,8 @@ pub(crate) fn startup_folder(prefs: &crate::settings::Settings) -> Option<PathBu
 
 fn launch_window_start(msg: &str, has_browser_window: bool, loc: Location, prefs: &crate::settings::Settings) -> WindowStart {
     if !has_browser_window {
-        if msg.trim().is_empty() {
+        if msg.trim().is_empty()
+            || (crate::is_nexus_explorer() && msg.trim()==WIN_E_ARG && nexus_restore_on_win_e(prefs)) {
             return WindowStart::Default;
         }
         // A Win+E that names a place must not replace the saved tabs when reopening from the background (issue 1516).
@@ -12877,6 +12884,21 @@ mod launch_tests {
         assert_eq!(launch_window_start("", false, Location::Home, &prefs), WindowStart::Default);
         assert_eq!(launch_window_start("  ", false, Location::Home, &prefs), WindowStart::Default);
         assert_eq!(launch_window_start("", true, Location::Home, &prefs), WindowStart::At(Location::Home));
+    }
+
+    #[test]
+    fn nexus_continue_restores_even_without_background_process(){
+        use crate::settings::{Settings, StartupPref};
+        let mut prefs=Settings::default();
+        prefs.run_in_background=false;
+        prefs.startup=StartupPref::Continue;
+        assert!(!super::nexus_restore_on_win_e(&prefs));
+        prefs.session_tabs.push(r"C:\Saved".into());
+        assert!(super::nexus_restore_on_win_e(&prefs));
+        prefs.startup=StartupPref::NewTab;
+        assert!(!super::nexus_restore_on_win_e(&prefs));
+        prefs.startup=StartupPref::Pages;
+        assert!(!super::nexus_restore_on_win_e(&prefs));
     }
 
     #[test]
