@@ -4,6 +4,9 @@ fn main() {
     // When linked as a library, Nexus embeds the sole application manifest,
     // icon and VERSIONINFO. Avoid a second set of resource IDs at link time.
     if std::env::var_os("CARGO_FEATURE_NEXUS").is_some() {
+        // Explicit watch: without any directives Cargo falls back to watching
+        // the entire package, including unrelated assets and documentation.
+        println!("cargo:rerun-if-changed=build.rs");
         return;
     }
     println!("cargo:rerun-if-changed=res/app.rc");
