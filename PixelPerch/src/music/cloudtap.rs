@@ -14,10 +14,14 @@ pub(super) fn is_cloudtap(id:&str)->bool{
 struct Endpoint {version:u32,port:u16,token:String}
 #[derive(Clone,Copy,Default,Serialize)]
 struct Command {seq:u64,volume:Option<f32>,muted:Option<bool>,equalizer:bool}
+#[derive(Clone,Copy,Serialize)]
+struct LikeRequest{seq:u64,track:u64}
+#[derive(Clone,Copy,Deserialize)]
+struct LikeReceipt{seq:u64,success:bool}
 #[derive(Serialize)]
-struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>}
+struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>,#[serde(skip_serializing_if="Option::is_none")] like:Option<LikeRequest>}
 #[derive(Clone,Deserialize)]
-pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool}
+pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool,#[serde(default)] like_supported:bool,#[serde(default)] current_track:Option<u64>,#[serde(default)] like_receipt:Option<LikeReceipt>}
 #[derive(Default)]
 struct State {
     pending:Option<(Command,Instant)>,
@@ -66,17 +70,45 @@ fn endpoint()->Option<Endpoint>{
     (e.version==1&&e.port!=0&&(16..=128).contains(&e.token.len())).then_some(e)
 }
 fn poll(e:&Endpoint,n:usize,cmd:Option<Command>)->Option<Report>{
+    poll_request(e,n,cmd,None)
+}
+fn poll_request(e:&Endpoint,n:usize,cmd:Option<Command>,like:Option<LikeRequest>)->Option<Report>{
     let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,e.port));
     let mut socket=TcpStream::connect_timeout(&addr,Duration::from_millis(100)).ok()?;
     socket.set_read_timeout(Some(Duration::from_millis(180))).ok()?;
     socket.set_write_timeout(Some(Duration::from_millis(100))).ok()?;
-    let mut request=serde_json::to_vec(&Request{version:1,token:&e.token,bands:n,command:cmd}).ok()?;
+    let mut request=serde_json::to_vec(&Request{version:1,token:&e.token,bands:n,command:cmd,like}).ok()?;
     request.push(b'\n');socket.write_all(&request).ok()?;
     let mut line=Vec::new();
     BufReader::new(&socket).take(8192).read_until(b'\n',&mut line).ok()?;
     if line.last()!=Some(&b'\n'){return None}
     let r:Report=serde_json::from_slice(&line).ok()?;
     (r.version==1&&(0.0..=1.0).contains(&r.volume)&&r.bands.len()==n&&r.bands.iter().all(|v|(0.0..=1.0).contains(v))).then_some(r)
+}
+/// Called from an assistant worker. A positive receipt means SoundCloud
+/// accepted the write; old companion versions cannot acknowledge this action.
+pub(crate) fn like_current(cancel:&AtomicBool)->Result<String,String>{
+    if cancel.load(Ordering::Acquire){return Err("Request stopped.".into())}
+    let e=endpoint().ok_or("Cloudtap is not connected.")?;
+    let before=poll(&e,16,None).ok_or("Cloudtap did not respond.")?;
+    if !before.like_supported{return Err("Update Cloudtap to enable this command.".into())}
+    let track=before.current_track.filter(|_|before.playing).ok_or("No song is playing in Cloudtap.")?;
+    if cancel.load(Ordering::Acquire){return Err("Request stopped.".into())}
+    static NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+    let seed=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+    let previous=NEXT.fetch_update(Ordering::AcqRel,Ordering::Acquire,|n|Some(seed.max(n.saturating_add(1)))).unwrap_or(0);
+    let seq=seed.max(previous.saturating_add(1));
+    let mut report=poll_request(&e,16,None,Some(LikeRequest{seq,track}));
+    let start=Instant::now();
+    loop{
+        if let Some(receipt)=report.as_ref().and_then(|r|r.like_receipt).filter(|r|r.seq==seq){
+            return if receipt.success{Ok("Song liked in Cloudtap.".into())}else{Err("Cloudtap could not confirm the like. The track may have changed.".into())}
+        }
+        if cancel.load(Ordering::Acquire){return Err("Like requested; confirmation cancelled.".into())}
+        if start.elapsed()>=Duration::from_secs(8){return Err("Cloudtap did not confirm the like yet. Check the heart in Cloudtap.".into())}
+        std::thread::sleep(Duration::from_millis(200));
+        report=poll(&e,16,None);
+    }
 }
 fn run(shared:Arc<Shared>){
     let mut ep=None;
@@ -90,7 +122,7 @@ fn run(shared:Arc<Shared>){
             s.pending.map(|p|p.0)
         };
         let report=ep.as_ref().and_then(|e|poll(e,n,cmd));
-        let delay=if report.as_ref().is_some_and(|r|r.playing)||cmd.is_some(){33}else{150};
+        let delay=if cmd.is_some()||report.as_ref().is_some_and(|r|r.playing){33}else if report.is_some(){150}else{500};
         if let Ok(mut s)=shared.state.lock(){
             match report{
                 Some(mut r)=>{
