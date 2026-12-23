@@ -1065,6 +1065,8 @@ impl App {
 
     /// A bar came, went or moved: the island goes below it, or back up.
     fn follow_work_area(&mut self) {
+        self.screen_lyrics.invalidate_geometry();
+        self.update_screen_lyrics();
         let frame = frame_rect(self.island_area(), self.monitor.scale, &self.frame_island());
         if frame != self.window_rect
             && let Err(e) = self.place(self.size, false)
@@ -1930,6 +1932,7 @@ impl App {
     }
 
     fn refresh_monitor(&mut self) {
+        self.screen_lyrics.invalidate_geometry();
         self.monitor_count = monitors::enumerate().len();
         if let Some(m) = choose_monitor(&self.cfg.current) {
             self.monitor = m;
@@ -1937,6 +1940,7 @@ impl App {
         if let Err(e) = self.resize_content().and_then(|_| self.place(self.size, false)) {
             log::debug(&format!("place failed: {e}"));
         }
+        self.update_screen_lyrics();
         self.redraw();
     }
 
