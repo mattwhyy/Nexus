@@ -999,6 +999,7 @@ impl App {
     }
     fn effective_island(&self, size: SizeClass) -> crate::config::IslandCfg {
         let mut cfg = self.cfg.current.island.clone();
+        cfg.lyrics_row=size==SizeClass::Music&&self.screen_lyrics.showing();
         if size == SizeClass::Expanded && cfg!(feature = "nexus")
             && let Some(h) = self.panels.get(self.active).and_then(|p| p.preferred_height()) {
             let cap = self.monitor.rect.height() as f32 / self.monitor.scale * 0.4;
@@ -1115,7 +1116,7 @@ impl App {
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
         let started=std::time::Instant::now();
-        if self.size == SizeClass::Expanded {
+        if matches!(self.size, SizeClass::Expanded|SizeClass::Music) {
             let target = island_rect(self.island_area(), self.monitor.scale, &self.effective_island(self.size), self.size);
             if target != self.target_rect {
                 if let Err(e) = self.place(self.size, true) { log::debug(&format!("assistant resize: {e}")); }
@@ -1136,6 +1137,9 @@ impl App {
         // Without a picture there is no colour of its own to take.
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
         let clock_on = self.cfg.current.music.clock || self.cfg.current.island.always_clock;
+        let lyrics_row=size==SizeClass::Music&&self.screen_lyrics.showing();
+        let (normal_w,normal_h)=island_size_dip(&self.cfg.current.island,SizeClass::Music);
+        let screen_lyrics=&mut self.screen_lyrics;
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let mut shapes = Vec::new();
@@ -1167,7 +1171,8 @@ impl App {
                 }
                 SizeClass::Collapsed | SizeClass::Music if live.is_some() => {
                     if let Some(l) = &live {
-                        let r = RectF { x: full.x + LIVE_PAD, y: (full.h - LIVE_ART) / 2.0, w: LIVE_ART, h: LIVE_ART };
+                        let row=if lyrics_row{RectF{x:full.x+(full.w-(normal_w-2.0*sh))/2.0,y:full.y,w:normal_w-2.0*sh,h:normal_h}}else{full};
+                        let r = RectF { x: row.x + LIVE_PAD, y: (row.h - LIVE_ART) / 2.0, w: LIVE_ART, h: LIVE_ART };
                         match &l.art {
                             Some(bmp) => p.image(bmp, r, 7.0),
                             None => p.icon('\u{E8D6}', r, 13.0, l.color),
@@ -1176,9 +1181,10 @@ impl App {
                             // Artwork is the only music indicator in the closed pill.
                             // The rest of the pill stays a clock and date.
                             let extra=crate::layout::MUSIC_CLOCK_EXTRA;
-                            let clock=RectF{x:full.x+extra,w:(full.w-extra).max(0.0),..full};
+                            let clock=RectF{x:row.x+extra,w:(row.w-extra).max(0.0),..row};
                             let dot=panels.iter().find_map(|p|p.strip_indicator());
                             draw_idle(p,clock,&theme,dot,panels.iter().find_map(|p|p.countdown()));
+                            if lyrics_row{screen_lyrics.draw(p,RectF{x:full.x,y:row.h,w:full.w,h:full.h-row.h});}
                         } else {
                             match live_middle(size, clock_on) {
                                 LiveMiddle::Title => draw_live_title(p, live_title_area(full), l, &theme),
@@ -1617,14 +1623,15 @@ impl App {
         self.screen_lyrics.set(on);
         self.update_screen_lyrics();
         self.redraw();
-        Ok(if on{"On-screen lyrics enabled. Synced lyrics appear while music plays."}else{"On-screen lyrics disabled."}.into())
+        Ok(if on{"Island lyrics enabled. Synced lyrics appear below the clock while music plays."}else{"On-screen lyrics disabled."}.into())
     }
 
     fn update_screen_lyrics(&mut self){
         let allowed=!self.paused&&self.presence!=Presence::Hidden
             &&self.panels.iter().any(|p|p.id()==PanelId::Music);
-        let want=self.screen_lyrics.refresh(allowed,&self.tx,&self.dev,&self.monitor,
-            self.cfg.current.active_theme(),Self::now_ms());
+        let want=self.screen_lyrics.refresh(allowed,&self.tx,Self::now_ms());
+        let want=want.map(|ms|if self.size==SizeClass::Music{ms}else{ms.max(250)});
+        if self.size==SizeClass::Music {self.redraw();}
         if want!=self.screen_lyrics_timer{
             self.screen_lyrics_timer=want;
             unsafe{
