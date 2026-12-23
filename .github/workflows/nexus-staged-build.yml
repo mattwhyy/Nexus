@@ -1,0 +1,146 @@
+name: Nexus staged unified build
+
+# This workflow cannot publish a production release. The initial push only
+# starts one full build; later feature commits do not automatically repeat it.
+on:
+  push:
+    branches: [nexus-integrations]
+    paths:
+      - '.github/workflows/nexus-staged-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-staged-unified-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/nexus-integrations'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cache downloaded Rust dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: windows-nexus-cargo-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/Cargo.toml', 'PixelPerch/Cargo.toml') }}
+          restore-keys: windows-nexus-cargo-
+      - name: Identify Rust toolchain
+        id: rust
+        shell: pwsh
+        run: |
+          $version = rustc -Vv | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify Rust toolchain.' }
+          $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($version))).Replace('-', '').ToLowerInvariant()
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+      - name: Restore compiled Rust artifacts
+        id: compiled
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            rustyfiles/target/fast/.fingerprint
+            rustyfiles/target/fast/build
+            rustyfiles/target/fast/deps
+            rustyfiles/target/fast/incremental
+          key: windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-${{ github.sha }}
+          restore-keys: |
+            windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-${{ hashFiles('rustyfiles/Cargo.lock', 'rustyfiles/**/Cargo.toml', 'PixelPerch/Cargo.toml', 'rustyfiles/.cargo/config.toml') }}-
+            windows-nexus-fast-v1-${{ runner.arch }}-${{ steps.rust.outputs.hash }}-
+      - name: Restore unchanged source timestamps
+        shell: pwsh
+        run: |
+          # Restore only identical tracked Git blobs using the cached manifest.
+          $manifest = Join-Path $env:GITHUB_WORKSPACE 'rustyfiles/target/fast/.fingerprint/nexus-source-mtimes.json'
+          $old = @{}
+          if (Test-Path -LiteralPath $manifest) {
+            try { $old = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json -AsHashtable }
+            catch { Write-Warning 'Ignoring unreadable source timestamp manifest.' }
+          }
+          $next = @{}
+          $restored = 0
+          foreach ($line in (git -c core.quotepath=false ls-files --stage)) {
+            if ($line -notmatch '^100(?:644|755) ([0-9a-f]{40,64}) 0\t(.+)$') { continue }
+            $blob = $Matches[1]
+            $rel = $Matches[2]
+            if ($rel -notmatch '^(rustyfiles|PixelPerch)/') { continue }
+            $path = Join-Path $env:GITHUB_WORKSPACE $rel
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+            if ($old.Contains($rel) -and $old[$rel].blob -eq $blob) {
+              try {
+                $stamp = [DateTime]::new([long]$old[$rel].ticks, [DateTimeKind]::Utc)
+                [IO.File]::SetLastWriteTimeUtc($path, $stamp)
+                $restored++
+              } catch { Write-Warning "Could not restore timestamp for $rel" }
+            }
+            $next[$rel] = @{ blob = $blob; ticks = [string]([IO.File]::GetLastWriteTimeUtc($path).Ticks) }
+          }
+          # nexus-task/build.rs watches the locale directory itself to notice
+          # additions/removals. A fresh checkout otherwise dirties the crate
+          # even when every locale file and the whole tracked tree are identical.
+          $localeRel = 'rustyfiles/crates/nexus-task/locales'
+          $localePath = Join-Path $env:GITHUB_WORKSPACE $localeRel
+          $localeTree = git rev-parse "HEAD:$localeRel"
+          if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $localePath -PathType Container)) {
+            $directoryKey = "dir:$localeRel"
+            if ($old.Contains($directoryKey) -and $old[$directoryKey].blob -eq $localeTree) {
+              try {
+                [IO.Directory]::SetLastWriteTimeUtc($localePath, [DateTime]::new([long]$old[$directoryKey].ticks, [DateTimeKind]::Utc))
+              } catch { Write-Warning 'Could not restore unchanged locale directory timestamp.' }
+            }
+            $next[$directoryKey] = @{ blob = $localeTree; ticks = [string]([IO.Directory]::GetLastWriteTimeUtc($localePath).Ticks) }
+          }
+          New-Item -ItemType Directory -Force -Path (Split-Path $manifest) | Out-Null
+          $next | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $manifest -Encoding utf8
+          Write-Host "Restored timestamps for $restored unchanged tracked files."
+      - name: Build and package the unified executable
+        shell: pwsh
+        run: |
+          ./Build.ps1 -Timings
+          if ($LASTEXITCODE -ne 0) { throw 'Unified staging build failed.' }
+      - name: Validate resolved dependencies and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'dist/Nexus'
+          foreach ($file in @('Nexus.exe','LICENSE-Fend','LICENSE-HyperTask','Update.ps1','desktop-update-core.ps1','build-revision.txt','assistant/runtime/groq-worker.mjs')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) { throw "Missing bundle file: $file" }
+          }
+          if ((Get-Content -LiteralPath "$bundle/build-revision.txt" -Raw).Trim() -ne $env:GITHUB_SHA) { throw 'Build revision mismatch.' }
+          if (Test-Path -LiteralPath "$bundle/NexusExplorer.exe") { throw 'Unexpected legacy executable.' }
+          if (-not (Select-String -Path 'rustyfiles/Cargo.lock' -Pattern '^name = "fend-core"$' -Quiet)) { throw 'Fend dependency missing from resolved lockfile.' }
+          Get-FileHash -LiteralPath "$bundle/Nexus.exe" -Algorithm SHA256 | Format-List
+          git diff --stat -- rustyfiles/Cargo.lock PixelPerch/Cargo.lock
+      - name: Upload non-publishing test bundle and resolved workspace lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-staging-windows-${{ github.sha }}
+          path: |
+            dist/Nexus
+            rustyfiles/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
+      - name: Test native Task Manager history
+        shell: pwsh
+        run: |
+          Push-Location rustyfiles
+          try {
+            cargo test --profile fast -p nexus-task --lib history::tests --locked
+            if ($LASTEXITCODE -ne 0) { throw 'Task Manager history tests failed.' }
+          } finally { Pop-Location }
+      - name: Upload compilation timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: nexus-staging-timings
+          path: rustyfiles/target/cargo-timings/cargo-timing*.html
+          if-no-files-found: ignore
+          retention-days: 7

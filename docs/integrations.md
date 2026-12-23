@@ -63,3 +63,9 @@ Before release: confirm CLI/model license and checksum, test Windows microphone 
 ## Release gates
 
 Start from a successful baseline. Check relevant unit tests and Windows smoke tests before publishing; check dependencies and required notices; preserve data and rollback. Measure combined idle CPU and private memory against baseline, no permanent extra process, and no new inference usage for local commands. Keep Cloudtap untouched. Each batch must be separately reversible.
+
+## Unified build validation checkpoint
+
+The seven initial implementation batches are now staged. Focused shell and helper checks for d0abf2d229d6fe878b1eaf06fb3babc5fd0de2b4 succeeded (run 51454291170); this does not validate the GPUI Task Manager or full workspace link. The dedicated nexus-staged-build workflow restores production-compatible Cargo caches read-only, packages the actual unified executable without publishing, checks required bundle files and revision, retains the generated workspace lockfile with the staging artifact for review, and runs native Task Manager history tests. The full build is triggered on this workflow's initial change only, not every integration commit. Do not advance the production branch merely because the standalone shell tests passed.
+
+Remaining acceptance: review resolved lockfile changes; actual Windows interactive smoke tests for the island, Explorer, Task Manager, updater and shell recovery; compare idle CPU/private memory and startup time with the existing release on the same machine; verify Cloudtap single-instance and lyric bridge locally. The Glimpse CLI/model is not bundled or enabled by default. A staging artifact is for testing, not an Update now release. Do not install over a running production shell without a tested backup/rollback.
