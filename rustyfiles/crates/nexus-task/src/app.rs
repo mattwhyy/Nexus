@@ -1192,7 +1192,13 @@ impl TaskManager {
                     let _ = std::process::Command::new(exe).arg("--settings=general/task-manager").spawn();
                 }
             });
-        let right = h_flex().gap_1().mr_2().child(settings).child(task_manager).children(elevate);
+        let inspector=Button::new("window-inspector")
+            .label("Inspect windows").ghost().small().tooltip("Find hidden or transparent windows and their owning processes")
+            .on_click(cx.listener(|this,_,window,cx|{
+                let names=this.last.as_ref().map(|snap|snap.procs.iter().map(|p|(p.pid,p.name.clone())).collect()).unwrap_or_default();
+                crate::window_inspector::open(names,window,cx);
+            }));
+        let right = h_flex().gap_1().mr_2().child(inspector).child(settings).child(task_manager).children(elevate);
         h_flex().w_full().pr_1().justify_between().child(left).child(right).into_any_element()
     }
 }
