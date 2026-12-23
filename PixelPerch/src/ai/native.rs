@@ -96,7 +96,7 @@ fn button(p:&mut Painter,r:RectF,label:&str,id:usize,primary:bool,enabled:bool,h
 impl NativeAssistant{
     pub fn on_open(&mut self,ctx:&mut Ctx){
         if !self.checked&&self.active.is_none(){self.refresh(ctx)}
-        if self.voice_status.is_empty(){self.voice_status="Voice off · mic to speak · top mic for hands-free".into();}
+        if self.voice_status.is_empty(){self.voice_status="Voice off · tap the mic to speak".into();}
     }
     pub fn on_close(&mut self){
         self.input.keys.release();
@@ -374,7 +374,7 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
-    pub fn tick_ms(&self)->Option<u32>{Some(if self.active.is_some()||self.marking{33}else{66})}
+    pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking{Some(33)}else if self.input.keys.active(){Some(250)}else{None}}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
     pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
         if self.active.is_some()||!self.annotation.contains(x,y){return false}
@@ -490,7 +490,7 @@ impl NativeAssistant{
         self.annotation=RectF::default();
         if area.h<80.0||area.w<200.0{return}
         let head=RectF{h:32.0,..area};
-        orb(p,head.x+15.0,head.y+16.0,11.0,t.accent,self.active.is_some());
+        if self.active.is_some(){orb(p,head.x+15.0,head.y+16.0,11.0,t.accent,true)}else{orb_static(p,head.x+15.0,head.y+16.0,11.0,t.accent)}
         // Small icon controls, separate from the provider/model selector.
         let mut right=head.x+head.w;
         let mut icon=|p:&mut Painter,glyph,id,on,enabled,hits:&mut Vec<HitRegion>|{
@@ -500,7 +500,6 @@ impl NativeAssistant{
         icon(p,'\u{E8AC}',DISCONNECT,false,idle&&connected,hits);
         icon(p,'\u{E9D9}',USAGE_DETAILS,self.usage_details,true,hits);
         icon(p,'\u{E710}',NEW,false,idle,hits);
-        icon(p,'\u{E720}',VOICE_WAKE,self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Wake),true,hits);
         if !connected{icon(p,'\u{E72C}',REFRESH,false,idle,hits);}
         let mut x=head.x+34.0;
         p.text("AI Assistant",RectF{x,y:head.y+2.0,w:if connected{(right-x-4.0).max(1.0)}else{(right-x-4.0).clamp(1.0,160.0)},h:27.0},&TextStyle{size:12.0,weight:600,color:t.text,..Default::default()});
@@ -513,9 +512,11 @@ impl NativeAssistant{
         if !self.status.is_empty(){p.text(&self.status,status,&style(t.subtext,11.0));}
         let mut top=if self.status.is_empty(){head.y+head.h+8.0}else{status.y+status.h+6.0};
         if !self.voice_status.is_empty(){
-            let r=RectF{x:area.x+2.0,y:top,w:area.w-4.0,h:18.0};
+            let toggle=RectF{x:area.x+area.w-92.0,y:top,w:92.0,h:20.0};
+            let r=RectF{x:area.x+2.0,y:top,w:(area.w-102.0).max(1.0),h:20.0};
             p.text(&self.voice_status,r,&style(if self.voice_ready{t.accent}else{t.subtext},11.0));
-            top+=22.0;
+            button(p,toggle,if self.voice.is_some(){"Turn off"}else{"Hands-free"},VOICE_WAKE,self.voice.is_some(),true,hits);
+            top+=24.0;
         }
         if self.usage_details{
             let r=RectF{x:area.x,y:top,w:area.w,h:20.0};
@@ -588,7 +589,8 @@ impl NativeAssistant{
         self.input.draw(p,input.inset(11.0),if connected{"Message Nexus…"}else{"Type a local command…"},12.5);
         if idle{hits.push(HitRegion{rect:input,action:Action::Ai(INPUT),drag:false});}
         icon_button(p,capture,'\u{E722}',CAPTURE,false,idle,hits);
-        icon_button(p,mic,'\u{E720}',VOICE_ONCE,self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once),idle||self.voice.is_some(),hits);
+        let once=self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once);
+        icon_button(p,mic,'\u{E720}',VOICE_ONCE,once,once||(idle&&self.voice.is_none()),hits);
         let local=self.attachment.is_none()&&Self::local_operation(self.input.text()).is_some();
         icon_button(p,send,if idle{'\u{E724}'}else{'\u{E71A}'},if idle{SEND}else{STOP},true,!idle||local||(connected&&self.selected.is_some()),hits);
     }
