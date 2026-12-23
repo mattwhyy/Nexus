@@ -504,6 +504,8 @@ impl App {
                 config::watch::spawn(dir, tx.clone());
             }
         }
+        let mut screen_lyrics=crate::music::screen_lyrics::Overlay::default();
+        screen_lyrics.set(cfg!(feature="nexus")&&cfg.music.screen_lyrics);
         let mut app = App {
             cfg: ConfigHolder { current: cfg },
             config_text: read_config_text(),
@@ -511,7 +513,7 @@ impl App {
             rx,
             dev,
             visual,
-            screen_lyrics: Default::default(),
+            screen_lyrics,
             screen_lyrics_timer: false,
             tinted: None,
             solid_now: false,
@@ -1585,7 +1587,7 @@ impl App {
                 if let Err(e)=self.set_screen_lyrics(!crate::music::screen_lyrics::enabled()){
                     log::debug(&e);
                 }
-                true
+                false
             }
             Action::Update => {
                 self.install_update();
@@ -1602,6 +1604,10 @@ impl App {
     fn set_screen_lyrics(&mut self,on:bool)->std::result::Result<String,String>{
         if on&&!self.panels.iter().any(|p|p.id()==PanelId::Music){
             return Err("Enable the Music tab before turning on screen lyrics.".into())
+        }
+        if self.cfg.current.music.screen_lyrics!=on{
+            crate::settings::edit::save_key("music","screen_lyrics",if on{"true"}else{"false"})?;
+            self.cfg.current.music.screen_lyrics=on;
         }
         self.screen_lyrics.set(on);
         self.update_screen_lyrics();
@@ -1848,6 +1854,8 @@ impl App {
     }
 
     fn apply_config(&mut self) {
+        let lyrics_on=cfg!(feature="nexus")&&self.cfg.current.music.screen_lyrics;
+        if lyrics_on!=crate::music::screen_lyrics::enabled(){self.screen_lyrics.set(lyrics_on);}
         // Settings may have switched it already; the words are drawn again below.
         if crate::i18n::apply(&self.cfg.current.general.language) {
             // Changed in the file: an open Settings window follows too.
