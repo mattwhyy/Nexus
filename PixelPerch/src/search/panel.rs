@@ -68,6 +68,7 @@ pub enum SearchAction {
 pub struct SearchPanel {
     field: Field,
     apps: Vec<AppItem>,
+    apps_requested: Option<std::time::Instant>,
     /// The files for what is typed (or was, until new ones come).
     files: Vec<String>,
     /// Windows' search can't be asked.
@@ -347,8 +348,13 @@ impl Panel for SearchPanel {
 
     fn on_open(&mut self, ctx: &mut Ctx) {
         let shell = self.shell.get_or_insert_with(|| Shell::start(ctx.tx.clone()));
-        // Apps may have been installed since; the old list serves meanwhile.
-        shell.apps();
+        // The panel retains its last app list. Avoid piling up identical
+        // COM enumeration requests when the island is reopened rapidly.
+        // A new installation will be picked up on a later open.
+        if self.apps_requested.is_none_or(|t|t.elapsed()>=std::time::Duration::from_secs(15)){
+            self.apps_requested=Some(std::time::Instant::now());
+            shell.apps();
+        }
         self.index.get_or_insert_with(|| Files::start(ctx.tx.clone()));
         if !self.recent.is_loaded() {
             self.recent = Recent::load(data_dir().join("search.json"));
@@ -458,6 +464,11 @@ impl Panel for SearchPanel {
         let AppEvent::Search(news) = e else { return false };
         match news {
             News::Apps(list) => {
+                if list.is_empty() && !self.apps.is_empty() {
+                    // A temporarily unavailable AppsFolder is not an uninstall.
+                    self.apps_requested=None;
+                    return false;
+                }
                 self.apps = list.clone();
                 self.refresh();
             }
