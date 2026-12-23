@@ -57,7 +57,7 @@ fn read(shot: Shot) -> Result<String, String> {
         let recognized = engine.RecognizeAsync(&bitmap)?.join()?;
         let mut lines = Vec::new();
         for line in recognized.Lines()? {
-            lines.push(line.Text()?.to_string());
+            lines.push(line.Text()?.to_string_lossy());
         }
         Ok(lines.join("\r\n"))
     })().map_err(|_| "Windows could not read text from the selected region.".to_string())?;

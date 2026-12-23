@@ -26,6 +26,12 @@ Retain the native shell picker for region/window/display selection and Assistant
 
 No Tauri frontend or upstream updater has been added; this is a native implementation inspired by Kiri. The standalone GPUI snip remains separate pending a common backend and interprocess routing review. Annotation editor, true redaction, QR, scrolling capture, richer history and recording are still outstanding. Test OCR on a real Windows desktop, mixed DPI, hotkey conflicts, cancellation, clipboard behavior and memory limits before publication.
 
+## Batch 5: Quiet-inspired Notes (initial implementation)
+
+Extend the existing native Notes widget, shared with the Assistant, with full-content word search, pin metadata and pin-first display, and explicit UTF-8 Markdown export to the local notes-exports directory using unique filenames. Existing JSON notes remain readable without migration; a damaged or unreadable notes file now blocks writes instead of risking data loss. No upstream source copied. Quiet's current fdl_core, even without Mermaid, brings SQLite, cloud sync, Git, cryptographic and keyring dependencies. Keep this initial batch dependency-free; evaluate a narrow document/editor subset separately before committing to a full-size native editor. Folder/tag management, rendered Markdown, attachments, full-size app and a shared document library remain outstanding.
+
+Capture compilation fix: enable the Windows Globalization projection for language selection and use HSTRING::to_string_lossy for the pinned windows 0.101 crate. These changes address the three observed compiler errors, pending CI.
+
 ## Next independently validated batches
 
 1. EcoPaste-inspired clipboard: retain the existing event listener and DPAPI path; add whole-history deduplication, favorites/groups, privacy exclusions, retention and bounded search. Upstream now uses Go; no Go runtime.

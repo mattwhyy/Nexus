@@ -14,6 +14,7 @@ use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
+use crate::ui::field::Field;
 use crate::ui::painter::{Align, Painter, TextStyle};
 use crate::ui::textbox::TextBox;
 
@@ -32,11 +33,17 @@ const DANGER: Rgba = Rgba(0xFF, 0x6B, 0x62, 0xFF);
 
 const GLYPH_NEW: char = '\u{E710}';
 const GLYPH_DELETE: char = '\u{E74D}';
+const GLYPH_PIN: char = '\u{E718}';
+const GLYPH_PINNED: char = '\u{E840}';
+const GLYPH_EXPORT: char = '\u{E74E}';
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum NoteAction {
     New,
     Open(usize),
+    Search,
+    TogglePin,
+    Export,
     /// The open one; only the second click does it.
     Delete,
 }
@@ -46,6 +53,10 @@ pub struct NotesPanel {
     notes: Vec<Note>,
     open: usize,
     text: TextBox,
+    search: Field,
+    // Failed reads must not turn into destructive empty-history writes.
+    storage_error: Option<String>,
+    status: String,
     /// Where they are kept, once read.
     file: Option<PathBuf>,
     /// Written in since it was saved.
@@ -68,7 +79,14 @@ impl NotesPanel {
     }
 
     fn load(&mut self, file: PathBuf) {
-        self.notes = tidied(&kept::load::<Vec<Note>>(&file));
+        match kept::read(&file) {
+            Ok(bytes) => match serde_json::from_slice::<Vec<Note>>(&bytes) {
+                Ok(notes) => self.notes = tidied(&notes),
+                Err(_) => self.storage_error = Some("Notes could not be read. Original file preserved.".into()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => self.storage_error = Some("Notes storage is unavailable. Original file preserved.".into()),
+        }
         self.file = Some(file);
         self.open_note(0);
     }
@@ -76,7 +94,7 @@ impl NotesPanel {
     /// There always is an open one: a blank one when there are none.
     fn open_note(&mut self, i: usize) {
         if self.notes.is_empty() {
-            self.notes.push(Note { text: String::new(), at_ms: now_unix_ms() });
+            self.notes.push(Note::new(String::new(), now_unix_ms()));
         }
         self.open = i.min(self.notes.len() - 1);
         self.text.set(&self.notes[self.open].text);
@@ -87,20 +105,24 @@ impl NotesPanel {
     fn written(&mut self) {
         let Some(n) = self.notes.get_mut(self.open) else { return };
         if n.text != self.text.text() {
-            *n = Note { text: self.text.text().to_string(), at_ms: now_unix_ms() };
+            n.text = self.text.text().to_string();
+            n.at_ms = now_unix_ms();
             self.dirty = true;
         }
     }
 
     fn save(&mut self, at_once: bool) {
-        if !self.dirty || (!at_once && tick_ms().saturating_sub(self.saved_at) < SAVE_MS) {
+        if self.storage_error.is_some() || !self.dirty || (!at_once && tick_ms().saturating_sub(self.saved_at) < SAVE_MS) {
             return;
         }
         let Some(file) = &self.file else { return };
         self.saved_at = tick_ms();
         match kept::save(file, &tidied(&self.notes)) {
             Ok(()) => self.dirty = false,
-            Err(e) => log::debug(&format!("keeping the notes failed: {e}")),
+            Err(e) => {
+                self.status = "Could not save notes.".into();
+                log::debug(&format!("keeping the notes failed: {e}"));
+            }
         }
     }
 
@@ -109,7 +131,9 @@ impl NotesPanel {
             return;
         }
         self.notes.retain(|n| !n.is_blank());
-        self.notes.insert(0, Note { text: String::new(), at_ms: now_unix_ms() });
+        self.notes.insert(0, Note::new(String::new(), now_unix_ms()));
+        self.search.text.clear();
+        self.status.clear();
         self.scroll = 0.0;
         self.open_note(0);
     }
@@ -125,6 +149,32 @@ impl NotesPanel {
         self.save(true);
     }
 
+    fn toggle_pin(&mut self) {
+        let Some(n) = self.notes.get_mut(self.open).filter(|n| !n.is_blank()) else { return };
+        n.pinned = !n.pinned;
+        self.dirty = true;
+        // Keep the open note stable; sort only on close, or when rendering.
+        self.scroll = 0.0;
+        self.save(true);
+    }
+
+    fn export(&mut self) {
+        let Some(note) = self.notes.get(self.open).filter(|n| !n.is_blank()) else { return };
+        // Explicit export, never automatic. A fixed safe stem, create-new
+        // semantics and original UTF-8 bytes prevent traversal or overwrites.
+        let dir = data_dir().join("notes-exports");
+        let result = std::fs::create_dir_all(&dir).and_then(|_| {
+            crate::tools::convert::write_new(&dir, "Note", "md", note.text.as_bytes())
+        });
+        match result {
+            Ok(_) => {
+                self.status = "Markdown exported".into();
+                crate::controls::system::open(&dir.to_string_lossy());
+            }
+            Err(_) => self.status = "Markdown export failed".into(),
+        }
+    }
+
     fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let new = RectF { h: ROW_H, ..r };
@@ -134,14 +184,26 @@ impl NotesPanel {
         p.text(if full { tr("No more fit") } else { tr("New note") }, RectF { x: new.x + 34.0, w: new.w - 40.0, ..new }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
         hits.push(HitRegion { rect: new, action: Action::Note(NoteAction::New), drag: false });
 
-        let list = RectF { y: r.y + ROW_H + 6.0, h: r.h - ROW_H - 6.0, ..r };
+        let search = RectF { y: new.y + new.h + 6.0, h: 26.0, ..r };
+        p.round_rect(search, 8.0, faint(theme.text, 0x14));
+        self.search.draw(p, RectF { x: search.x + 8.0, w: search.w - 16.0, ..search }, "Search notes", 11.5);
+        hits.push(HitRegion { rect: search, action: Action::Note(NoteAction::Search), drag: false });
+        let list = RectF { y: search.y + search.h + 6.0, h: (r.y + r.h - search.y - search.h - 6.0).max(0.0), ..r };
         self.list = list;
-        let all = self.notes.len() as f32 * (ROW_H + ROW_GAP) - ROW_GAP;
+        let mut visible: Vec<usize> = self.notes.iter().enumerate()
+            .filter(|(_, n)| n.matches(&self.search.text))
+            .map(|(i, _)| i).collect();
+        visible.sort_by_key(|i| (std::cmp::Reverse(self.notes[*i].pinned), std::cmp::Reverse(self.notes[*i].at_ms)));
+        let all = (visible.len() as f32 * (ROW_H + ROW_GAP) - ROW_GAP).max(0.0);
         self.scroll = self.scroll.min(all - list.h).max(0.0);
         crate::ui::scroll::report(list, self.scroll, all, false);
         p.push_clip(list);
-        for (i, n) in self.notes.iter().enumerate() {
-            let row = RectF { y: list.y + i as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..list };
+        if visible.is_empty() {
+            p.text("No matching notes", list, &TextStyle { size: 11.5, color: theme.subtext, align: Align::Center, ..Default::default() });
+        }
+        for (pos, i) in visible.into_iter().enumerate() {
+            let n = &self.notes[i];
+            let row = RectF { y: list.y + pos as f32 * (ROW_H + ROW_GAP) - self.scroll, h: ROW_H, ..list };
             if row.y + row.h <= list.y || row.y >= list.y + list.h {
                 continue;
             }
@@ -150,7 +212,9 @@ impl NotesPanel {
                 p.round_rect(row, 9.0, faint(theme.text, 0x1C));
             }
             let color = if on { theme.text } else { theme.subtext };
-            p.text(n.title(), RectF { x: row.x + 12.0, w: row.w - 20.0, ..row }, &TextStyle { size: 12.5, weight: if on { 600 } else { 400 }, color, ..TextStyle::default() });
+            if n.pinned { p.icon(GLYPH_PINNED, RectF { x: row.x + 5.0, w: 17.0, ..row }, 10.0, theme.accent); }
+            let inset = if n.pinned { 26.0 } else { 12.0 };
+            p.text(n.title(), RectF { x: row.x + inset, w: row.w - inset - 8.0, ..row }, &TextStyle { size: 12.5, weight: if on { 600 } else { 400 }, color, ..TextStyle::default() });
             let top = row.y.max(list.y);
             let seen = RectF { y: top, h: (row.y + row.h).min(list.y + list.h) - top, ..row };
             hits.push(HitRegion { rect: seen, action: Action::Note(NoteAction::Open(i)), drag: false });
@@ -163,12 +227,17 @@ impl NotesPanel {
         p.round_rect(r, RADIUS, faint(theme.text, if self.text.keys.active() { 0x1C } else { 0x12 }));
         let foot = RectF { x: r.x + PAD, y: r.y + r.h - FOOT_H - 6.0, w: r.w - 2.0 * PAD, h: FOOT_H };
         let area = RectF { x: r.x + PAD, y: r.y + PAD - 2.0, w: r.w - 2.0 * PAD, h: foot.y - r.y - PAD - 2.0 };
+        if let Some(error) = &self.storage_error {
+            p.text(error, area, &TextStyle { size: TEXT, color: theme.subtext, ellipsis: false, ..Default::default() });
+            return;
+        }
         self.text.draw(p, area, tr("Write something down…"), TEXT);
         let Some(n) = self.notes.get(self.open).filter(|n| !n.is_blank()) else { return };
         let small = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
         let now = now_unix_ms();
         let words = if now - n.at_ms < 60_000 { tr("Saved just now").to_string() } else { trf("Saved {} ago", &[&relative_time(now, n.at_ms)]) };
-        p.text(if self.dirty { "…" } else { &words }, RectF { w: foot.w - 110.0, ..foot }, &small);
+        let status = if self.dirty { "…" } else if !self.status.is_empty() { &self.status } else { &words };
+        p.text(status, RectF { w: (foot.w - 158.0).max(1.0), ..foot }, &small);
         let bin = if clear_confirmed(self.delete_armed, tick_ms()) {
             let b = RectF { x: foot.x + foot.w - 96.0, w: 100.0, ..foot };
             p.round_rect(b, b.h / 2.0, faint(DANGER, 0x33));
@@ -180,6 +249,14 @@ impl NotesPanel {
             b
         };
         hits.push(HitRegion { rect: bin, action: Action::Note(NoteAction::Delete), drag: false });
+        if bin.x - foot.x >= 52.0 {
+            let pin = RectF { x: bin.x - 24.0, w: 22.0, ..foot };
+            let export = RectF { x: pin.x - 24.0, ..pin };
+            p.icon(if n.pinned { GLYPH_PINNED } else { GLYPH_PIN }, pin, 12.0, if n.pinned { theme.accent } else { theme.subtext });
+            p.icon(GLYPH_EXPORT, export, 12.0, theme.subtext);
+            hits.push(HitRegion { rect: pin, action: Action::Note(NoteAction::TogglePin), drag: false });
+            hits.push(HitRegion { rect: export, action: Action::Note(NoteAction::Export), drag: false });
+        }
     }
 }
 
@@ -195,6 +272,7 @@ impl Panel for NotesPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.search.release();
         self.text.keys.release();
         self.written();
         self.save(true);
@@ -215,13 +293,22 @@ impl Panel for NotesPanel {
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Note(a) = a else { return false };
+        if self.storage_error.is_some() { return true; }
         self.written();
+        self.status.clear();
         match a {
             NoteAction::New => {
+                self.search.release();
                 self.new_note();
                 self.text.keys.focus(ctx.hwnd);
             }
-            NoteAction::Open(i) => self.open_note(*i),
+            NoteAction::Open(i) => { self.search.release(); self.open_note(*i); }
+            NoteAction::Search => {
+                self.text.keys.release();
+                self.search.focus(ctx.hwnd);
+            }
+            NoteAction::TogglePin => self.toggle_pin(),
+            NoteAction::Export => self.export(),
             NoteAction::Delete => self.delete(),
         }
         true
@@ -234,12 +321,13 @@ impl Panel for NotesPanel {
         if self.file.is_none() { self.load(data_dir().join("notes.json")); }
         self.written();
         let result = (|| {
+            if self.storage_error.is_some() { return Err("Notes storage is unavailable.".into()); }
             if self.notes.iter().any(|n| n.text == *text) {
                 return Ok(serde_json::json!({"created":false,"already_exists":true}));
             }
             let mut next = tidied(&self.notes);
             if next.len() >= MOST { return Err("The Nexus notes list is full.".into()); }
-            next.insert(0, Note { text: text.clone(), at_ms: now_unix_ms() });
+            next.insert(0, Note::new(text.clone(), now_unix_ms()));
             let file = self.file.as_ref().ok_or_else(|| "Notes storage unavailable.".to_string())?;
             kept::save(file, &next).map_err(|_| "Could not save the note.".to_string())?;
             self.notes = next;
@@ -259,6 +347,13 @@ impl Panel for NotesPanel {
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
+        if self.storage_error.is_some() { return false; }
+        if self.search.active() {
+            if c == '\u{1b}' && self.search.text.is_empty() { self.search.release(); }
+            else { self.search.type_char(c); }
+            self.scroll = 0.0;
+            return true;
+        }
         if !self.text.keys.active() {
             return false;
         }
@@ -272,15 +367,17 @@ impl Panel for NotesPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
+        if self.storage_error.is_some() || self.search.active() { return false; }
         let meant = self.text.keys.active() && self.text.on_key(key);
         self.written();
         meant
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        if !self.text.press(x, y) {
+        if self.storage_error.is_some() || !self.text.press(x, y) {
             return false;
         }
+        self.search.release();
         self.text.keys.focus(ctx.hwnd);
         true
     }
@@ -294,7 +391,7 @@ impl Panel for NotesPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.text.keys.has_keyboard()
+        self.text.keys.has_keyboard() || self.search.has_keyboard()
     }
 
     fn smooth_wheel(&self) -> bool {
@@ -356,6 +453,35 @@ mod tests {
     }
 
     #[test]
+    fn pin_survives_edit_and_save() {
+        let mut n = panel("notes-pin");
+        write(&mut n, "A note");
+        n.toggle_pin();
+        write(&mut n, " edited");
+        n.save(true);
+        assert!(n.notes[n.open].pinned);
+        drop(n);
+        let n = panel("notes-pin");
+        assert!(n.notes[0].pinned);
+        assert_eq!(n.notes[0].text, "A note edited");
+        let _ = std::fs::remove_file(kept::test_file("notes-pin"));
+    }
+
+    #[test]
+    fn unreadable_notes_are_not_overwritten() {
+        let file = kept::test_file("notes-damaged");
+        std::fs::write(&file, b"{bad").unwrap();
+        let mut n = NotesPanel::new();
+        n.load(file.clone());
+        assert!(n.storage_error.is_some());
+        write(&mut n, "new");
+        n.save(true);
+        drop(n);
+        assert_eq!(std::fs::read(&file).unwrap(), b"{bad");
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
     fn new_ones_dont_pile_up_while_blank() {
         let mut n = panel("notes-blank");
         n.new_note();
@@ -386,7 +512,7 @@ mod tests {
     #[test]
     #[ignore = "a picture for the README"]
     fn picture_notes() {
-        let ago = |text: &str, m: i64| Note { text: text.into(), at_ms: now_unix_ms() - m * 60_000 };
+        let ago = |text: &str, m: i64| Note::new(text.into(), now_unix_ms() - m * 60_000);
         let mut n = NotesPanel::new();
         n.notes = vec![
             ago("Trip to the hills\n\nTickets: coach B, seats 14 and 15\nTake: torch, rain jacket, charger\n\nAsk Mira about the guest house", 2),
