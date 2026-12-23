@@ -52,17 +52,17 @@ impl ClipStore {
         ClipStore { items: Vec::new(), max_unpinned }
     }
 
-    /// Adds `item` as the newest. Copying the same thing again bumps the
-    /// newest item instead of duplicating it. Returns image files that
-    /// pruning dropped, for the caller to delete.
+    /// Reuse matching text/link/file entries throughout history, preserving
+    /// their stable ID and pin. Never merge across privacy or app provenance.
+    /// Image content deduplication needs a separate bounded hashing pipeline.
     pub fn add(&mut self, item: ClipItem) -> Vec<String> {
-        if let Some(top) = self.items.first_mut() {
-            if same_content(top, &item) {
-                top.at_ms = item.at_ms;
-                return Vec::new();
-            }
+        if let Some(pos) = self.items.iter().position(|old| same_content(old, &item)) {
+            let mut existing = self.items.remove(pos);
+            existing.at_ms = item.at_ms;
+            self.items.insert(0, existing);
+        } else {
+            self.items.insert(0, item);
         }
-        self.items.insert(0, item);
         self.prune()
     }
 
@@ -124,16 +124,28 @@ impl ClipStore {
         dropped
     }
 
-    /// Items whose text or file names contain `q` (any case), in `tab`.
+    /// Case-insensitive word matching, including source app and file names.
+    /// "is:pinned" narrows the list; "app:code" matches the source app.
+    /// Private payloads and provenance are never examined by a search.
     pub fn search(&self, q: &str, tab: Option<ClipKind>) -> Vec<&ClipItem> {
         let q = q.trim().to_lowercase();
-        self.items
-            .iter()
+        let terms: Vec<&str> = q.split_whitespace().collect();
+        self.items.iter()
             .filter(|i| tab.is_none_or(|t| i.kind == t))
             .filter(|i| {
-                q.is_empty()
-                    || !i.private && i.text.as_ref().is_some_and(|t| t.to_lowercase().contains(&q))
-                    || i.files.iter().any(|f| f.to_lowercase().contains(&q))
+                if terms.is_empty() { return true; }
+                if terms.contains(&"is:pinned") && !i.pinned { return false; }
+                let content_terms = terms.iter().copied().filter(|t| *t != "is:pinned");
+                if i.private { return content_terms.count() == 0; }
+                let text = i.text.as_deref().unwrap_or("").to_lowercase();
+                let app = i.app.as_deref().unwrap_or("").to_lowercase();
+                let files: Vec<String> = i.files.iter().map(|f| f.to_lowercase()).collect();
+                content_terms.into_iter().all(|term| {
+                    if let Some(name) = term.strip_prefix("app:") {
+                        return !name.is_empty() && app.contains(name);
+                    }
+                    text.contains(term) || app.contains(term) || files.iter().any(|f| f.contains(term))
+                })
             })
             .collect()
     }
@@ -174,7 +186,8 @@ impl ClipStore {
 }
 
 fn same_content(a: &ClipItem, b: &ClipItem) -> bool {
-    a.kind == b.kind && a.text == b.text && a.files == b.files && a.kind != ClipKind::Image
+    !a.private && !b.private && a.app == b.app && a.kind == b.kind
+        && a.text == b.text && a.files == b.files && a.kind != ClipKind::Image
 }
 
 /// `Link` for a lone http(s) URL, otherwise `Text`.
@@ -272,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn add_dedupes_against_newest() {
+    fn add_dedupes_across_history_and_preserves_pin() {
         let mut s = ClipStore::new(10);
         s.add(text(1, "a"));
         s.add(text(2, "b"));
@@ -280,8 +293,41 @@ mod tests {
         assert_eq!(s.items.len(), 2);
         assert_eq!(s.items[0].text.as_deref(), Some("b"));
         assert_eq!(s.items[0].at_ms, 3, "bumped to the newest time");
+        s.pin(1, true);
         s.add(text(4, "a"));
-        assert_eq!(s.items.len(), 3, "only the newest item is compared");
+        assert_eq!(s.items.len(), 2);
+        assert_eq!(s.items[0].id, 1);
+        assert!(s.items[0].pinned);
+        assert_eq!(s.items[0].at_ms, 4);
+    }
+
+    #[test]
+    fn dedupe_never_combines_private_or_different_sources() {
+        let mut s = ClipStore::new(10);
+        s.add(text(1, "same"));
+        s.add(secret(2, "same"));
+        s.add(ClipItem { app: Some("editor.exe".into()), ..text(3, "same") });
+        assert_eq!(s.items.len(), 3);
+        assert_eq!(s.search("same", None).len(), 2);
+        s.add(secret(4, "same"));
+        assert_eq!(s.items.len(), 4);
+    }
+
+    #[test]
+    fn search_supports_words_pins_and_app_without_private_payloads() {
+        let mut s = ClipStore::new(10);
+        s.add(ClipItem { app: Some("code.exe".into()), ..text(1, "Nexus build logs") });
+        s.pin(1, true);
+        s.add(ClipItem { app: Some("private.exe".into()), files: vec!["secret-path".into()], ..secret(2, "secret text") });
+        s.add(text(3, "build other"));
+        assert_eq!(s.search("logs nexus", None).len(), 1);
+        assert_eq!(s.search("is:pinned build", None)[0].id, 1);
+        assert_eq!(s.search("app:CODE", None)[0].id, 1);
+        for term in ["secret", "private.exe", "app:private"] {
+            assert!(s.search(term, None).is_empty());
+        }
+        s.pin(2, true);
+        assert_eq!(s.search("is:pinned", None).len(), 2);
     }
 
     #[test]

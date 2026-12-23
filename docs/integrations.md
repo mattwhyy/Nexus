@@ -8,6 +8,12 @@ Use the dependency-free MIT fend-core 1.5.9 (pinned, upstream license retained) 
 
 Before merging: resolve both Cargo graphs, review generated lockfiles, run the nexus-calc tests and existing Search/Assistant tests, and measure latency for malformed and large inputs. A cooperative deadline is not a hard execution limit; move preview computation off the UI thread if profiling shows a stall. Preserve date, decimal-comma, ordinary search and existing Assistant behavior. Test direct and voice command routing, units, invalid input and exact large values. The existing workspace lockfile may be stale independently of these changes; regenerate it with Cargo rather than inventing unrelated resolved dependencies.
 
+## Batch 2: EcoPaste-inspired clipboard (initial implementation)
+
+Implemented within the existing Rust clipboard: whole-history text/link/file deduplication for matching public entries from the same source, preserving the original ID and pin; word search, app: and is:pinned qualifiers, optional pinned filter icon, and no full payload clones during rendering. Marked private non-text copies are skipped because only text is protected by the current DPAPI path. Legacy private images/files are masked and excluded from search and drag-out; this does not retroactively encrypt or remove existing disk data. Count-cap reductions now delete returned image files and mark the store dirty. No Go dependency or new background process.
+
+Remaining: user-defined groups, favorites distinct from pins, expiry settings, rich text/plain-text paste, image hashing, OCR and broader sensitive-content detection. Before merge test migrations, pin stability, separate provenance, private captures, image cleanup, UI layout at narrow widths and existing clipboard operations on Windows.
+
 ## Next independently validated batches
 
 1. EcoPaste-inspired clipboard: retain the existing event listener and DPAPI path; add whole-history deduplication, favorites/groups, privacy exclusions, retention and bounded search. Upstream now uses Go; no Go runtime.

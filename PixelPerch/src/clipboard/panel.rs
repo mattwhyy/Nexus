@@ -67,6 +67,7 @@ const TABS: [(&str, Option<ClipKind>); 5] = [
 pub enum ClipAction {
     Tab(Option<ClipKind>),
     FocusSearch,
+    TogglePinned,
     Copy(u64),
     Pin(u64, bool),
     Delete(u64),
@@ -132,6 +133,7 @@ pub struct ClipPanel {
     store: ClipStore,
     next_id: u64,
     tab: Option<ClipKind>,
+    pinned_only: bool,
     search: Field,
     paused: bool,
     scroll: f32,
@@ -152,6 +154,7 @@ impl ClipPanel {
             store,
             next_id,
             tab: None,
+            pinned_only: false,
             search: Field::default(),
             paused: false,
             scroll: 0.0,
@@ -209,6 +212,9 @@ impl ClipPanel {
     }
 
     fn capture(&mut self, c: Captured, private: bool, app: Option<String>, dev: &RenderDevice) {
+        // DPAPI storage currently protects text only. Never persist marked
+        // private pictures or file paths in the unencrypted image/JSON store.
+        if private && !matches!(&c, Captured::Text(_)) { return; }
         let id = self.next_id;
         let item = match c {
             Captured::Files(files) => ClipItem { files, ..self.item(id, ClipKind::Files) },
@@ -246,6 +252,7 @@ impl ClipPanel {
             return;
         }
         let Some(item) = self.store.items.iter().find(|i| i.id == id) else { return };
+        if item.private { return; }
         let bmp = match (&item.kind, &item.image_file, item.files.first()) {
             (ClipKind::Image, Some(f), _) => std::fs::read(dir().join("images").join(f))
                 .ok()
@@ -300,6 +307,7 @@ impl ClipPanel {
 
     fn drag_out(&mut self, id: u64) {
         let Some(item) = self.store.items.iter().find(|i| i.id == id).cloned() else { return };
+        if item.private { return; }
         let image_path: Vec<String> =
             item.image_file.iter().map(|f| dir().join("images").join(f).to_string_lossy().into_owned()).collect();
         let res = match item.kind {
@@ -361,7 +369,17 @@ impl ClipPanel {
         let field = RectF { x: search.x + 26.0, w: search.w - 32.0, ..search };
         self.search.draw(p, field, tr("Search"), 12.0);
         hits.push(HitRegion { rect: search, action: Action::Clip(ClipAction::FocusSearch), drag: false });
-        if self.paused {
+        // Only add the pin filter when it fits. The is:pinned search
+        // qualifier remains available at narrow widths.
+        if search.x - x >= 28.0 {
+            let pin = RectF { x, y: r.y, w: 24.0, h: r.h };
+            if self.pinned_only { p.round_rect(pin, r.h / 2.0, faint(theme.accent, 0x33)); }
+            p.icon(if self.pinned_only { GLYPH_PINNED } else { GLYPH_PIN }, pin, 12.0,
+                if self.pinned_only { theme.accent } else { theme.subtext });
+            hits.push(HitRegion { rect: pin, action: Action::Clip(ClipAction::TogglePinned), drag: false });
+            x += 28.0;
+        }
+        if self.paused && search.x - x >= 52.0 {
             let note = RectF { x: x + 6.0, w: search.x - x - 12.0, ..r };
             p.text(tr("Paused"), note, &TextStyle { size: 11.0, weight: 600, color: theme.accent, ..TextStyle::default() });
         }
@@ -373,11 +391,11 @@ impl ClipPanel {
         let body = RectF { x: r.x + 10.0, y: r.y + 10.0, w: r.w - 20.0, h: r.h - FOOT_H - 12.0 };
         hits.push(HitRegion { rect: RectF { h: r.h - FOOT_H, ..r }, action: Action::Clip(ClipAction::Copy(it.id)), drag: false });
         match it.kind {
-            ClipKind::Image => match self.thumbs.get(&it.id) {
+            ClipKind::Image if !it.private => match self.thumbs.get(&it.id) {
                 Some(b) => p.image(b, RectF { x: r.x + 4.0, y: r.y + 4.0, w: r.w - 8.0, h: r.h - FOOT_H - 6.0 }, CARD_R - 4.0),
                 None => p.icon(GLYPH_IMAGE, body, 22.0, theme.subtext),
             },
-            ClipKind::Text | ClipKind::Link if it.private => {
+            _ if it.private => {
                 p.icon(GLYPH_LOCK, RectF { w: 20.0, h: 20.0, ..body }, 14.0, theme.accent);
                 let dots = TextStyle { size: 16.0, weight: 700, color: theme.text, ..TextStyle::default() };
                 p.text(&"\u{2022}".repeat(8), RectF { y: body.y + 28.0, h: 22.0, ..body }, &dots);
@@ -397,6 +415,7 @@ impl ClipPanel {
                 let st = TextStyle { size: 11.0, color: theme.accent, ellipsis: false, ..TextStyle::default() };
                 p.text(url, RectF { y: body.y + 46.0, h: body.h - 46.0, ..body }, &st);
             }
+            ClipKind::Image => p.icon(GLYPH_LOCK, body, 22.0, theme.accent),
             ClipKind::Files => {
                 let icon = RectF { x: body.x, y: body.y, w: 32.0, h: 32.0 };
                 match self.thumbs.get(&it.id) {
@@ -442,7 +461,7 @@ impl ClipPanel {
         let theme = p.theme.clone();
         let mid = r.y + r.h / 2.0;
         p.icon(GLYPH_EMPTY, RectF { y: mid - 46.0, h: 30.0, ..r }, 22.0, theme.subtext);
-        let (title, sub) = if self.search.text.is_empty() {
+        let (title, sub) = if self.search.text.is_empty() && !self.pinned_only {
             (tr("Nothing copied yet"), tr("Copy text, links, pictures or files and they show up here"))
         } else {
             (tr("No matches"), tr("Try another word, or another tab"))
@@ -476,7 +495,8 @@ impl Panel for ClipPanel {
         let head = RectF { h: HEAD_H, ..area };
         self.draw_head(p, head, hits);
         let strip = RectF { y: area.y + HEAD_H + 10.0, h: area.h - HEAD_H - 12.0, ..area };
-        let shown: Vec<ClipItem> = self.store.search(&self.search.text, self.tab).into_iter().cloned().collect();
+        let shown: Vec<&ClipItem> = self.store.search(&self.search.text, self.tab).into_iter()
+            .filter(|item| !self.pinned_only || item.pinned).collect();
         if shown.is_empty() {
             self.draw_empty(p, strip);
             return;
@@ -505,6 +525,10 @@ impl Panel for ClipPanel {
                 self.scroll = 0.0;
             }
             ClipAction::FocusSearch => self.search.focus(ctx.hwnd),
+            ClipAction::TogglePinned => {
+                self.pinned_only = !self.pinned_only;
+                self.scroll = 0.0;
+            }
             ClipAction::Copy(id) => {
                 self.search.release();
                 if self.copy_back(*id, ctx.hwnd) {
@@ -569,7 +593,10 @@ impl Panel for ClipPanel {
         }
         if self.max_items != ctx.cfg.clipboard.max_items {
             self.max_items = ctx.cfg.clipboard.max_items;
-            self.store.set_max(self.max_items);
+            let dropped = self.store.set_max(self.max_items);
+            self.delete_files(dropped);
+            self.thumbs.retain(|id, _| self.store.items.iter().any(|item| item.id == *id));
+            self.dirty = true;
         }
         match watch::read(ctx.hwnd, self.paused, ctx.cfg.clipboard.capture_private, &ctx.cfg.clipboard.skip_apps) {
             Some((c, private, app)) => {
