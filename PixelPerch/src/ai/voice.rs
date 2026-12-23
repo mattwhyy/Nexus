@@ -191,6 +191,9 @@ mod tests{
         let apps=vec![("Cloudtap".into(),"cloudtap".into()),("NVIDIA App".into(),"nvidia".into())];
         let g=grammar(&apps,Mode::Wake);
         assert!(g.contains_key("hey nexus open cloudtap"));
+        assert_eq!(g.get("hey nexus turn on lyrics").map(String::as_str),Some("turn on lyrics"));
+        assert_eq!(g.get("hey nexus turn off lyrics").map(String::as_str),Some("turn off lyrics"));
+        assert!(!g.contains_key("turn on lyrics"));
         assert_eq!(g.get("hey nexus open downloads").map(String::as_str),Some("open downloads"));
         assert_eq!(g.get("hey nexus open music folder").map(String::as_str),Some("open music folder"));
         assert!(!g.contains_key("open cloudtap"));
