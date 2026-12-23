@@ -3,6 +3,7 @@
 
 pub mod empty;
 pub mod lyrics;
+pub mod screen_lyrics;
 pub mod panel;
 pub mod session;
 pub mod timeline;
