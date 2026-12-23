@@ -1749,7 +1749,7 @@ impl App {
             AppEvent::AssistantVoice { id, notice: crate::ai::voice::Notice::Command(_) | crate::ai::voice::Notice::Wake } => {
                 if crate::ai::voice::current(id)&&!self.paused&&self.presence!=Presence::Hidden {
                     self.open_assistant();
-                    self.held_until=Some(Self::now_ms()+DOCK_HOLD_MS);
+                    self.held_until=Some(Self::now_ms()+8_500);
                 }
                 self.route_to_panels(&e);
             }
