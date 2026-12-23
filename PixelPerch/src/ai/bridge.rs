@@ -106,7 +106,20 @@ pub fn start(op:Operation,tx:EventSender,groq:bool)->(u64,Arc<AtomicBool>,Kind){
     if let Operation::Quick{action}= &op {
         let action=action.clone();let tx2=tx.clone();let kind=Kind::Turn;
         if std::thread::Builder::new().name("nexus-quick-command".into()).spawn(move||{
-            let result=actions::run_quick(action,&c);
+            let result=match action{
+                actions::QuickAction::ScreenLyrics(on)=>{
+                    let (reply,rx)=std::sync::mpsc::channel();
+                    if c.load(Ordering::Acquire){Err("Request stopped.".into())}
+                    else{
+                        tx2.send(AppEvent::SetScreenLyrics{on,cancel:c.clone(),reply});
+                        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap_or_else(|_|{
+                            c.store(true,Ordering::Release);
+                            Err("Nexus did not confirm the lyrics setting.".into())
+                        })
+                    }
+                }
+                other=>actions::run_quick(other,&c),
+            };
             let text=match &result{Ok(text)=>text.clone(),Err(e)=>e.clone()};
             emit(&tx2,id,Notice::ActionResult{description:text.clone(),result:actions::result(result.map(|_|json!({})))});
             emit(&tx2,id,Notice::Done{kind,value:json!({"text":text,"toolCalls":1,"requests":0,"tokens":0,"local":true})});
