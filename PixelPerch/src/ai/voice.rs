@@ -12,15 +12,17 @@ use std::time::{Duration,Instant};
 use crate::events::{AppEvent,EventSender};
 
 static NEXT:AtomicU64=AtomicU64::new(1);
+static ACTIVE:AtomicU64=AtomicU64::new(0);
+pub fn current(id:u64)->bool{ACTIVE.load(Ordering::Acquire)==id}
 const CONFIDENCE:f64=0.72;
 const MAX_APPS:usize=250;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Mode { Once, Wake, Dictate }
 #[derive(Debug)]
-pub enum Notice { Ready, Command(String), Draft(String), Ended(String) }
+pub enum Notice { Ready, Wake, WakeExpired, Command(String), Draft(String), Spoken, Ended(String) }
 
-pub struct Session { pub id:u64, pub mode:Mode, stop:Arc<AtomicBool> }
-impl Drop for Session { fn drop(&mut self){self.stop.store(true,Ordering::Release)} }
+pub struct Session { pub id:u64, pub mode:Mode, stop:Arc<AtomicBool>, speaking:Arc<AtomicBool> }
+impl Drop for Session { fn drop(&mut self){self.stop.store(true,Ordering::Release);let _=ACTIVE.compare_exchange(self.id,0,Ordering::AcqRel,Ordering::Acquire);} }
 
 const HOST:&str=r#"
 $ErrorActionPreference='Stop'
@@ -64,6 +66,15 @@ try {
         $math.Append($operators)
         $math.Append($numbers)
         $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($math))
+        if ($request.wake) {
+            $bare=[System.Speech.Recognition.GrammarBuilder]::new()
+            $bare.Culture=$info.Culture
+            $bare.Append($prefix)
+            $bare.Append($numbers)
+            $bare.Append($operators)
+            $bare.Append($numbers)
+            $engine.LoadGrammar([System.Speech.Recognition.Grammar]::new($bare))
+        }
     }
     $engine.BabbleTimeout=[TimeSpan]::FromSeconds(2)
     $engine.EndSilenceTimeout=[TimeSpan]::FromMilliseconds(350)
@@ -119,7 +130,7 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
         phrases.entry(spoken).or_insert_with(||command.to_string());
     };
     for (spoken,command) in [
-        ("open cloudtap","open Cloudtap"),("open cloud tap","open Cloudtap"),("open cloutap","open Cloudtap"),
+        ("what can you do","what can you do"),("show commands","what can you do"),("dictate a question","dictate a question"),("open cloudtap","open Cloudtap"),("open cloud tap","open Cloudtap"),("open cloutap","open Cloudtap"),
         ("open nvidia","open Nvidia GeForce"),("open nvidia app","open Nvidia GeForce"),("open nvidia geforce","open Nvidia GeForce"),("open geforce","open Nvidia GeForce"),
         ("play music","play music"),("resume music","play music"),("pause music","pause music"),
         ("next song","next song"),("next track","next song"),("previous song","previous song"),
@@ -161,20 +172,24 @@ fn emit(tx:&EventSender,id:u64,notice:Notice){tx.send(AppEvent::AssistantVoice{i
 pub fn start(mode:Mode,tx:EventSender)->Result<Session,String>{
     let id=NEXT.fetch_add(1,Ordering::Relaxed);
     let stop=Arc::new(AtomicBool::new(false));let cancel=stop.clone();
+    let speaking=Arc::new(AtomicBool::new(false));let feedback=speaking.clone();
     std::thread::Builder::new().name("nexus-voice".into()).spawn(move||{
-        let outcome=run(mode,id,&tx,&cancel);
+        let outcome=run(mode,id,&tx,&cancel,&feedback);
         if !cancel.load(Ordering::Acquire){
             emit(&tx,id,Notice::Ended(outcome.err().unwrap_or_else(||"Voice listening ended.".into())));
         }
     }).map_err(|_|"Could not start speech recognition.".to_string())?;
-    Ok(Session{id,mode,stop})
+    ACTIVE.store(id,Ordering::Release);
+    Ok(Session{id,mode,stop,speaking})
 }
 struct OwnedChild(Child);
 impl Drop for OwnedChild{
     fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
 }
-fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
-    let phrases=if mode==Mode::Dictate{BTreeMap::new()}else{grammar(&app_names(),mode)};
+fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool)->Result<(),String>{
+    let apps=if mode==Mode::Dictate{Vec::new()}else{app_names()};
+    let phrases=if mode==Mode::Dictate{BTreeMap::new()}else{grammar(&apps,mode)};
+    let bare=if mode==Mode::Wake{grammar(&apps,Mode::Once)}else{BTreeMap::new()};
     if stop.load(Ordering::Acquire){return Ok(())}
     let ps=crate::controls::system::system32(r"WindowsPowerShell\v1.0\powershell.exe").ok_or("Windows speech host not found.")?;
     // Pass only the fixed program as EncodedCommand; dynamic phrases are JSON data over stdin.
@@ -187,7 +202,9 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
     let mut child=OwnedChild(child);
     let mut input=child.0.stdin.take().ok_or("Speech input channel unavailable.")?;
     let output=child.0.stdout.take().ok_or("Speech output channel unavailable.")?;
-    let keys:Vec<_>=phrases.keys().collect();
+    let mut keys:Vec<_>=phrases.keys().cloned().chain(bare.keys().cloned()).collect();
+    if mode==Mode::Wake{keys.push("hey nexus".into());}
+    keys.sort();keys.dedup();
     let numbers:Vec<_>=if mode==Mode::Dictate{Vec::new()}else{(0..=1000).map(number).collect()};
     let request=serde_json::json!({"parent":std::process::id(),"wake":mode==Mode::Wake,"dictate":mode==Mode::Dictate,"phrases":keys,"numbers":numbers});
     writeln!(input,"{request}").map_err(|_|"Could not configure Windows speech recognition.")?;
@@ -199,8 +216,9 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
             if line.len()>4096||sender.send(line).is_err(){break}
         }
     }).map_err(|_|"Could not read Windows speech recognition.")?;
-    let started=Instant::now();let mut ready=false;let mut last=None::<Instant>;
+    let started=Instant::now();let mut ready=false;let mut last=None::<Instant>;let mut armed=None::<Instant>;
     loop{
+        if armed.is_some_and(|until|Instant::now()>=until){armed=None;emit(tx,id,Notice::WakeExpired);}
         if stop.load(Ordering::Acquire){return Ok(())}
         match receiver.recv_timeout(Duration::from_millis(100)){
             Ok(line)=>{
@@ -212,12 +230,16 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
                     && text.len()<=4000
                     && last.is_none_or(|t|t.elapsed()>Duration::from_millis(1200))
                     && !stop.load(Ordering::Acquire)
+                    && !speaking.load(Ordering::Acquire)
                 {
                     if mode==Mode::Dictate{
                         let text=text.trim();
                         if !text.is_empty(){emit(tx,id,Notice::Draft(text.to_owned()));return Ok(())}
-                    }else if let Some(command)=phrases.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,mode)){
-                        last=Some(Instant::now());emit(tx,id,Notice::Command(command));
+                    }else if mode==Mode::Wake&&super::actions::app_key(text)=="hey nexus"{
+                        armed=Some(Instant::now()+Duration::from_secs(8));emit(tx,id,Notice::Wake);
+                    }else if let Some(command)=phrases.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,mode))
+                        .or_else(||armed.filter(|until|Instant::now()<*until).and_then(|_|bare.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,Mode::Once)))){
+                        armed=None;last=Some(Instant::now());emit(tx,id,Notice::Command(command));
                         if mode==Mode::Once{return Ok(())}
                     }
                 }
@@ -229,6 +251,46 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool)->Result<(),String>{
         if mode!=Mode::Wake&&started.elapsed()>Duration::from_secs(40){return Ok(())}
     }
 }
+/// Short native Windows speech replies. No external API or helper process.
+/// Ignore recognizer results while speaking and briefly after playback.
+pub fn speak(session:&Session,text:&str,tx:EventSender)->bool{
+    if session.mode!=Mode::Wake||session.speaking.swap(true,Ordering::AcqRel){return false}
+    let id=session.id;let stop=session.stop.clone();let speaking=session.speaking.clone();
+    let text=text.split('\n').next().unwrap_or("").chars().take(180).filter(|c|*c!='\0').collect::<String>();
+    if text.trim().is_empty(){session.speaking.store(false,Ordering::Release);return false}
+    let worker=std::thread::Builder::new().name("nexus-voice-reply".into()).spawn(move||{
+        use windows::Win32::Media::Speech::{ISpVoice,SpVoice,SPF_ASYNC,SPF_IS_NOT_XML,SPF_PURGEBEFORESPEAK};
+        use windows::Win32::System::Com::{CoCreateInstance,CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED,CLSCTX_INPROC_SERVER};
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        use windows::Win32::Foundation::WAIT_OBJECT_0;
+        use windows::core::PCWSTR;
+        if unsafe{CoInitializeEx(None,COINIT_MULTITHREADED)}.is_ok(){
+            unsafe{
+                if let Ok(voice)=CoCreateInstance::<_,ISpVoice>(&SpVoice,None,CLSCTX_INPROC_SERVER){
+                    let wide:Vec<u16>=text.encode_utf16().chain(Some(0)).collect();
+                    let _=voice.SetRate(0);
+                    if !stop.load(Ordering::Acquire)&&voice.Speak(PCWSTR(wide.as_ptr()),(SPF_ASYNC.0|SPF_IS_NOT_XML.0) as u32,None).is_ok(){
+                        let start=Instant::now();
+                        let done=voice.SpeakCompleteEvent();
+                        while !stop.load(Ordering::Acquire)&&start.elapsed()<Duration::from_secs(12){
+                            if WaitForSingleObject(done,80)==WAIT_OBJECT_0{break}
+                        }
+                        if stop.load(Ordering::Acquire)||start.elapsed()>=Duration::from_secs(12){
+                            let _=voice.Speak(PCWSTR::null(),(SPF_ASYNC.0|SPF_PURGEBEFORESPEAK.0) as u32,None);
+                        }
+                    }
+                }
+                CoUninitialize();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(350));
+        speaking.store(false,Ordering::Release);
+        if !stop.load(Ordering::Acquire){emit(&tx,id,Notice::Spoken);}
+    });
+    if worker.is_err(){session.speaking.store(false,Ordering::Release);return false}
+    true
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
