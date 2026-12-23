@@ -1170,6 +1170,8 @@ speed = \"quick\"
         assert_eq!(c.panels, PANELS);
         assert_eq!(c.theme, "glass");
         assert!(!c.music.lyrics);
+        assert!(!c.music.screen_lyrics);
+        assert!(parse("[music]\nscreen_lyrics = true").unwrap().music.screen_lyrics);
         assert_eq!(c.clipboard.max_items, 200);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
