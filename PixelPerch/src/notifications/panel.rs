@@ -167,10 +167,15 @@ impl NotifPanel {
         let items = &kept[..];
         let known: HashSet<u32> = self.store.items.iter().map(|i| i.id).collect();
         let fresh = new_popups(&known, items, &ctx.cfg.notifications.muted_apps, self.primed, &|i| banners.contains(&i.id));
+        // A notification allowed in Windows' center but not as a banner
+        // is still unread; the banner preference only controls popups.
+        let newly_unread = if self.primed {
+            items.iter().filter(|i| !known.contains(&i.id) && !is_muted(&i.app, &ctx.cfg.notifications.muted_apps)).count()
+        } else { 0 };
         if ctx.cfg.popups.notifications {
             self.popups.extend(fresh.iter().map(|i| PopupKind::Notification { app: i.app.clone(), title: i.title.clone(), aumid: i.aumid.clone() }));
         }
-        self.unread = unread_after(self.unread, fresh.len(), self.is_open);
+        self.unread = unread_after(self.unread, newly_unread, self.is_open).min(items.len());
         let ids: HashSet<u32> = items.iter().map(|i| i.id).collect();
         self.store.sync(&ids);
         for i in items {
@@ -193,7 +198,8 @@ impl NotifPanel {
     }
 
     fn dismiss(&mut self, id: u32) {
-        self.store.remove(id);
+        // Windows is authoritative. If a dismissal is rejected, retain
+        // the card rather than hiding it until an unrelated toast arrives.
         if let Some(l) = &self.listener {
             l.dismiss(id);
         }
@@ -417,7 +423,7 @@ impl Panel for NotifPanel {
                     return true;
                 }
                 self.clear_armed = None;
-                self.store.clear();
+                // The listener's next snapshot confirms the operation.
                 if let Some(l) = &self.listener {
                     l.dismiss_all();
                 }
@@ -430,6 +436,12 @@ impl Panel for NotifPanel {
         match e {
             AppEvent::NotificationAccess(ok) => {
                 self.access = if *ok { Access::Allowed } else { Access::Denied };
+                if !ok {
+                    self.store.clear();
+                    self.primed = false;
+                    self.unread = 0;
+                    self.popups.clear();
+                }
                 true
             }
             AppEvent::Identity(how) if *how != Outcome::Done => {
