@@ -124,10 +124,65 @@ pub fn save_keys(table: &str, keys: &[(&str, &str)]) -> Result<crate::config::Co
     };
     let new = keys.iter().fold(old, |text, (key, value)| set_value(&text, table, key, value));
     let cfg = crate::config::parse(&new).map_err(|e| format!("refused {table} {keys:?}: {e}"))?;
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, &new).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("save failed: {e}"))?;
+    write_atomic(&path, new.as_bytes()).map_err(|e| format!("save failed: {e}"))?;
+    keep_recovery(&path, &new);
     Ok(cfg)
 }
+
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".tmp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let tmp = std::path::PathBuf::from(name);
+    let result = (|| {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result
+}
+
+fn recovery_path(path: &std::path::Path) -> std::path::PathBuf { path.with_extension("toml.recovery") }
+
+/// Only validated settings become the recovery snapshot, and no unrelated
+/// account, clipboard, or AI credential files are copied.
+pub(crate) fn keep_recovery(path: &std::path::Path, text: &str) {
+    if !cfg!(feature = "nexus") || crate::config::parse(text).is_err() { return; }
+    let backup = recovery_path(path);
+    if std::fs::read(&backup).ok().as_deref() != Some(text.as_bytes()) {
+        if let Err(e) = write_atomic(&backup, text.as_bytes()) {
+            crate::log::debug(&format!("settings recovery snapshot failed: {e}"));
+        }
+    }
+}
+
+pub(crate) fn recovery_text(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(recovery_path(path)).ok()?;
+    crate::config::parse(&text).ok()?;
+    Some(text)
+}
+
+pub fn restore_recovery() -> Result<(), String> {
+    let path = crate::config::config_path();
+    let text = recovery_text(&path).ok_or("No valid recovery snapshot is available.")?;
+    // Do not overwrite a valid config or mistake a read failure for corruption.
+    let old = std::fs::read(&path).map_err(|e| format!("Cannot read current settings: {e}"))?;
+    if std::str::from_utf8(&old).ok().is_some_and(|s| crate::config::parse(s).is_ok()) {
+        return Err("The current settings are already valid.".into());
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let damaged = path.with_extension(format!("toml.damaged-{stamp}"));
+    std::fs::write(&damaged, old).map_err(|e| format!("Could not preserve damaged settings: {e}"))?;
+    write_atomic(&path, text.as_bytes()).map_err(|e| format!("Recovery failed: {e}"))
+}
+
+pub fn recovery_available() -> bool { recovery_text(&crate::config::config_path()).is_some() }
+
 
 /// A TOML basic string.
 pub fn toml_string(s: &str) -> String {
