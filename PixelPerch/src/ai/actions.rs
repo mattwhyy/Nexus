@@ -171,7 +171,7 @@ fn resolve_app<'a>(name:&str,apps:&'a [(String,String)])->Result<&'a (String,Str
     }
     // NVIDIA replaced GeForce Experience with NVIDIA App; prefer an
     // installed exact name, never invent a path or a command.
-    if matches!(key.as_str(),"nvidia geforce"|"geforce"|"geforce experience"|"nvidia geforce experience"){
+    if matches!(key.as_str(),"nvidia"|"nvidia app"|"nvidia geforce"|"geforce"|"geforce experience"|"nvidia geforce experience"){
         for alias in ["nvidia app","nvidia geforce experience","geforce experience"]{
             let found=exact(alias);if !found.is_empty(){return choose(found)}
         }
@@ -379,6 +379,7 @@ mod tests{
         assert!(offline_app("Open C:\\Windows\\cmd.exe").is_none());
         let apps=vec![("NVIDIA App".into(),"nvidia-app".into()),("Cloudtap".into(),"cloudtap".into()),("Cloudtap Beta".into(),"cloudtap-beta".into())];
         assert_eq!(resolve_app("Nvidia GeForce",&apps).unwrap().1,"nvidia-app");
+        assert_eq!(resolve_app("Nvidia",&apps).unwrap().1,"nvidia-app");
         assert_eq!(resolve_app("Cloudtap",&apps).unwrap().1,"cloudtap");
         assert!(resolve_app("missing",&apps).is_err());
         assert_eq!(resolve_app("Cloudatp",&apps).unwrap().1,"cloudtap");
