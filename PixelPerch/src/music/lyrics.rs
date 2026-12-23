@@ -89,13 +89,33 @@ pub struct TrackQuery {
 /// Fetches synced lyrics once in the background and sends
 /// `AppEvent::Lyrics` (empty lines when there are none or on any error).
 pub fn fetch(tx: EventSender, q: TrackQuery) {
-    crate::net::spawn("lyrics", move || {
+    // The inline music panel and screen overlay share one event stream.
+    // Avoid two simultaneous requests for the same song.
+    type Key = (String, String);
+    static PENDING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<Key>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    {
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if !pending.insert(q.key.clone()) { return; }
+    }
+    let failure_key=q.key.clone();
+    let failure_tx=tx.clone();
+    let worker=std::thread::Builder::new().name("lyrics".into()).spawn(move || {
+        use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED};
+        let initialized=unsafe{CoInitializeEx(None,COINIT_MULTITHREADED)}.is_ok();
         let lines = lookup(&q).unwrap_or_else(|e| {
             log::debug(&format!("lyrics lookup failed: {e}"));
             Vec::new()
         });
-        tx.send(AppEvent::Lyrics { key: q.key, lines });
+        if initialized{unsafe{CoUninitialize();}}
+        tx.send(AppEvent::Lyrics { key: q.key.clone(), lines });
+        PENDING.lock().unwrap_or_else(|e|e.into_inner()).remove(&q.key);
     });
+    if let Err(e)=worker{
+        PENDING.lock().unwrap_or_else(|e|e.into_inner()).remove(&failure_key);
+        log::debug(&format!("lyrics thread failed: {e}"));
+        failure_tx.send(AppEvent::Lyrics{key:failure_key,lines:Vec::new()});
+    }
 }
 
 fn synced(v: &serde_json::Value) -> Option<Vec<LyricLine>> {
