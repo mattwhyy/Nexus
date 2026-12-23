@@ -12,7 +12,7 @@ use std::time::{Duration,Instant};
 use crate::events::{AppEvent,EventSender};
 
 static NEXT:AtomicU64=AtomicU64::new(1);
-const CONFIDENCE:f64=0.84;
+const CONFIDENCE:f64=0.72;
 const MAX_APPS:usize=250;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Mode { Once, Wake, Dictate }
@@ -72,8 +72,8 @@ try {
     Emit @{ready=$true}
     $clock=[Diagnostics.Stopwatch]::StartNew()
     while (-not $parent.HasExited -and ($request.wake -or $clock.Elapsed.TotalSeconds -lt 12)) {
-        $recognized=$engine.Recognize([TimeSpan]::FromMilliseconds(850))
-        if ($recognized -and $recognized.Confidence -ge 0.84) {
+        $recognized=$engine.Recognize([TimeSpan]::FromMilliseconds(2500))
+        if ($recognized -and $recognized.Confidence -ge 0.72) {
             Emit @{text=$recognized.Text;confidence=$recognized.Confidence}
             if (-not $request.wake) {break}
         }
@@ -120,7 +120,7 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
     };
     for (spoken,command) in [
         ("open cloudtap","open Cloudtap"),("open cloud tap","open Cloudtap"),("open cloutap","open Cloudtap"),
-        ("open nvidia geforce","open Nvidia GeForce"),("open geforce","open Nvidia GeForce"),
+        ("open nvidia","open Nvidia GeForce"),("open nvidia app","open Nvidia GeForce"),("open nvidia geforce","open Nvidia GeForce"),("open geforce","open Nvidia GeForce"),
         ("play music","play music"),("resume music","play music"),("pause music","pause music"),
         ("next song","next song"),("next track","next song"),("previous song","previous song"),
         ("previous track","previous song"),
