@@ -242,14 +242,48 @@ pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Re
 #[derive(Clone,Debug)]
 pub(crate) enum QuickAction {
     Volume(u8),
+    Folder(KnownFolder),
     Media(crate::music::session::QuickMedia),
     Answer(String),
+}
+/// Only Windows-defined folders are accepted; never treat speech as a path or command line.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum KnownFolder { Desktop, Downloads, Documents, Pictures, Music, Videos, Home }
+impl KnownFolder {
+    fn label(self)->&'static str {
+        match self { Self::Desktop=>"Desktop",Self::Downloads=>"Downloads",Self::Documents=>"Documents",Self::Pictures=>"Pictures",Self::Music=>"Music",Self::Videos=>"Videos",Self::Home=>"Home" }
+    }
+    fn open(self)->Result<String,String>{
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{FOLDERID_Desktop,FOLDERID_Downloads,FOLDERID_Documents,FOLDERID_Pictures,FOLDERID_Music,FOLDERID_Videos,FOLDERID_Profile,KF_FLAG_DEFAULT,SHGetKnownFolderPath};
+        let id=match self { Self::Desktop=>FOLDERID_Desktop,Self::Downloads=>FOLDERID_Downloads,Self::Documents=>FOLDERID_Documents,Self::Pictures=>FOLDERID_Pictures,Self::Music=>FOLDERID_Music,Self::Videos=>FOLDERID_Videos,Self::Home=>FOLDERID_Profile };
+        let path=unsafe{
+            let p=SHGetKnownFolderPath(&id,KF_FLAG_DEFAULT,None).map_err(|_|format!("Windows could not locate {}.",self.label()))?;
+            let s=p.to_string();
+            CoTaskMemFree(Some(p.0 as *const _));
+            s.map_err(|_|"Windows returned an invalid folder.".to_string())?
+        };
+        if !std::path::Path::new(&path).is_dir(){return Err(format!("{} is unavailable.",self.label()))}
+        if crate::controls::rustyfiles::open(&[&path]){Ok(format!("Opened {} in Nexus Explorer.",self.label()))}
+        else{Err(format!("Could not open {} in Nexus Explorer.",self.label()))}
+    }
 }
 pub fn offline_quick(text:&str)->Option<QuickAction>{
     use crate::music::session::QuickMedia;
     let s=text.trim().trim_end_matches(['.','!','?']).to_ascii_lowercase();
     let s=s.strip_prefix("please ").unwrap_or(&s);
     let s=s.trim();
+    let folder=match s {
+        "open desktop"|"open desktop folder"=>Some(KnownFolder::Desktop),
+        "open downloads"|"open downloads folder"|"open my downloads"=>Some(KnownFolder::Downloads),
+        "open documents"|"open documents folder"|"open my documents"=>Some(KnownFolder::Documents),
+        "open pictures"|"open pictures folder"|"open my pictures"=>Some(KnownFolder::Pictures),
+        "open music folder"|"open my music"=>Some(KnownFolder::Music),
+        "open videos"|"open videos folder"|"open my videos"=>Some(KnownFolder::Videos),
+        "open home folder"|"open my home folder"=>Some(KnownFolder::Home),
+        _=>None,
+    };
+    if let Some(folder)=folder{return Some(QuickAction::Folder(folder))}
     let media=match s {
         "play music"|"resume music"|"resume playback"=>Some(QuickMedia::Play),
         "pause music"|"pause playback"=>Some(QuickMedia::Pause),
@@ -289,6 +323,7 @@ pub fn run_quick(action:QuickAction,cancel:&AtomicBool)->Result<String,String>{
                 crate::controls::audio::Audio::new().and_then(|a|a.set_volume(f32::from(v)/100.0)).map_err(|_|"Windows could not change system volume.".to_string())?;
                 Ok(format!("System volume set to {v}%."))
             }
+            QuickAction::Folder(folder)=>folder.open(),
             QuickAction::Media(a)=>crate::music::session::quick_media(a),
             QuickAction::Answer(answer)=>Ok(answer),
         }
@@ -346,6 +381,13 @@ mod tests{
     #[test]fn registered_cloudtap_fast_path_is_narrow(){
         for name in ["Cloudtap","cloud tap","Cloutap","CLOUDTAP"]{assert!(cloudtap_command(name));}
         for name in ["Cloudtap Beta","Cloudtap Installer","Cloudtap Settings","cloud"]{assert!(!cloudtap_command(name));}
+    }
+    #[test]fn known_folder_commands_are_explicit(){
+        assert!(matches!(offline_quick("Open Downloads"),Some(QuickAction::Folder(KnownFolder::Downloads))));
+        assert!(matches!(offline_quick("open music folder"),Some(QuickAction::Folder(KnownFolder::Music))));
+        assert!(offline_quick("open music").is_none());
+        assert!(offline_quick("open downloads and delete files").is_none());
+        assert!(offline_quick("open C:/Downloads").is_none());
     }
     #[test]fn quick_commands_are_narrow(){
         assert!(matches!(offline_quick("Set volume to 30%"),Some(QuickAction::Volume(30))));
