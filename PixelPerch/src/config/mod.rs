@@ -177,6 +177,9 @@ pub struct IslandCfg {
     /// Windows keeps a strip at the top free for the island, so maximised
     /// and snapped windows stop below it (#28).
     pub reserve: bool,
+    /// Runtime-only lyric caption space; not a user configuration field.
+    #[serde(skip)]
+    pub lyrics_row: bool,
 }
 
 impl Default for IslandCfg {
@@ -203,6 +206,7 @@ impl Default for IslandCfg {
             music_line: false,
             music_title: false,
             reserve: false,
+            lyrics_row: false,
         }
     }
 }
