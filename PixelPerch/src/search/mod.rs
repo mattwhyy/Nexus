@@ -243,6 +243,16 @@ pub fn rank(apps: &[AppItem], files: &[String], query: &str) -> Vec<Found> {
 }
 
 fn rank_in(apps: &[AppItem], files: &[String], query: &str, lang: Lang) -> Vec<Found> {
+    rank_with_recent(apps, files, query, lang, &[])
+}
+
+/// Personal recency breaks ties only. A recent partial match never beats
+/// an exact match, and stale history cannot introduce new launch targets.
+pub fn rank_recent(apps: &[AppItem], files: &[String], query: &str, recent: &[Found]) -> Vec<Found> {
+    rank_with_recent(apps, files, query, crate::i18n::current(), recent)
+}
+
+fn rank_with_recent(apps: &[AppItem], files: &[String], query: &str, lang: Lang, recent: &[Found]) -> Vec<Found> {
     let query = query.trim();
     if query.is_empty() {
         return Vec::new();
@@ -271,8 +281,9 @@ fn rank_in(apps: &[AppItem], files: &[String], query: &str, lang: Lang) -> Vec<F
         (*times <= SAME_NAME).then(|| (s + FILE_AFTER, Found { name: name.into(), detail: short_folder(dir), target: Target::File(path.clone()) }))
     });
     let mut all: Vec<(u32, Found)> = of_apps.chain(of_pages).chain(of_files).collect();
-    // Equals keep their order (files: the newest first).
-    all.sort_by_key(|(s, _)| *s);
+    // Match quality stays primary; break ties by previous successful opens,
+    // then preserve the original order (files: newest first).
+    all.sort_by_key(|(s, f)| (*s, recent.iter().position(|r| r.target == f.target).unwrap_or(usize::MAX)));
     let web = Found { name: trf("Search the web for “{}”", &[&query]), detail: String::new(), target: Target::Web(query.into()) };
     let answer = calc::eval(query).map(|v| Found { name: format!("= {}", calc::shown(v)), detail: k!("Copy").into(), target: Target::Answer(calc::shown(v)) });
     answer.into_iter().chain(all.into_iter().map(|(_, f)| f).take(MOST)).chain([web]).collect()
@@ -295,6 +306,17 @@ mod tests {
         assert_eq!((s("xyz"), s(""), s("  ")), (None, None, None));
         // Two letters somewhere inside are no match.
         assert_eq!(s("di"), None);
+    }
+
+    #[test]
+    fn recency_breaks_ties_but_never_overrides_match_quality() {
+        let apps = [app("Cloudtap"), app("Cloudtap Tools"), app("Cloudtap Studio")];
+        let recent = [Found { name: "Cloudtap Studio".into(), detail: "App".into(), target: Target::App("id-Cloudtap Studio".into()) }];
+        let r = rank_recent(&apps, &[], "cloudtap", &recent);
+        assert_eq!(r[0].name, "Cloudtap");
+        assert_eq!(r[1].name, "Cloudtap Studio");
+        let stale = [Found { name: "Cloudtap Removed".into(), detail: "App".into(), target: Target::App("removed".into()) }];
+        assert!(rank_recent(&apps, &[], "cloudtap", &stale).iter().all(|f| f.name != "Cloudtap Removed"));
     }
 
     #[test]
