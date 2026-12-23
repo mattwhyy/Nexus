@@ -36,6 +36,9 @@ impl Overlay{
         self.failed=false;
         if !on {self.window=None;}
     }
+    pub fn invalidate_geometry(&mut self){
+        if let Some(window)=&mut self.window { window.geometry=None; }
+    }
     pub fn media(&mut self,snap:&Option<MediaSnapshot>){
         let before=self.snap.as_ref().map(key);
         self.snap=snap.clone().map(|mut s|{s.art=None;s});
@@ -128,6 +131,7 @@ struct Window{
     hwnd:HWND,visual:IslandVisual,text:TextCache,
     geometry:Option<(RectI,u32)>,theme:Option<Theme>,last:Option<Frame>,
     size:(f32,f32),visible:bool,motion:bool,
+    words:Option<WordLayout>,
 }
 impl Window{
     fn new(dev:&RenderDevice)->Result<Self>{
@@ -143,7 +147,7 @@ impl Window{
             if let Err(e)=SetLayeredWindowAttributes(hwnd,COLORREF(0),255,LWA_ALPHA){let _=DestroyWindow(hwnd);return Err(e)}
             let visual=IslandVisual::new(dev,hwnd).inspect_err(|_|{let _=DestroyWindow(hwnd);})?;
             Ok(Self{hwnd,visual,text:TextCache::default(),geometry:None,theme:None,last:None,
-                size:(0.0,0.0),visible:false,motion:crate::ui::hover::animations_on()})
+                size:(0.0,0.0),visible:false,motion:crate::ui::hover::animations_on(),words:None})
         }
     }
     fn hide(&mut self){
@@ -160,6 +164,7 @@ impl Window{
             let height=96.0f32.min(work.height() as f32/scale*0.25).max(1.0);
             let (w,h)=((width*scale).round().max(1.0),(height*scale).round().max(1.0));
             self.size=(width,height);
+            self.words=None;
             self.visual.resize_content(dev,w,h)?;
             self.visual.set_shape(Vector2{x:w,y:h},Vector2{x:0.0,y:0.0},18.0*scale,None,0.0,false)?;
             unsafe{SetWindowPos(self.hwnd,Some(HWND_TOPMOST),work.left+(work.width()-w as i32)/2,
@@ -176,8 +181,12 @@ impl Window{
         if !self.motion{frame.phase=4;frame.rise=4;}
         if geometry_changed||theme_changed||self.last.as_ref()!=Some(&frame){
             let (w,h)=self.size;
+            let words=&mut self.words;
             draw_on(self.visual.content_surface(),&dev.dwrite,&self.text,&dense,scale,|p|{
-                draw_words(p,w,h,&frame,&dense);
+                if words.as_ref().is_none_or(|layout|layout.line!=frame.line){
+                    *words=Some(WordLayout::measure(p,w,&frame.line));
+                }
+                draw_words(p,w,h,&frame,&dense,words.as_ref().expect("layout measured"));
             })?;
             self.last=Some(frame);
         }
@@ -187,27 +196,45 @@ impl Window{
 }
 impl Drop for Window{fn drop(&mut self){unsafe{let _=DestroyWindow(self.hwnd);}}}
 
-fn draw_words(p:&mut crate::ui::painter::Painter,w:f32,h:f32,frame:&Frame,t:&Theme){
-    let st=TextStyle{size:20.0,weight:700,color:t.text,align:Align::Left,..Default::default()};
-    let words:Vec<_>=frame.line.split_whitespace().collect();
-    let space=p.text_width(" ",&st).max(5.0);
-    let room=(w-32.0).max(1.0);
-    let mut rows:Vec<Vec<(usize,&str,f32)>>=vec![Vec::new()];
-    let mut used=0.0;
-    for (idx,word) in words.iter().enumerate(){
-        let width=p.text_width(word,&st).ceil()+2.0;
-        if width>room { // Long unbroken strings and scripts without spaces.
-            p.text(&frame.line,RectF{x:16.0,y:4.0,w:room,h:(h-8.0).max(1.0)},&TextStyle{align:Align::Center,ellipsis:false,..st});
-            return
+// Word measurements are expensive DirectWrite layouts. Do them once
+// per sung line or display geometry change, not at every shimmer frame.
+struct WordLayout {
+    line:String,
+    space:f32,
+    rows:Vec<Vec<(usize,String,f32)>>,
+    fallback:bool,
+}
+impl WordLayout {
+    fn measure(p:&crate::ui::painter::Painter,w:f32,line:&str)->Self{
+        let st=TextStyle{size:20.0,weight:700,align:Align::Left,..Default::default()};
+        let space=p.text_width(" ",&st).max(5.0);
+        let room=(w-32.0).max(1.0);
+        let mut rows:Vec<Vec<(usize,String,f32)>>=vec![Vec::new()];
+        let mut used=0.0;
+        // Let DirectWrite shape complete RTL lines instead of laying out
+        // their independently measured words in left-to-right order.
+        let mut fallback=line.chars().any(|c|matches!(c,'\u{0590}'..='\u{08ff}'|'\u{fb1d}'..='\u{feff}'));
+        if !fallback {
+            for (idx,word) in line.split_whitespace().enumerate(){
+                let width=p.text_width(word,&st).ceil()+2.0;
+                if width>room {fallback=true;break}
+                if used>0.0&&used+space+width>room {rows.push(Vec::new());used=0.0;}
+                if used>0.0{used+=space;}
+                rows.last_mut().unwrap().push((idx,word.to_owned(),width));used+=width;
+            }
         }
-        if used>0.0&&used+space+width>room {rows.push(Vec::new());used=0.0;}
-        if used>0.0{used+=space;}
-        rows.last_mut().unwrap().push((idx,*word,width));used+=width;
+        fallback|=rows.len()>3;
+        Self{line:line.to_owned(),space,rows,fallback}
     }
-    if rows.len()>3{
-        p.text(&frame.line,RectF{x:16.0,y:4.0,w:room,h:(h-8.0).max(1.0)},&TextStyle{size:16.0,align:Align::Center,ellipsis:false,..st});
+}
+fn draw_words(p:&mut crate::ui::painter::Painter,w:f32,h:f32,frame:&Frame,t:&Theme,layout:&WordLayout){
+    let st=TextStyle{size:20.0,weight:700,color:t.text,align:Align::Left,..Default::default()};
+    if layout.fallback{
+        p.text(&frame.line,RectF{x:16.0,y:4.0,w:(w-32.0).max(1.0),h:(h-8.0).max(1.0)},&TextStyle{size:16.0,align:Align::Center,ellipsis:false,..st});
         return
     }
+    let rows=&layout.rows;
+    let space=layout.space;
     // A restrained accent-to-text shimmer, never a blurred glyph or saturated
     // dark purple. Keep the text weight and position steady within the word.
     let mix=0.28+0.12*(1.0-(frame.phase as f32/4.0-1.0).abs());
@@ -218,9 +245,9 @@ fn draw_words(p:&mut crate::ui::painter::Painter,w:f32,h:f32,frame:&Frame,t:&The
     for (r,row) in rows.iter().enumerate(){
         let total=row.iter().map(|(_,_,w)|*w).sum::<f32>()+space*row.len().saturating_sub(1) as f32;
         let mut x=(w-total)/2.0;
-        for &(idx,word,width) in row{
-            p.text(word,RectF{x,y:y+r as f32*line_h,w:width,h:line_h},&TextStyle{color:if idx==frame.active{lit}else{t.text},..st});
-            x+=width+space;
+        for (idx,word,width) in row{
+            p.text(word,RectF{x,y:y+r as f32*line_h,w:*width,h:line_h},&TextStyle{color:if *idx==frame.active{lit}else{t.text},..st});
+            x+=*width+space;
         }
     }
 }
