@@ -147,6 +147,12 @@ fn run(shared:Arc<Shared>){
 }
 #[cfg(test)]
 mod tests{
+    #[test]fn old_companion_replies_do_not_claim_like_support(){
+        let reply:super::Report=serde_json::from_str(r#"{"version":1,"volume":0.5,"muted":false,"playing":true,"ack":0,"bands":[]}"#).unwrap();
+        assert!(!reply.like_supported);
+        assert!(reply.current_track.is_none());
+        assert!(reply.like_receipt.is_none());
+    }
     #[test]fn only_cloudtap_gets_direct_controls(){
         assert!(super::is_cloudtap("cloudtap"));
         assert!(super::is_cloudtap(r"C:\Apps\Cloudtap.exe"));
