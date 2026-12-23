@@ -40,6 +40,16 @@ Retain the existing adaptive collector, file-lock and hardware diagnostics. Capt
 
 Nexus expanded lyrics now use the same toggle as the closed island. Prefer selected timed lyrics from Cloudtap over a separate LRCLIB search, via a backwards-compatible opt-in loopback request. Validate track identity, order and size; never transfer lyrics on high-frequency spectrum polling. Retry a miss when manually toggled or revisiting a track; retain LRCLIB fallback for older players and unavailable lyrics. Cloudtap desktop must be updated separately. Its main branch also restores a named mutex for the normal UI, keeping helper roles independent.
 
+## Batch 7: Glimpse local speech (experimental initial integration)
+
+Keep the existing lightweight SAPI command/wake grammar unchanged. For explicit draft-only dictation, add an optional on-demand adapter to the Glimpse Speech CLI (MIT declared in its Cargo manifest, transcribe.cpp MIT). Its current Windows backend requires Vulkan SDK and a C++ toolchain, so do not import that build graph or distribute the CLI or model until their licenses, checksums and hardware performance are verified. No executable/model is downloaded or bundled. A user-provisioned binary and local model are required.
+
+To test after the Nexus code passes compilation, obtain a trusted Glimpse Speech Windows CLI and compatible separately licensed Whisper model; set NEXUS_GLIMPSE_EXE to the absolute path of glimpse-speech.exe and NEXUS_GLIMPSE_MODEL to the absolute .bin/.gguf model path before launching Nexus. Optionally set NEXUS_GLIMPSE_LANGUAGE to en, sk, or auto (default). Remove both paths and restart Nexus to restore ordinary SAPI dictation. The binary must be explicitly installed by the user; no automatic search or execution of downloaded tools. See https://github.com/glimpse-hq/Glimpse-Speech for its CLI contract.
+
+Only the existing explicit dictate mode records: 16 kHz mono PCM via WinMM, eight seconds maximum, cancellable on worker, then one-shot JSON transcription with bounded output and a 60-second timeout. The mic is released before inference. No persistent engine/server, audio upload, or Groq call. The text is a draft for review, never a command or auto-send. The temporary WAV is under the Nexus data directory speech/scratch and removed on normal completion/cancellation; a crash or failed cleanup can leave a local WAV, so this is not yet a production-grade private recorder. Sessions are serialized to prevent a wake-to-dictation microphone overlap.
+
+Before release: confirm CLI/model license and checksum, test Windows microphone capture, cancellation, failure cleanup and actual transcription on representative hardware. Benchmark English and Slovak accuracy, CPU/RAM, cold model latency against SAPI and whisper.cpp. Add a first-class Settings selector, model management, silence/end-of-speech detection, and a native backend only after results justify them. No claim of improved accuracy until measured; no change to default wake engine.
+
 ## Next independently validated batches
 
 1. EcoPaste-inspired clipboard: retain the existing event listener and DPAPI path; add whole-history deduplication, favorites/groups, privacy exclusions, retention and bounded search. Upstream now uses Go; no Go runtime.

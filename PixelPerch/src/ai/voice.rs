@@ -13,13 +13,14 @@ use crate::events::{AppEvent,EventSender};
 
 static NEXT:AtomicU64=AtomicU64::new(1);
 static ACTIVE:AtomicU64=AtomicU64::new(0);
+static MIC:std::sync::Mutex<()>=std::sync::Mutex::new(());
 pub fn current(id:u64)->bool{ACTIVE.load(Ordering::Acquire)==id}
 const CONFIDENCE:f64=0.72;
 const MAX_APPS:usize=250;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Mode { Once, Wake, Dictate }
 #[derive(Debug)]
-pub enum Notice { Ready, Wake, WakeExpired, Command(String), Draft(String), Spoken, Ended(String) }
+pub enum Notice { Ready, LocalRecording, Transcribing, Wake, WakeExpired, Command(String), Draft(String), Spoken, Ended(String) }
 
 pub struct Session { pub id:u64, pub mode:Mode, stop:Arc<AtomicBool>, speaking:Arc<AtomicBool> }
 impl Drop for Session { fn drop(&mut self){self.stop.store(true,Ordering::Release);let _=ACTIVE.compare_exchange(self.id,0,Ordering::AcqRel,Ordering::Acquire);} }
@@ -186,13 +187,16 @@ pub fn start(mode:Mode,tx:EventSender)->Result<Session,String>{
     let id=NEXT.fetch_add(1,Ordering::Relaxed);
     let stop=Arc::new(AtomicBool::new(false));let cancel=stop.clone();
     let speaking=Arc::new(AtomicBool::new(false));let feedback=speaking.clone();
-    std::thread::Builder::new().name("nexus-voice".into()).spawn(move||{
+    ACTIVE.store(id,Ordering::Release);
+    if std::thread::Builder::new().name("nexus-voice".into()).spawn(move||{
         let outcome=run(mode,id,&tx,&cancel,&feedback);
         if !cancel.load(Ordering::Acquire){
             emit(&tx,id,Notice::Ended(outcome.err().unwrap_or_else(||"Voice listening ended.".into())));
         }
-    }).map_err(|_|"Could not start speech recognition.".to_string())?;
-    ACTIVE.store(id,Ordering::Release);
+    }).is_err(){
+        let _=ACTIVE.compare_exchange(id,0,Ordering::AcqRel,Ordering::Acquire);
+        return Err("Could not start speech recognition.".into())
+    }
     Ok(Session{id,mode,stop,speaking})
 }
 struct OwnedChild(Child);
@@ -200,6 +204,29 @@ impl Drop for OwnedChild{
     fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
 }
 fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool)->Result<(),String>{
+    // A previous wake session may still be releasing the microphone.
+    // Wait only on the worker; never start two recording engines together.
+    let waiting=Instant::now();
+    let _mic=loop{
+        if stop.load(Ordering::Acquire){return Ok(())}
+        match MIC.try_lock(){
+            Ok(guard)=>break guard,
+            Err(std::sync::TryLockError::Poisoned(e))=>break e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock)=>{
+                if waiting.elapsed()>=Duration::from_secs(3){return Err("The previous voice session has not stopped.".into())}
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+    if mode==Mode::Dictate&&super::glimpse::requested(){
+        let engine=super::glimpse::Engine::from_env()?;
+        let Some(pcm)=engine.record(stop,||emit(tx,id,Notice::LocalRecording))?else{return Ok(())};
+        emit(tx,id,Notice::Transcribing);
+        if let Some(text)=engine.transcribe(&pcm,id,stop)?{
+            if !stop.load(Ordering::Acquire){emit(tx,id,Notice::Draft(text));}
+        }
+        return Ok(())
+    }
     let apps=if mode==Mode::Dictate{Vec::new()}else{app_names()};
     let phrases=if mode==Mode::Dictate{BTreeMap::new()}else{grammar(&apps,mode)};
     let bare=if mode==Mode::Wake{grammar(&apps,Mode::Once)}else{BTreeMap::new()};

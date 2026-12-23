@@ -224,6 +224,13 @@ impl NativeAssistant{
                             _=>"Listening · say a command",
                         }.into();
                     }
+                    VoiceNotice::LocalRecording=>{
+                        self.voice_ready=true;
+                        self.voice_status="Local recording · speak for up to 8 seconds".into();
+                    }
+                    VoiceNotice::Transcribing=>{
+                        self.voice_status="Transcribing locally · no AI requests".into();
+                    }
                     VoiceNotice::Wake=>{
                         self.voice_armed=true;
                         self.voice_status="Listening for your command…".into();
