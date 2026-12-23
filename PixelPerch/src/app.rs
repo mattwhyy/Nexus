@@ -1746,8 +1746,11 @@ impl App {
                 let result=if cancel.load(std::sync::atomic::Ordering::Acquire){Err("Request stopped.".into())}else{self.set_screen_lyrics(on)};
                 let _=reply.send(result);
             }
-            AppEvent::AssistantVoice { notice: crate::ai::voice::Notice::Command(_), .. } => {
-                if !self.paused && self.presence!=Presence::Hidden {self.open_assistant();}
+            AppEvent::AssistantVoice { id, notice: crate::ai::voice::Notice::Command(_) | crate::ai::voice::Notice::Wake } => {
+                if crate::ai::voice::current(id)&&!self.paused&&self.presence!=Presence::Hidden {
+                    self.open_assistant();
+                    self.held_until=Some(Self::now_ms()+DOCK_HOLD_MS);
+                }
                 self.route_to_panels(&e);
             }
             AppEvent::AssistantImage(_) | AppEvent::AssistantNotice { .. } | AppEvent::AssistantVoice { .. } => self.route_to_panels(&e),
