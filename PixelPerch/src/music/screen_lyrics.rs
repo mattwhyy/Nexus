@@ -47,12 +47,12 @@ impl Overlay{
         if self.cache.len()>=CACHE{self.cache.pop_front();}
         self.cache.push_back((k.clone(),lines.to_vec()));
     }
-    pub fn refresh(&mut self,allowed:bool,tx:&EventSender,dev:&RenderDevice,mon:&MonitorInfo,theme:&Theme,now:u64)->bool{
+    pub fn refresh(&mut self,allowed:bool,tx:&EventSender,dev:&RenderDevice,mon:&MonitorInfo,theme:&Theme,now:u64)->Option<u32>{
         if !enabled()||!allowed||self.failed {
-            self.window=None;return false
+            self.window=None;return None
         }
         let Some(s)=self.snap.as_ref().filter(|s|s.playing&&!s.title.is_empty())else{
-            self.window=None;return false
+            self.window=None;return None
         };
         let k=key(s);
         let Some((_,lines))=self.cache.iter().find(|(old,_)|old==&k)else{
@@ -61,24 +61,27 @@ impl Overlay{
                 self.pending=Some(k.clone());
                 lyrics::fetch(tx.clone(),TrackQuery{key:k,album:s.album.clone(),duration_ms:s.duration_ms});
             }
-            return false
+            return None
         };
-        if lines.is_empty(){self.window=None;return false}
+        if lines.is_empty(){self.window=None;return None}
         let pos=estimate_position(s,now);
-        if s.duration_ms>0&&pos>=s.duration_ms{self.window=None;return false}
+        if s.duration_ms>0&&pos>=s.duration_ms{self.window=None;return None}
         let Some(frame)=frame_at(lines,pos)else{
             // Don't retain a caption during an instrumental gap. A future
             // line still needs a clock; after the last line there is no work.
             if let Some(w)=&mut self.window{w.hide();}
-            return lines.last().is_some_and(|l|u64::from(l.at_ms)>pos)
+            let next=lines.iter().find(|l|u64::from(l.at_ms)>pos&&!l.text.trim().is_empty())?;
+            let rate=if s.rate.is_finite()&&s.rate>0.0{s.rate}else{1.0};
+            // No frame loop during a long intro or instrumental break.
+            return Some(((u64::from(next.at_ms)-pos) as f64/rate).ceil().clamp(20.0,1000.0) as u32)
         };
         let result=if let Some(w)=&mut self.window{w.show(dev,mon,theme,&frame)}
         else{Window::new(dev).and_then(|mut w|{w.show(dev,mon,theme,&frame)?;self.window=Some(w);Ok(())})};
         if let Err(e)=result{
             crate::log::debug(&format!("screen lyrics unavailable: {e}"));
-            self.window=None;self.failed=true;return false
+            self.window=None;self.failed=true;return None
         }
-        true
+        Some(INTERVAL_MS)
     }
 }
 fn key(s:&MediaSnapshot)->Key{(s.title.clone(),s.artist.clone())}
