@@ -36,6 +36,7 @@ mod state;
 mod statusbar;
 mod text;
 mod win;
+mod window_inspector;
 
 use futures::StreamExt as _;
 use gpui_kit::component::TitleBar;
