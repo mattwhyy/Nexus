@@ -243,6 +243,7 @@ pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Re
 pub(crate) enum QuickAction {
     Volume(u8),
     Folder(KnownFolder),
+    LikeCloudtap,
     Media(crate::music::session::QuickMedia),
     Answer(String),
 }
@@ -284,6 +285,7 @@ pub fn offline_quick(text:&str)->Option<QuickAction>{
         _=>None,
     };
     if let Some(folder)=folder{return Some(QuickAction::Folder(folder))}
+    if matches!(s,"like this song"|"like this track"|"like current cloudtap track"){return Some(QuickAction::LikeCloudtap)}
     let media=match s {
         "play music"|"resume music"|"resume playback"=>Some(QuickMedia::Play),
         "pause music"|"pause playback"=>Some(QuickMedia::Pause),
@@ -315,6 +317,7 @@ pub fn run_quick(action:QuickAction,cancel:&AtomicBool)->Result<String,String>{
     use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED};
     if cancel.load(Ordering::Acquire){return Err("Request stopped.".into())}
     if let QuickAction::Answer(answer)=&action{return Ok(answer.clone())}
+    if matches!(&action,QuickAction::LikeCloudtap){return crate::music::cloudtap::like_current(cancel)}
     if unsafe{CoInitializeEx(None,COINIT_MULTITHREADED)}.is_err(){return Err("Windows controls unavailable.".into())}
     let result=(||{
         if cancel.load(Ordering::Acquire){return Err("Request stopped.".into())}
@@ -324,6 +327,7 @@ pub fn run_quick(action:QuickAction,cancel:&AtomicBool)->Result<String,String>{
                 Ok(format!("System volume set to {v}%."))
             }
             QuickAction::Folder(folder)=>folder.open(),
+            QuickAction::LikeCloudtap=>unreachable!("handled before COM initialization"),
             QuickAction::Media(a)=>crate::music::session::quick_media(a),
             QuickAction::Answer(answer)=>Ok(answer),
         }
