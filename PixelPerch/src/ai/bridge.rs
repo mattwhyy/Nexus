@@ -94,7 +94,7 @@ pub fn start(op:Operation,tx:EventSender,groq:bool)->(u64,Arc<AtomicBool>,Kind){
         if std::thread::Builder::new().name("nexus-local-launch".into()).spawn(move||{
             let result=actions::launch_installed_app(&name,&c);
             let text=match &result {
-                Ok(name)=>format!("Launch requested for {name}. No AI requests used."),
+                Ok(name)=>format!("Launch requested for {name}."),
                 Err(e)=>e.clone(),
             };
             let result=actions::result(result.map(|name|json!({"app":name,"launched":true})));
@@ -132,7 +132,7 @@ pub fn start(op:Operation,tx:EventSender,groq:bool)->(u64,Arc<AtomicBool>,Kind){
         if std::thread::Builder::new().name("nexus-local-action".into()).spawn(move||{
             let desc=action.description();
             let result=actions::result(if c.load(Ordering::Acquire){Err("Request stopped.".into())}else{actions::dispatch(&tx2,action)});
-            let text=if result["ok"]==true{"Timer started locally. No AI request used."}else{result["error"].as_str().unwrap_or("Local action failed.")};
+            let text=if result["ok"]==true{"Timer started."}else{result["error"].as_str().unwrap_or("Local action failed.")};
             emit(&tx2,id,Notice::ActionResult{description:desc,result:result.clone()});
             emit(&tx2,id,Notice::Done{kind,value:json!({"text":text,"toolCalls":1,"requests":0,"tokens":0,"local":true})});
         }).is_err(){emit(&tx,id,Notice::Failed{kind,message:"Could not start local action.".into()});}
