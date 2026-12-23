@@ -160,7 +160,7 @@ fn resolve_app<'a>(name:&str,apps:&'a [(String,String)])->Result<&'a (String,Str
         matches.sort_by(|a,b|a.1.cmp(&b.1));matches.dedup_by(|a,b|a.1.eq_ignore_ascii_case(&b.1));
         match matches.as_slice(){
             [one]=>Ok(*one),
-            []=>Err(format!("No installed app named {name} was found. No AI request used.")),
+            []=>Err(format!("No installed app named {name} was found.")),
             many=>Err(format!("Several apps match {name}: {}. Use the exact name. No AI request used.",many.iter().take(5).map(|a|a.0.as_str()).collect::<Vec<_>>().join(", "))),
         }
     };
@@ -275,6 +275,9 @@ pub fn offline_quick(text:&str)->Option<QuickAction>{
     let s=text.trim().trim_end_matches(['.','!','?']).to_ascii_lowercase();
     let s=s.strip_prefix("please ").unwrap_or(&s);
     let s=s.trim();
+    if matches!(s,"what can you do"|"show commands"){
+        return Some(QuickAction::Answer("Open installed apps (e.g. Open NVIDIA or Cloudtap)\nOpen Downloads, Documents, Pictures, Desktop folder, Music folder, Videos folder or Home folder\nPlay / pause music · next / previous song · like this song\nSet volume to 30 percent · set a timer for five minutes\nTurn on / off lyrics\nCalculate 15 percent of 240\nDictate a question · turn on / off voice replies".into()))
+    }
     let folder=match s {
         "open desktop"|"open desktop folder"=>Some(KnownFolder::Desktop),
         "open downloads"|"open downloads folder"|"open my downloads"=>Some(KnownFolder::Downloads),
