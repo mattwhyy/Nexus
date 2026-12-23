@@ -21,9 +21,13 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] iOS: test Storage settings, cache statistics and 250 MB–4 GB budget; active/upcoming tracks may exceed the soft limit. Cache policy unit tests passed on Linux Swift; AVFoundation/device verification pending.
 - [ ] Desktop Mix: verify stretch-deck failure falls back to one ordinary transition using existing segments, retaining stream report metadata.
 
+- [ ] Nexus: corrupt a test copy of shell settings and verify the last valid snapshot is used at startup. Restore through Settings and check the damaged original is preserved.
+- [ ] Cloudtap: verify atomic config saves and recovery of non-secret preferences; sign-in and connection details must not be restored from a backup.
+- [ ] Test "Like this song" by voice and text while Cloudtap is playing, after a track change, without Cloudtap running, with an old companion build, and on an account-write failure. No successful receipt before SoundCloud confirms the like; no Groq request. Check slower polling when disconnected.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
-- [ ] Extend voice to Cloudtap likes, spoken arithmetic and explicitly requested AI questions; known folders are staged. Retain opt-in listening and typed/offline routes.
+- [ ] Extend voice to spoken arithmetic and explicitly requested AI questions; known folders and confirmed Cloudtap likes are staged. Retain opt-in listening and typed/offline routes.
 - [ ] Measure cold/warm first-open latency of Start, Search, Explorer and Settings; improve without making heavy runtimes permanently resident.
 - [ ] Profile idle CPU/RAM, background polling, unnecessary repaints and process lifetimes.
 - [ ] Improve file/settings search ranking, recency and typo tolerance where missing.
@@ -40,7 +44,7 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 
 ## Shared
 - [ ] Regression tests and reproducible build checks before updates.
-- [ ] Verify settings backup and recovery; add missing parts.
+- [ ] Verify staged shell and Cloudtap preferences recovery; audit Explorer settings backup and recovery separately.
 - [ ] Continue useful Nexus–Cloudtap integration without requiring either app for the other to function.
 - [ ] Eliminate visible terminals during ordinary use.
 - [ ] Keep iOS build minutes economical: no automatic iOS builds.
