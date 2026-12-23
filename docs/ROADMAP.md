@@ -40,9 +40,21 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Cloudtap iOS: verify zero-length or missing cache files are rejected and missing synced local overrides resolve normally. Offline AAC eligibility restrictions remain unchanged (no preview, blocked, expired authorization or protected-media fallback).
 - [ ] Cloudtap desktop: verify bounded initialization/media segment retries on network interruptions, 403/404, 429 with short/long/absent Retry-After, and dropped preloads. Measure underruns and transitions on slow connections. Existing retry-policy tests are present but desktop execution remains pending.
 
+- [ ] Verify spoken calculations (whole operands 0–1000, plus/minus/times/divided by/percent of), including wake-only boundaries and division by zero. Dictate is a separate one-shot draft; no automatic sending or image attachment. Confirm microphone stops on tab close.
+- [ ] Desktop Cloudtap: confirm paused playback does not start preloads or request the faster playback repaint timer; systemic resolver errors must stop automatic queue skipping.
+- [ ] Check the corrected Nexus update notification and default settings header branding.
+
+## Release test order
+1. Confirm the new Windows build completed and its revision matches the release. Preserve current user data and any local Git changes. Update Nexus and desktop Cloudtap through their ordinary updater; use the existing recovery path if an update fails.
+2. Smoke-test desktop startup, taskbar/start/search/Explorer/Task Manager, notification access, settings, and ordinary music playback before opt-in features.
+3. Test assistant mic and wake commands, arithmetic, folder/app launches, companion likes, dictation drafts and screen lyrics. Check privacy and idle resource usage.
+4. Test playback transitions, interrupted network, session recovery and cross-device handoff. Inspect the new diagnostics.
+5. Keep the entire iOS batch for one explicitly approved Codemagic build; test playback, cache limits, search, lyrics and scrubber together.
+6. Only after comparing real speech accuracy and hardware benchmarks decide on direct speech integration, linker defaults and further performance tuning. Visual acceptance requires actual Windows/iOS renders.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
-- [ ] Extend voice to spoken arithmetic and explicitly requested AI questions; known folders and confirmed Cloudtap likes are staged. Retain opt-in listening and typed/offline routes.
+- [ ] Verify staged spoken arithmetic, explicit reviewable voice question drafts, known folders and confirmed Cloudtap likes. Retain opt-in listening and typed/offline routes.
 - [ ] Measure cold/warm first-open latency of Start, Search, Explorer and Settings; improve without making heavy runtimes permanently resident.
 - [ ] Profile idle CPU/RAM, background polling, unnecessary repaints and process lifetimes.
 - [ ] Improve remaining file/settings search ranking and typo tolerance; island search recency tie-breaking is staged.
