@@ -33,10 +33,18 @@ fn dimensions(shot: &Shot) -> Result<(i32, i32), String> {
 }
 
 fn read(shot: Shot) -> Result<String, String> {
-    let (w,h) = dimensions(&shot)?;
+    let _apartment = apartment()?;
+    read_in_apartment(shot)
+}
+
+fn apartment() -> Result<Apartment,String> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
         .map_err(|_| "Windows text recognition is unavailable.".to_string())?;
-    let _apartment = Apartment;
+    Ok(Apartment)
+}
+
+fn read_in_apartment(shot: Shot) -> Result<String, String> {
+    let (w,h) = dimensions(&shot)?;
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()
         .or_else(|_| {
             let languages = OcrEngine::AvailableRecognizerLanguages()?;
@@ -82,6 +90,32 @@ pub fn start(shot: Shot, sequence:u32, tx: EventSender) -> Result<(),String> {
         let _guard = guard;
         tx.send(AppEvent::CaptureTextResult { sequence, result: read(shot) });
     }).map(|_| ()).map_err(|_| "Could not start text recognition.".into())
+}
+
+/// Explicit, local image indexing; uses the same one-job guard as screen OCR.
+pub(crate) fn start_clipboard(id:u64, path:std::path::PathBuf, tx:EventSender) -> Result<(),String> {
+    if ACTIVE.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).is_err() {
+        return Err("Text recognition is already running.".into());
+    }
+    let guard=Active;
+    std::thread::Builder::new().name("nexus-clipboard-ocr".into()).spawn(move||{
+        let _guard=guard;
+        let result=(|| {
+            use std::io::Read as _;
+            let _apartment=apartment()?;
+            let mut png=Vec::new();
+            let cap=crate::clipboard::store::MAX_IMAGE_BYTES;
+            std::fs::File::open(&path).and_then(|f| f.take((cap+1) as u64).read_to_end(&mut png))
+                .map_err(|_|"Could not read the clipboard image.".to_owned())?;
+            if png.len()>cap { return Err("Image is too large.".into()); }
+            let (w,h,px)=crate::clipboard::imaging::decode_bgra(&png,MAX_PIXELS)
+                .map_err(|_|"Image could not be decoded or is too large.".to_owned())?;
+            drop(png);
+            let shot=Shot { at:crate::layout::RectI { left:0,top:0,right:w as i32,bottom:h as i32 },px };
+            read_in_apartment(shot)
+        })();
+        tx.send(AppEvent::ClipboardOcrResult { id,result });
+    }).map(|_|()).map_err(|_|"Could not start text recognition.".into())
 }
 
 #[cfg(test)]

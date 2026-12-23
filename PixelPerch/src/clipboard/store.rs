@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::kept;
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
+pub const MAX_HTML_BYTES: usize = 256 << 10;
+const MAX_OCR_BYTES: usize = 32 << 10;
+const MAX_TOTAL_OCR_BYTES: usize = 2 << 20;
 pub const MAX_IMAGE_BYTES: usize = 25 << 20;
 pub const MAX_IMAGE_DIR_BYTES: u64 = 200 << 20;
 /// All kept text together; keeps the history file small.
@@ -44,6 +47,10 @@ pub struct ClipItem {
     pub favorite: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_fingerprint: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocr_text: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -61,7 +68,8 @@ impl ClipStore {
     /// Reuse matching text/link/file entries throughout history, preserving
     /// their stable ID and pin. Never merge across privacy or app provenance.
     /// Image content deduplication needs a separate bounded hashing pipeline.
-    pub fn add(&mut self, item: ClipItem) -> Vec<String> {
+    pub fn add(&mut self, mut item: ClipItem) -> Vec<String> {
+        item.clean_metadata();
         if let Some(pos) = self.items.iter().position(|old| same_content(old, &item)) {
             let mut existing = self.items.remove(pos);
             existing.at_ms = item.at_ms;
@@ -92,7 +100,7 @@ impl ClipStore {
 
     /// Drops the oldest unpinned text items until all text fits the budget.
     fn cap_text(&mut self) {
-        let len = |i: &ClipItem| i.text.as_ref().map_or(0, |t| t.len());
+        let len = |i: &ClipItem| i.text.as_ref().map_or(0, |t| t.len()) + i.html.as_ref().map_or(0, |t| t.len());
         let mut total: usize = self.items.iter().map(len).sum();
         while total > MAX_TOTAL_TEXT_BYTES {
             let Some(at) = self.items.iter().skip(1).rposition(|i| !i.pinned && len(i) > 0).map(|p| p + 1) else { break };
@@ -105,6 +113,18 @@ impl ClipStore {
     pub fn set_max(&mut self, max_unpinned: usize) -> Vec<String> {
         self.max_unpinned = max_unpinned;
         self.prune()
+    }
+
+    /// OCR metadata has a separate bounded budget; never delete an image
+    /// merely because the user asked to recognize text in it.
+    pub fn set_ocr(&mut self, id: u64, text: String) -> bool {
+        if text.trim().is_empty() || text.len() > MAX_OCR_BYTES { return false; }
+        let total: usize = self.items.iter().filter(|i| i.id != id)
+            .map(|i| i.ocr_text.as_ref().map_or(0, |t| t.len())).sum();
+        if total.saturating_add(text.len()) > MAX_TOTAL_OCR_BYTES { return false; }
+        let Some(i) = self.items.iter_mut().find(|i| i.id == id && !i.private && i.kind == ClipKind::Image) else { return false; };
+        i.ocr_text = Some(text);
+        true
     }
 
     pub fn favorite(&mut self, id: u64, on: bool) {
@@ -182,6 +202,7 @@ impl ClipStore {
                 let text = i.text.as_deref().unwrap_or("").to_lowercase();
                 let app = i.app.as_deref().unwrap_or("").to_lowercase();
                 let group = i.group.as_deref().unwrap_or("").to_lowercase();
+                let ocr = i.ocr_text.as_deref().unwrap_or("").to_lowercase();
                 let files: Vec<String> = i.files.iter().map(|f| f.to_lowercase()).collect();
                 content_terms.into_iter().all(|term| {
                     if let Some(name) = term.strip_prefix("app:") {
@@ -190,7 +211,7 @@ impl ClipStore {
                     if let Some(name) = term.strip_prefix("group:") {
                         return !name.is_empty() && group.contains(name);
                     }
-                    text.contains(term) || app.contains(term) || group.contains(term) || files.iter().any(|f| f.contains(term))
+                    text.contains(term) || ocr.contains(term) || app.contains(term) || group.contains(term) || files.iter().any(|f| f.contains(term))
                 })
             })
             .collect()
@@ -203,9 +224,11 @@ impl ClipStore {
         let items: Vec<ClipItem> = self
             .items
             .iter()
-            .map(|i| match (&i.text, i.private) {
-                (Some(t), true) => ClipItem { text: super::secret::seal(t), ..i.clone() },
-                _ => i.clone(),
+            .map(|i| {
+                let mut item=i.clone();
+                item.clean_metadata();
+                if item.private { item.text=item.text.as_deref().and_then(super::secret::seal); }
+                item
             })
             .collect();
         let json = serde_json::to_vec(&items).map_err(io::Error::other)?;
@@ -224,6 +247,14 @@ impl ClipStore {
                 (Some(t), true) => super::secret::unseal(t).map(|t| ClipItem { text: Some(t), ..i }),
                 _ => Some(i),
             })
+            .scan(0usize, |total_ocr, mut item| {
+                item.clean_metadata();
+                if let Some(text)=&item.ocr_text {
+                    if total_ocr.saturating_add(text.len()) > MAX_TOTAL_OCR_BYTES { item.ocr_text=None; }
+                    else { *total_ocr+=text.len(); }
+                }
+                Some(item)
+            })
             .collect();
         let mut s = ClipStore { items, max_unpinned: max };
         s.prune();
@@ -237,9 +268,30 @@ pub fn image_fingerprint(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
 }
 
+impl ClipItem {
+    fn clean_metadata(&mut self) {
+        if self.private {
+            self.html=None;
+            self.ocr_text=None;
+            self.group=None;
+            self.favorite=false;
+            self.image_fingerprint=None;
+            return;
+        }
+        if !matches!(self.kind, ClipKind::Text | ClipKind::Link) ||
+           self.html.as_ref().is_some_and(|h| super::watch::validated_html(h.as_bytes()).is_none()) {
+            self.html=None;
+        }
+        if self.kind != ClipKind::Image ||
+           self.ocr_text.as_ref().is_some_and(|t| t.len()>MAX_OCR_BYTES || t.trim().is_empty()) {
+            self.ocr_text=None;
+        }
+    }
+}
+
 fn same_content(a: &ClipItem, b: &ClipItem) -> bool {
     !a.private && !b.private && a.app == b.app && a.kind == b.kind
-        && a.text == b.text && a.files == b.files && a.kind != ClipKind::Image
+        && a.text == b.text && a.html == b.html && a.files == b.files && a.kind != ClipKind::Image
 }
 
 /// `Link` for a lone http(s) URL, otherwise `Text`.
@@ -275,11 +327,11 @@ mod tests {
     use super::*;
 
     fn text(id: u64, s: &str) -> ClipItem {
-        ClipItem { id, kind: classify_text(s), text: Some(s.into()), files: vec![], image_file: None, pinned: false, at_ms: id as i64, private: false , app: None, group: None, favorite: false, image_fingerprint: None }
+        ClipItem { id, kind: classify_text(s), text: Some(s.into()), files: vec![], image_file: None, pinned: false, at_ms: id as i64, private: false , app: None, group: None, favorite: false, image_fingerprint: None, html: None, ocr_text: None }
     }
 
     fn image(id: u64, file: &str) -> ClipItem {
-        ClipItem { id, kind: ClipKind::Image, text: None, files: vec![], image_file: Some(file.into()), pinned: false, at_ms: id as i64, private: false , app: None, group: None, favorite: false, image_fingerprint: None }
+        ClipItem { id, kind: ClipKind::Image, text: None, files: vec![], image_file: Some(file.into()), pinned: false, at_ms: id as i64, private: false , app: None, group: None, favorite: false, image_fingerprint: None, html: None, ocr_text: None }
     }
 
     fn secret(id: u64, s: &str) -> ClipItem {
@@ -404,6 +456,26 @@ mod tests {
     }
 
     #[test]
+    fn ocr_is_searchable_only_for_public_images() {
+        let mut s=ClipStore::new(10);
+        s.add(image(1,"1.png"));
+        s.add(ClipItem { private:true, ..image(2,"2.png") });
+        s.add(text(3,"hello"));
+        assert!(s.set_ocr(1,"Receipt from Bratislava".into()));
+        assert!(!s.set_ocr(2,"secret".into()));
+        assert!(!s.set_ocr(3,"unrelated".into()));
+        assert!(!s.set_ocr(1,"x".repeat(MAX_OCR_BYTES+1)));
+        assert_eq!(s.search("bratislava receipt",Some(ClipKind::Image))[0].id,1);
+        assert!(s.search("secret",None).is_empty());
+    }
+    #[test]
+    fn private_metadata_is_discarded_even_when_injected() {
+        let mut s=ClipStore::new(10);
+        s.add(ClipItem { html:Some("sensitive".into()),ocr_text:Some("secret".into()),group:Some("private".into()),favorite:true,..secret(1,"password") });
+        let i=&s.items[0];
+        assert!(i.html.is_none() && i.ocr_text.is_none() && i.group.is_none() && !i.favorite);
+    }
+    #[test]
     fn touching_an_exact_image_preserves_metadata() {
         let mut s = ClipStore::new(10);
         s.add(image(1, "1.png"));
@@ -488,7 +560,7 @@ mod tests {
         let mut s = ClipStore::new(10);
         s.add(text(1, "Hello World"));
         s.add(text(2, "https://hello.example"));
-        s.add(ClipItem { id: 3, kind: ClipKind::Files, text: None, files: vec![r"C:\x\HELLO.txt".into()], image_file: None, pinned: false, at_ms: 3, private: false , app: None, group: None, favorite: false, image_fingerprint: None });
+        s.add(ClipItem { id: 3, kind: ClipKind::Files, text: None, files: vec![r"C:\x\HELLO.txt".into()], image_file: None, pinned: false, at_ms: 3, private: false , app: None, group: None, favorite: false, image_fingerprint: None, html: None, ocr_text: None });
         assert_eq!(s.search("hello", None).len(), 3);
         let links = s.search("HELLO", Some(ClipKind::Link));
         assert_eq!(links.len(), 1);

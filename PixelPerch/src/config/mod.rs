@@ -413,6 +413,9 @@ pub struct ClipboardCfg {
     pub max_items: usize,
     /// Expire unpinned entries after this many days; zero disables expiry.
     pub retention_days: u32,
+    /// Opt in to storing HTML clipboard formatting as well as plain text.
+    pub keep_formatting: bool,
+    pub paste_plain_text: bool,
     /// Also keep copies from password managers (masked, encrypted on disk).
     pub capture_private: bool,
     /// Clicking a card also pastes it into the app you were typing in.
@@ -423,7 +426,7 @@ pub struct ClipboardCfg {
 
 impl Default for ClipboardCfg {
     fn default() -> Self {
-        Self { enabled: true, max_items: 200, retention_days: 0, capture_private: !crate::store::STORE, paste_on_click: true, skip_apps: Vec::new() }
+        Self { enabled: true, max_items: 200, retention_days: 0, keep_formatting: false, paste_plain_text: false, capture_private: !crate::store::STORE, paste_on_click: true, skip_apps: Vec::new() }
     }
 }
 

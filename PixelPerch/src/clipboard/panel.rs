@@ -74,6 +74,7 @@ pub enum ClipAction {
     SaveGroup,
     CancelGroup,
     Copy(u64),
+    IndexImage(u64),
     Pin(u64, bool),
     Delete(u64),
     ClearUnpinned,
@@ -147,6 +148,8 @@ pub struct ClipPanel {
     favorites_only: bool,
     group_edit: Option<u64>,
     group_field: Field,
+    ocr_pending: Option<u64>,
+    ocr_error: Option<u64>,
     search: Field,
     paused: bool,
     scroll: f32,
@@ -173,6 +176,8 @@ impl ClipPanel {
             favorites_only: false,
             group_edit: None,
             group_field: Field::default(),
+            ocr_pending: None,
+            ocr_error: None,
             search: Field::default(),
             paused: false,
             scroll: 0.0,
@@ -250,7 +255,7 @@ impl ClipPanel {
     }
 
     fn item(&self, id: u64, kind: ClipKind) -> ClipItem {
-        ClipItem { id, kind, text: None, files: vec![], image_file: None, pinned: false, at_ms: now_unix_ms(), private: false, app: None, group: None, favorite: false, image_fingerprint: None }
+        ClipItem { id, kind, text: None, files: vec![], image_file: None, pinned: false, at_ms: now_unix_ms(), private: false, app: None, group: None, favorite: false, image_fingerprint: None, html: None, ocr_text: None }
     }
 
     fn capture(&mut self, c: Captured, private: bool, app: Option<String>, dev: &RenderDevice) {
@@ -262,6 +267,8 @@ impl ClipPanel {
             Captured::Files(files) => ClipItem { files, ..self.item(id, ClipKind::Files) },
             Captured::Text(t) if accept_text(&t) => ClipItem { kind: classify_text(&t), text: Some(t), ..self.item(id, ClipKind::Text) },
             Captured::Text(_) => return,
+            Captured::FormattedText { text, html } if !private && accept_text(&text) => ClipItem { kind: classify_text(&text), text: Some(text), html: Some(html), ..self.item(id, ClipKind::Text) },
+            Captured::FormattedText { .. } => return,
             Captured::Image(bytes) => {
                 let png = match imaging::to_png(&bytes) {
                     Ok(p) if p.len() <= MAX_IMAGE_BYTES => p,
@@ -339,7 +346,7 @@ impl ClipPanel {
     }
 
     /// Puts an item back on the clipboard; true when it worked.
-    fn copy_back(&mut self, id: u64, hwnd: HWND) -> bool {
+    fn copy_back(&mut self, id: u64, hwnd: HWND, plain: bool) -> bool {
         let Some(item) = self.store.items.iter().find(|i| i.id == id).cloned() else { return false };
         if item.private && !matches!(item.kind, ClipKind::Text | ClipKind::Link) { return false; }
         let res = match item.kind {
@@ -347,7 +354,13 @@ impl ClipPanel {
                 let Some(text) = item.text.as_deref() else { return false };
                 watch::write(hwnd, Payload::PrivateText(text))
             }
-            ClipKind::Text | ClipKind::Link => watch::write(hwnd, Payload::Text(item.text.as_deref().unwrap_or(""))),
+            ClipKind::Text | ClipKind::Link => {
+                let Some(text)=item.text.as_deref() else { return false };
+                match item.html.as_deref().filter(|_| !plain) {
+                    Some(html)=>watch::write(hwnd,Payload::FormattedText { text,html }),
+                    None=>watch::write(hwnd,Payload::Text(text)),
+                }
+            }
             ClipKind::Files => watch::write(hwnd, Payload::Files(&item.files)),
             ClipKind::Image => {
                 let Some(f) = item.image_file.as_ref().filter(|f| safe_image_name(f)) else { return false };
@@ -543,6 +556,15 @@ impl ClipPanel {
                 }
             }
         }
+        if it.kind==ClipKind::Image && !it.private {
+            let r=RectF { x:body.x+body.w-66.0,y:body.y,w:66.0,h:18.0 };
+            let label=if self.ocr_pending==Some(it.id) {"Reading…"} else if self.ocr_error==Some(it.id) {"Retry OCR"} else if it.ocr_text.is_some() {"Indexed"} else {"OCR"};
+            p.round_rect(r,5.0,Rgba(0,0,0,0xE8));
+            p.text(label,r,&TextStyle {size:10.0,weight:600,color:theme.accent,align:Align::Center,..Default::default()});
+            if self.ocr_pending.is_none() && it.ocr_text.is_none() {
+                hits.push(HitRegion {rect:r,action:Action::Clip(ClipAction::IndexImage(it.id)),drag:false});
+            }
+        }
         // Footer: kind + age, pin and delete.
         let foot = RectF { x: r.x + 10.0, y: r.y + r.h - FOOT_H, w: r.w - 14.0, h: FOOT_H - 4.0 };
         let glyph = match it.kind {
@@ -667,9 +689,18 @@ impl Panel for ClipPanel {
                 self.pinned_only = !self.pinned_only;
                 self.scroll = 0.0;
             }
+            ClipAction::IndexImage(id) => {
+                if self.ocr_pending.is_some() { return true; }
+                let Some(file)=self.store.items.iter().find(|i| i.id==*id && !i.private && i.kind==ClipKind::Image)
+                    .and_then(|i|i.image_file.as_ref()).filter(|f|safe_image_name(f)) else { return true; };
+                match crate::tools::ocr::start_clipboard(*id,dir().join("images").join(file),ctx.tx.clone()) {
+                    Ok(())=>{self.ocr_pending=Some(*id);self.ocr_error=None;}
+                    Err(_)=>self.ocr_error=Some(*id),
+                }
+            }
             ClipAction::Copy(id) => {
                 self.search.release();
-                if self.copy_back(*id, ctx.hwnd) {
+                if self.copy_back(*id, ctx.hwnd, ctx.cfg.clipboard.paste_plain_text || !ctx.cfg.clipboard.keep_formatting) {
                     let (fg, class) = watch::foreground();
                     if watch::should_paste(ctx.cfg.clipboard.paste_on_click, class.as_deref(), fg == ctx.hwnd) {
                         watch::send_paste();
@@ -726,6 +757,16 @@ impl Panel for ClipPanel {
     }
 
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
+        if let AppEvent::ClipboardOcrResult { id,result }=e {
+            if self.ocr_pending != Some(*id) { return false; }
+            self.ocr_pending=None;
+            if ctx.cfg.clipboard.enabled && result.as_ref().is_ok_and(|text|self.store.set_ocr(*id,text.clone())) {
+                self.ocr_error=None;
+                self.dirty=true;
+                self.save(true);
+            } else { self.ocr_error=Some(*id); }
+            return true;
+        }
         if !matches!(e, AppEvent::ClipboardChanged) || !ctx.cfg.clipboard.enabled {
             return false;
         }
@@ -737,7 +778,7 @@ impl Panel for ClipPanel {
             self.thumbs.retain(|id, _| self.store.items.iter().any(|item| item.id == *id));
             self.dirty = true;
         }
-        match watch::read(ctx.hwnd, self.paused, ctx.cfg.clipboard.capture_private, &ctx.cfg.clipboard.skip_apps) {
+        match watch::read(ctx.hwnd, self.paused, ctx.cfg.clipboard.capture_private, &ctx.cfg.clipboard.skip_apps, ctx.cfg.clipboard.keep_formatting) {
             Some((c, private, app)) => {
                 self.capture(c, private, app, ctx.dev);
                 true
@@ -840,7 +881,7 @@ mod tests {
     fn picture_clipboard() {
         use crate::ui::painter::shot;
         let now = now_unix_ms();
-        let item = |id: u64, kind, text: &str, ago: i64, pinned| ClipItem { id, kind, text: Some(text.into()), files: Vec::new(), image_file: None, pinned, at_ms: now - ago * 60_000, private: false , app: None, group: None, favorite: false, image_fingerprint: None };
+        let item = |id: u64, kind, text: &str, ago: i64, pinned| ClipItem { id, kind, text: Some(text.into()), files: Vec::new(), image_file: None, pinned, at_ms: now - ago * 60_000, private: false , app: None, group: None, favorite: false, image_fingerprint: None, html: None, ocr_text: None };
         let mut c = ClipPanel::new();
         c.store = ClipStore::new(50);
         c.store.items = vec![

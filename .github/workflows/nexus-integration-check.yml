@@ -59,7 +59,7 @@ jobs:
       - name: Test shell clipboard
         shell: pwsh
         run: |
-          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib clipboard::store::tests
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib clipboard::
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test shell assistant actions
         shell: pwsh

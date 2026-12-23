@@ -70,15 +70,26 @@ unsafe fn decode(bytes: &[u8]) -> Result<(IWICImagingFactory, IWICBitmapFrameDec
 
 /// A 32-bit `CF_DIB` of a PNG.
 pub fn png_to_dib(png: &[u8]) -> Result<Vec<u8>> {
+    let (w,h,px)=decode_bgra(png,16_000_000)?;
+    Ok(dib_from_bgra(w,h,&px))
+}
+
+/// Bound decoded dimensions before allocating the pixel buffer.
+pub(crate) fn decode_bgra(png: &[u8], max_pixels: u64) -> Result<(u32,u32,Vec<u8>)> {
     unsafe {
         let (wic, frame) = decode(png)?;
         let (mut w, mut h) = (0u32, 0u32);
         frame.GetSize(&mut w, &mut h)?;
+        if w==0 || h==0 || u64::from(w)*u64::from(h)>max_pixels || w>i32::MAX as u32 || h>i32::MAX as u32 {
+            return Err(windows::core::Error::empty());
+        }
+        let len=usize::try_from(u64::from(w)*u64::from(h)*4).map_err(|_|windows::core::Error::empty())?;
+        let stride=w.checked_mul(4).ok_or_else(windows::core::Error::empty)?;
         let conv = wic.CreateFormatConverter()?;
         conv.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeMedianCut)?;
-        let mut px = vec![0u8; (w * h * 4) as usize];
-        conv.CopyPixels(std::ptr::null(), w * 4, &mut px)?;
-        Ok(dib_from_bgra(w, h, &px))
+        let mut px = vec![0u8; len];
+        conv.CopyPixels(std::ptr::null(), stride, &mut px)?;
+        Ok((w,h,px))
     }
 }
 

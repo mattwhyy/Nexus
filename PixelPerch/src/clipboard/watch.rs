@@ -125,6 +125,7 @@ pub enum Captured {
     /// Encoded image bytes (PNG, or BMP built from a DIB).
     Image(Vec<u8>),
     Text(String),
+    FormattedText { text: String, html: String },
 }
 
 /// Starts `WM_CLIPBOARDUPDATE` messages to `hwnd`.
@@ -208,7 +209,40 @@ fn text() -> Option<String> {
     Some(String::from_utf16_lossy(&wide))
 }
 
-fn read_open(paused: bool, keep_private: bool, skip: &[String]) -> Option<(Captured, bool, Option<String>)> {
+// CF_HTML is opaque clipboard data. Validate the UTF-8 byte offsets before
+// storing it. Never interpret, render or fetch content from its markup.
+pub(super) fn validated_html(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > super::store::MAX_HTML_BYTES + 1 { return None; }
+    let bytes = bytes.strip_suffix(&[0]).unwrap_or(bytes);
+    if bytes.contains(&0) { return None; }
+    let value = std::str::from_utf8(bytes).ok()?;
+    if !value.starts_with("Version:") { return None; }
+    let offset = |key: &str| -> Option<usize> {
+        value.lines().take(24).find_map(|line| {
+            let raw = line.strip_prefix(key)?.trim();
+            if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return None; }
+            raw.parse().ok()
+        })
+    };
+    let start = offset("StartHTML:")?;
+    let end = offset("EndHTML:")?;
+    let first = offset("StartFragment:")?;
+    let last = offset("EndFragment:")?;
+    if start == 0 || start > 4096 || start > first || first >= last || last > end || end > bytes.len() {
+        return None;
+    }
+    let header = value.get(..start)?;
+    if !header.ends_with('\n') ||
+        !["StartHTML:", "EndHTML:", "StartFragment:", "EndFragment:"].iter().all(|key| header.lines().any(|line| line.starts_with(key))) {
+        return None;
+    }
+    value.get(start..first)?;
+    value.get(first..last)?;
+    value.get(last..end)?;
+    Some(value.get(..end)?.to_owned())
+}
+
+fn read_open(paused: bool, keep_private: bool, skip: &[String], keep_formatting: bool) -> Option<(Captured, bool, Option<String>)> {
     let can = format("CanIncludeInClipboardHistory");
     let can_include = unsafe { IsClipboardFormatAvailable(can) }
         .is_ok()
@@ -231,7 +265,17 @@ fn read_open(paused: bool, keep_private: bool, skip: &[String]) -> Option<(Captu
     } else if has(CF_DIB.0 as u32) {
         bytes_of(CF_DIB.0 as u32, 64 * 1024 * 1024).and_then(|d| bmp_from_dib(&d)).map(Captured::Image)
     } else if has(CF_UNICODETEXT.0 as u32) {
-        text().map(Captured::Text)
+        text().map(|text| {
+            if keep_formatting && !private {
+                let html = format("HTML Format");
+                if has(html) {
+                    if let Some(html) = bytes_of(html, super::store::MAX_HTML_BYTES + 1).and_then(|b| validated_html(&b)) {
+                        return Captured::FormattedText { text, html };
+                    }
+                }
+            }
+            Captured::Text(text)
+        })
     } else {
         None
     };
@@ -253,11 +297,11 @@ pub fn read_text(hwnd: HWND) -> Option<String> {
 /// Reads the clipboard after `WM_CLIPBOARDUPDATE`; `None` when skipped,
 /// empty, or another app keeps it locked.
 /// Returns the content, whether it is private, and the program it came from.
-pub fn read(hwnd: HWND, paused: bool, keep_private: bool, skip: &[String]) -> Option<(Captured, bool, Option<String>)> {
+pub fn read(hwnd: HWND, paused: bool, keep_private: bool, skip: &[String], keep_formatting: bool) -> Option<(Captured, bool, Option<String>)> {
     if paused || !open(hwnd) {
         return None;
     }
-    let out = read_open(paused, keep_private, skip);
+    let out = read_open(paused, keep_private, skip, keep_formatting);
     unsafe {
         let _ = CloseClipboard();
     }
@@ -320,6 +364,7 @@ pub enum Payload<'a> {
     Text(&'a str),
     /// Restore the privacy markers as well as the text.
     PrivateText(&'a str),
+    FormattedText { text: &'a str, html: &'a str },
     Files(&'a [String]),
     /// PNG bytes plus a DIB of the same picture, for apps that want either.
     Image { png: &'a [u8], dib: &'a [u8] },
@@ -340,6 +385,17 @@ pub fn write(hwnd: HWND, p: Payload) -> Result<()> {
                 set(format("ExcludeClipboardContentFromMonitorProcessing"), &1u32.to_le_bytes())?;
                 let wide: Vec<u8> = t.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
                 set(CF_UNICODETEXT.0 as u32, &wide)?;
+            }
+            Payload::FormattedText { text, html } => {
+                let wide: Vec<u8> = text.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
+                set(CF_UNICODETEXT.0 as u32, &wide)?;
+                if let Some(html) = validated_html(html.as_bytes()) {
+                    let mut data = html.into_bytes();
+                    data.push(0);
+                    // Plain text remains usable if the receiving system
+                    // cannot register or accept the optional HTML format.
+                    let _ = set(format("HTML Format"), &data);
+                }
             }
             Payload::Text(t) => {
                 let wide: Vec<u8> = t.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
@@ -441,3 +497,29 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod html_tests {
+    use super::*;
+    pub(super) fn sample(fragment: &str) -> String {
+        let header = |s:usize,e:usize,f:usize,l:usize| format!("Version:1.0\r\nStartHTML:{s:010}\r\nEndHTML:{e:010}\r\nStartFragment:{f:010}\r\nEndFragment:{l:010}\r\n");
+        let prefix = "<html><body><!--StartFragment-->";
+        let suffix = "<!--EndFragment--></body></html>";
+        let start = header(0,0,0,0).len();
+        let first = start + prefix.len();
+        let last = first + fragment.len();
+        let end = last + suffix.len();
+        format!("{}{prefix}{fragment}{suffix}", header(start,end,first,last))
+    }
+    #[test]
+    fn cf_html_validates_byte_offsets_without_rendering() {
+        let html = sample("<b>Žilina</b>");
+        assert_eq!(validated_html(html.as_bytes()).as_deref(), Some(html.as_str()));
+        let mut nul = html.as_bytes().to_vec(); nul.push(0);
+        assert!(validated_html(&nul).is_some());
+        assert!(validated_html(b"<b>missing header</b>").is_none());
+        assert!(validated_html(html.replace("StartFragment:", "BadFragment:").as_bytes()).is_none());
+        assert!(validated_html(&html.as_bytes()[..html.len()-1]).is_none());
+        assert!(validated_html(&vec![0;super::super::store::MAX_HTML_BYTES+2]).is_none());
+    }
+}
