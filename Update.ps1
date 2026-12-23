@@ -222,8 +222,13 @@ try {
         Write-Host 'Prebuilt Nexus downloaded and checksum verified; no Cargo build required.'
         # Binary installs never modify the source checkout.
     }
-    $newExe = Join-Path $stage 'Nexus.exe'
-    if (-not (Test-Path -LiteralPath $newExe)) { throw 'Build did not produce Nexus.exe.' }
+    # A verified checksum is not enough if the published archive omitted a
+    # required file. Refuse incomplete releases before shutting down Nexus.
+    foreach ($required in @('Nexus.exe','Update.ps1','desktop-update-core.ps1','build-revision.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)) {
+            throw "Incomplete Nexus release: missing $required. The current installation was not changed."
+        }
+    }
     if ((Get-Content -LiteralPath (Join-Path $stage 'build-revision.txt') -Raw).Trim() -ne $target) { throw 'Built revision does not match the selected release.' }
 
     # The Update now click authorizes a graceful restart. Only stop after
