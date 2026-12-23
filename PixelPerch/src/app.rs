@@ -92,6 +92,7 @@ const TIMER_AREA: usize = 13;
 /// Windows has changed its colours: a look at the accent once they have settled.
 const TIMER_ACCENT: usize = 15;
 const TIMER_REST_CONTENT: usize = 16;
+const TIMER_SCREEN_LYRICS: usize = 17;
 const ACCENT_WAIT_MS: u32 = 300;
 /// A turn of the wheel is spread over frames, a frame every this long (ms).
 /// The timer runs only while a turn is still being given out.
@@ -146,6 +147,8 @@ pub struct App {
     rx: Receiver<AppEvent>,
     dev: RenderDevice,
     visual: IslandVisual,
+    screen_lyrics: crate::music::screen_lyrics::Overlay,
+    screen_lyrics_timer: bool,
     /// The music's colour the island is tinted with, while it plays.
     tinted: Option<crate::config::Rgba>,
     /// Whether the island is solid now (see `solid_closed`).
@@ -508,6 +511,8 @@ impl App {
             rx,
             dev,
             visual,
+            screen_lyrics: Default::default(),
+            screen_lyrics_timer: false,
             tinted: None,
             solid_now: false,
             text: TextCache::default(),
@@ -1576,6 +1581,12 @@ impl App {
                 // Clicked to search: type at once.
                 *id == PanelId::Search && self.with_active(|p, ctx| p.on_action(&Action::Search(SearchAction::Focus), ctx))
             }
+            Action::MusicLyrics => {
+                if let Err(e)=self.set_screen_lyrics(!crate::music::screen_lyrics::enabled()){
+                    log::debug(&e);
+                }
+                true
+            }
             Action::Update => {
                 self.install_update();
                 false
@@ -1588,7 +1599,36 @@ impl App {
         }
     }
 
+    fn set_screen_lyrics(&mut self,on:bool)->std::result::Result<String,String>{
+        if on&&!self.panels.iter().any(|p|p.id()==PanelId::Music){
+            return Err("Enable the Music tab before turning on screen lyrics.".into())
+        }
+        self.screen_lyrics.set(on);
+        self.update_screen_lyrics();
+        self.redraw();
+        Ok(if on{"On-screen lyrics enabled. Synced lyrics appear while music plays."}else{"On-screen lyrics disabled."}.into())
+    }
+
+    fn update_screen_lyrics(&mut self){
+        let allowed=!self.paused&&self.presence!=Presence::Hidden
+            &&self.panels.iter().any(|p|p.id()==PanelId::Music);
+        let want=self.screen_lyrics.refresh(allowed,&self.tx,&self.dev,&self.monitor,
+            self.cfg.current.active_theme(),Self::now_ms());
+        if want!=self.screen_lyrics_timer{
+            self.screen_lyrics_timer=want;
+            unsafe{
+                if want{SetTimer(Some(self.hwnd()),TIMER_SCREEN_LYRICS,crate::music::screen_lyrics::INTERVAL_MS,None);}
+                else{let _=KillTimer(Some(self.hwnd()),TIMER_SCREEN_LYRICS);}
+            }
+        }
+    }
+
     pub fn on_event(&mut self, e: AppEvent) {
+        match &e{
+            AppEvent::Media(s)=>{self.screen_lyrics.media(s);self.update_screen_lyrics();}
+            AppEvent::Lyrics{key,lines}=>{self.screen_lyrics.accept(key,lines);self.update_screen_lyrics();}
+            _=>{}
+        }
         taskbar::on_event(&e);
         // The Quick Controls tab shows these too.
         if matches!(e, AppEvent::Volume { .. } | AppEvent::MicMuted(_) | AppEvent::Brightness(_)) {
@@ -1683,6 +1723,10 @@ impl App {
                         let _ = reply.send(Err("Enable the corresponding Nexus tab first.".into()));
                     }
                 }
+            }
+            AppEvent::SetScreenLyrics{on,cancel,reply}=>{
+                let result=if cancel.load(std::sync::atomic::Ordering::Acquire){Err("Request stopped.".into())}else{self.set_screen_lyrics(on)};
+                let _=reply.send(result);
             }
             AppEvent::AssistantImage(_) | AppEvent::AssistantNotice { .. } | AppEvent::AssistantVoice { .. } => self.route_to_panels(&e),
             AppEvent::Media(_)
@@ -1860,6 +1904,7 @@ impl App {
         for p in self.panels.iter_mut() {
             p.on_visibility(show);
         }
+        self.update_screen_lyrics();
     }
 
     fn set_polling(&mut self, on: bool) {
@@ -2682,6 +2727,10 @@ impl App {
                 }
                 let (x, y) = self.island_px(lparam);
                 self.on_click(x, y);
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_SCREEN_LYRICS => {
+                self.update_screen_lyrics();
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_TICK => {
