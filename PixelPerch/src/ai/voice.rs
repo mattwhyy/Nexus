@@ -85,6 +85,7 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
         ("play music","play music"),("resume music","play music"),("pause music","pause music"),
         ("next song","next song"),("next track","next song"),("previous song","previous song"),
         ("previous track","previous song"),
+        ("like this song","like this song"),("like this track","like this song"),
         ("open desktop folder","open desktop folder"),
         ("open downloads","open downloads"),("open downloads folder","open downloads"),
         ("open documents","open documents"),("open documents folder","open documents"),
