@@ -106,7 +106,9 @@ pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
         SizeClass::Collapsed => (cfg.collapsed_w, cfg.collapsed_h),
         SizeClass::Music if cfg!(feature="nexus") => {
             let (w,h)=island_size_dip(cfg,SizeClass::Idle);
-            (w+MUSIC_CLOCK_EXTRA,h)
+            if cfg.lyrics_row {
+                ((w+MUSIC_CLOCK_EXTRA).max(crate::music::screen_lyrics::LYRICS_WIDTH).min(cfg.expanded_w.max(OPEN_WIDTH_MIN)),h+crate::music::screen_lyrics::LYRICS_HEIGHT)
+            }else{(w+MUSIC_CLOCK_EXTRA,h)}
         }
         SizeClass::Music => ((cfg.collapsed_w + MUSIC_TITLE_W).min(cfg.expanded_w.max(OPEN_WIDTH_MIN)), cfg.collapsed_h),
         SizeClass::Level | SizeClass::Popup => {
