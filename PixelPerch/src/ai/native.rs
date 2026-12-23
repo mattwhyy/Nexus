@@ -9,6 +9,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState,VIRTUAL_KEY,VK_SHIFT};
 use super::bridge::{self,Kind,Notice,Operation};
 use super::actions::LocalAction;
+use super::usage::{self,Provider,ExternalSnapshot};
 use super::voice::{self,Mode as VoiceMode,Notice as VoiceNotice};
 use crate::config::Rgba;
 use crate::events::AppEvent;
@@ -40,6 +41,10 @@ const UNDO_MARK:usize=22;
 const VOICE_WAKE:usize=23;
 const VOICE_ONCE:usize=24;
 const VOICE_DICTATE:usize=25;
+const USAGE_GROQ:usize=26;
+const USAGE_CODEX:usize=27;
+const USAGE_CLAUDE:usize=28;
+const USAGE_REFRESH:usize=29;
 
 struct Active{id:u64,cancel:Arc<AtomicBool>,local:bool}
 struct Approval{action:LocalAction,reply:mpsc::Sender<bool>}
@@ -75,6 +80,12 @@ pub(super) struct NativeAssistant{
     marking:bool,
     last_usage:String,
     quota:Option<super::usage::Snapshot>,
+    usage_provider:Provider,
+    codex_usage:Option<ExternalSnapshot>,
+    claude_usage:Option<ExternalSnapshot>,
+    usage_pending:Option<Provider>,
+    usage_error:Option<(Provider,String)>,
+    usage_last_refresh:Option<u64>,
     voice:Option<voice::Session>,
     voice_status:String,
     voice_ready:bool,
@@ -213,6 +224,18 @@ impl NativeAssistant{
     }
     pub fn on_event(&mut self,e:&AppEvent,ctx:&mut Ctx)->bool{
         match e{
+            AppEvent::AssistantUsage{provider,result}=>{
+                if self.usage_pending!=Some(*provider){return false}
+                self.usage_pending=None;
+                match result{
+                    Ok(snapshot)=>{
+                        match provider{Provider::Codex=>self.codex_usage=Some(snapshot.clone()),Provider::Claude=>self.claude_usage=Some(snapshot.clone()),_=>{}}
+                        self.usage_error=None;
+                    }
+                    Err(message)=>self.usage_error=Some((*provider,message.clone())),
+                }
+                true
+            }
             AppEvent::AssistantVoice{id,notice}=>{
                 if !self.voice.as_ref().is_some_and(|s|s.id==*id){return false}
                 match notice{
@@ -411,6 +434,21 @@ impl NativeAssistant{
                 }
             }
             USAGE_DETAILS=>self.usage_details=!self.usage_details,
+            USAGE_GROQ=>self.usage_provider=Provider::Groq,
+            USAGE_CODEX=>self.usage_provider=Provider::Codex,
+            USAGE_CLAUDE=>self.usage_provider=Provider::Claude,
+            USAGE_REFRESH=>{
+                let provider=self.usage_provider;
+                let now=unsafe{GetTickCount64()};
+                if provider!=Provider::Groq&&self.usage_pending.is_none()&&self.usage_last_refresh.is_none_or(|t|now.saturating_sub(t)>=30_000){
+                    self.usage_last_refresh=Some(now);
+                    self.usage_error=None;
+                    match usage::start_external(provider,ctx.tx.clone()){
+                        Ok(())=>self.usage_pending=Some(provider),
+                        Err(e)=>self.usage_error=Some((provider,e)),
+                    }
+                }
+            }
             VOICE_WAKE=>self.toggle_voice(VoiceMode::Wake,ctx),
             VOICE_ONCE=>{
                 let dictate=self.voice.is_none()&&idle&&self.input.text().trim().is_empty()&&self.attachment.is_none()&&unsafe{GetKeyState(VK_SHIFT.0 as i32)}<0;
@@ -448,7 +486,7 @@ impl NativeAssistant{
     }
     pub fn holds_open(&self)->bool{self.input.keys.has_keyboard()||self.approval.is_some()||self.marking||self.voice_armed||self.voice_turn||self.voice_speaking||unsafe{GetTickCount64()}<self.voice_result_until}
     pub fn preferred_height(&self)->f32{self.desired_height.max(250.0)}
-    pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking||self.voice_armed||self.voice_speaking||unsafe{GetTickCount64()}<self.voice_result_until{Some(16)}else if self.input.keys.active(){Some(250)}else{None}}
+    pub fn tick_ms(&self)->Option<u32>{if self.active.is_some()||self.marking||self.voice_armed||self.voice_speaking||unsafe{GetTickCount64()}<self.voice_result_until{Some(16)}else if self.input.keys.active(){Some(250)}else if self.usage_details{Some(1000)}else{None}}
     pub fn set_scroll(&mut self,offset:f32){self.scroll=if self.approval.is_some(){offset}else{self.scroll_max-offset}.clamp(0.0,self.scroll_max);}
     pub fn on_press(&mut self,x:f32,y:f32,_ctx:&mut Ctx)->bool{
         if self.active.is_some()||!self.annotation.contains(x,y){return false}
@@ -512,7 +550,7 @@ impl NativeAssistant{
         // Native scrollbar uses absolute top offset, while chat scroll follows
         // the bottom by default.
         crate::ui::scroll::report(inner,offset,total,false);
-        self.desired_height=(((total+170.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{78.0}else{0.0}+if self.voice_status.is_empty(){0.0}else{22.0})/24.0).ceil()*24.0).max(250.0);
+        self.desired_height=(((total+170.0+if self.attachment.is_some(){70.0}else{0.0}+if self.usage_details{102.0}else{0.0}+if self.voice_status.is_empty(){0.0}else{22.0})/24.0).ceil()*24.0).max(250.0);
         p.push_clip(inner);
         let mut y=inner.y-offset;
         for (user,action,role,blocks,w,h) in measured{
@@ -591,26 +629,42 @@ impl NativeAssistant{
             top+=24.0;
         }
         if self.usage_details{
-            let expanded=area.y+area.h-36.0-top>=114.0;
-            let r=RectF{x:area.x,y:top,w:area.w,h:if expanded{76.0}else{20.0}};
+            let expanded=area.y+area.h-36.0-top>=136.0;
+            let r=RectF{x:area.x,y:top,w:area.w,h:if expanded{100.0}else{24.0}};
             p.round_rect(r,6.0,faint(t.text,0x0F));
-            let usage=if self.last_usage.is_empty(){"Groq usage · last API response"}else{self.last_usage.as_str()};
-            p.text(usage,RectF{x:r.x+6.0,w:(r.w-32.0).max(1.0),h:20.0,..r},&style(t.subtext,10.5));
-            icon_button(p,RectF{x:r.x+r.w-24.0,w:24.0,h:20.0,..r},'\u{E8A7}',USAGE,false,true,hits);
+            let tab_width=((r.w-36.0)/3.0).min(88.0).max(1.0);
+            for (i,(provider,id)) in [(Provider::Groq,USAGE_GROQ),(Provider::Codex,USAGE_CODEX),(Provider::Claude,USAGE_CLAUDE)].into_iter().enumerate(){
+                button(p,RectF{x:r.x+3.0+i as f32*tab_width,y:r.y+2.0,w:(tab_width-3.0).max(1.0),h:20.0},provider.name(),id,provider==self.usage_provider,true,hits);
+            }
+            let now=unsafe{GetTickCount64()};
+            let refresh=self.usage_provider!=Provider::Groq;
+            let ready=self.usage_pending.is_none()&&self.usage_last_refresh.is_none_or(|v|now.saturating_sub(v)>=30_000);
+            icon_button(p,RectF{x:r.x+r.w-24.0,w:24.0,h:24.0,..r},if refresh{'\u{E72C}'}else{'\u{E8A7}'},if refresh{USAGE_REFRESH}else{USAGE},false,!refresh||ready,hits);
             if expanded{
-                let now=unsafe{GetTickCount64()};
-                for (i,(label,window)) in [
-                    ("Requests/day",self.quota.as_ref().and_then(|q|q.requests.as_ref())),
-                    ("Tokens/min",self.quota.as_ref().and_then(|q|q.tokens.as_ref())),
-                ].into_iter().enumerate(){
-                    let row=RectF{x:r.x+6.0,y:r.y+22.0+i as f32*24.0,w:(r.w-12.0).max(1.0),h:17.0};
-                    let observed=self.quota.as_ref().map_or(now,|q|q.observed);
-                    let text=super::usage::line(label,window,now.saturating_sub(observed));
+                let external=match self.usage_provider{Provider::Codex=>self.codex_usage.as_ref(),Provider::Claude=>self.claude_usage.as_ref(),_=>None};
+                let status=if !refresh{
+                    if self.last_usage.is_empty(){"Last Groq API response".to_owned()}else{self.last_usage.clone()}
+                }else if self.usage_pending==Some(self.usage_provider){"Reading provider usage…".into()}
+                else if let Some((_,message))=self.usage_error.as_ref().filter(|(provider,_)|*provider==self.usage_provider){message.clone()}
+                else if let Some(snapshot)=external{
+                    let age=usage::unix_seconds().saturating_sub(snapshot.observed);
+                    format!("Snapshot · {}s old{}",age,if age>600{" · stale"}else{""})
+                }else{"Opt-in · refresh to read usage".into()};
+                p.text(&status,RectF{x:r.x+6.0,y:r.y+24.0,w:(r.w-12.0).max(1.0),h:18.0},&style(t.subtext,10.5));
+                for i in 0..2{
+                    let row=RectF{x:r.x+6.0,y:r.y+44.0+i as f32*24.0,w:(r.w-12.0).max(1.0),h:17.0};
+                    let (text,fraction)=if !refresh{
+                        let (label,window)=if i==0{("Requests/day",self.quota.as_ref().and_then(|q|q.requests.as_ref()))}else{("Tokens/min",self.quota.as_ref().and_then(|q|q.tokens.as_ref()))};
+                        let age=now.saturating_sub(self.quota.as_ref().map_or(now,|q|q.observed));
+                        (usage::line(label,window,age),window.filter(|w|!w.expired(age)).map(|w|w.remaining as f64/w.limit as f64))
+                    }else if let Some(w)=external.and_then(|s|s.windows.get(i)){
+                        let wall=usage::unix_seconds();
+                        (w.line(wall),w.active(wall).then_some((100.0-w.used)/100.0))
+                    }else{("Not reported".to_owned(),None)};
                     p.text(&text,row,&style(t.subtext,10.5));
                     let bar=RectF{y:row.y+17.0,h:3.0,..row};
                     p.round_rect(bar,1.5,faint(t.text,0x20));
-                    if let Some(window)=window.filter(|w|!w.expired(now.saturating_sub(observed))){
-                        let fraction=window.remaining as f64/window.limit as f64;
+                    if let Some(fraction)=fraction{
                         let width=bar.w*fraction.clamp(0.0,1.0) as f32;
                         if width>0.0{p.round_rect(RectF{w:width,..bar},1.5,t.accent);}
                     }

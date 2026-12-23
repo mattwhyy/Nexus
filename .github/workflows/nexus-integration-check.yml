@@ -48,7 +48,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test Groq transport and quota headers
-        run: node --test assistant/runtime/groq-turn.test.mjs
+        run: node --test assistant/runtime/groq-turn.test.mjs assistant/runtime/claude-usage-statusline.test.mjs
       - name: Test Fend wrapper independently of GPUI
         shell: pwsh
         run: |

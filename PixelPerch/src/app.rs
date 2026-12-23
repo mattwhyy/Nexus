@@ -1779,7 +1779,7 @@ impl App {
                 }
                 self.route_to_panels(&e);
             }
-            AppEvent::AssistantImage(_) | AppEvent::AssistantNotice { .. } | AppEvent::AssistantVoice { .. } => self.route_to_panels(&e),
+            AppEvent::AssistantImage(_) | AppEvent::AssistantNotice { .. } | AppEvent::AssistantVoice { .. } | AppEvent::AssistantUsage { .. } => self.route_to_panels(&e),
             AppEvent::Media(_)
             | AppEvent::Lyrics { .. }
             | AppEvent::Weather { .. }
