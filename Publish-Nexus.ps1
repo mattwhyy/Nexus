@@ -21,8 +21,12 @@ try {
     New-Item -ItemType Directory -Path $work | Out-Null
     $program = Join-Path $work 'program'
     New-Item -ItemType Directory -Path $program | Out-Null
-    foreach ($name in @('Nexus.exe','Update.ps1','Nexus-Identity.ps1','build-revision.txt','LICENSE-PixelPerch','LICENSE-rustyfiles','LICENSE-HyperTask','LICENSE-InalSans.txt','identity','assistant')) {
+    foreach ($name in @('Nexus.exe','Update.ps1','desktop-update-core.ps1','Nexus-Identity.ps1','build-revision.txt','LICENSE-PixelPerch','LICENSE-rustyfiles','LICENSE-HyperTask','LICENSE-InalSans.txt','identity','assistant')) {
         Copy-Item -LiteralPath (Join-Path $BundlePath $name) -Destination $program -Recurse
+    }
+    # Refuse to publish an incomplete updater bundle, even if the build succeeded.
+    foreach ($required in @('Nexus.exe','Update.ps1','desktop-update-core.ps1','build-revision.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $program $required) -PathType Leaf)) { throw "Missing required release file: $required" }
     }
     $zip = Join-Path $work 'Nexus-windows-x64.zip'
     $sum = Join-Path $work 'Nexus-windows-x64.sha256'
