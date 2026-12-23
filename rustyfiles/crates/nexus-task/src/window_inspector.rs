@@ -1,6 +1,5 @@
 //! Snapshot inspector for ordinary, transparent, hidden and cloaked windows.
 use gpui_kit::*;
-use gpui_kit::gpui_base::StyledExt as _;
 use gpui_kit::component::{h_flex,v_flex,WindowExt as _,Sizable as _};
 use gpui_kit::component::button::{Button,ButtonVariants as _};
 use std::collections::HashMap;
@@ -100,7 +99,7 @@ impl Render for Inspector{
             let state=if row.minimized{"Minimized"}else if row.cloaked{"Cloaked"}else if row.visible{"Visible"}else{"Hidden"};
             list=list.child(v_flex().p_2().gap_1().rounded_md()
                 .child(h_flex().justify_between()
-                    .child(div().font_bold().child(format!("{name} · PID {pid} · {state}")))
+                    .child(div().child(format!("{name} · PID {pid} · {state}")))
                     .child(Button::new(SharedString::from(format!("copy-window-pid-{:X}",row.handle))).label("Copy PID").ghost().small()
                         .on_click(move|_,_,cx|cx.write_to_clipboard(ClipboardItem::new_string(pid.to_string())))))
                 .child(div().text_sm().child(if row.title.is_empty(){format!("Untitled · {}",row.class)}else{format!("{} · {}",row.title,row.class)}))
