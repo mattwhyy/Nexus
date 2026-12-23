@@ -13,7 +13,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use super::dragout::{self, DragPayload};
 use super::imaging;
 use crate::i18n::{tr, trf};
-use super::store::{ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, accept_text, classify_text, prune_images};
+use super::store::{ClipItem, ClipKind, ClipStore, MAX_IMAGE_BYTES, MAX_IMAGE_DIR_BYTES, accept_text, classify_text, prune_images, image_fingerprint};
 use super::watch::{self, Captured, Payload};
 use crate::config::Rgba;
 use crate::events::AppEvent;
@@ -68,6 +68,11 @@ pub enum ClipAction {
     Tab(Option<ClipKind>),
     FocusSearch,
     TogglePinned,
+    ToggleFavorites,
+    Favorite(u64, bool),
+    EditGroup(u64),
+    SaveGroup,
+    CancelGroup,
     Copy(u64),
     Pin(u64, bool),
     Delete(u64),
@@ -139,6 +144,9 @@ pub struct ClipPanel {
     next_id: u64,
     tab: Option<ClipKind>,
     pinned_only: bool,
+    favorites_only: bool,
+    group_edit: Option<u64>,
+    group_field: Field,
     search: Field,
     paused: bool,
     scroll: f32,
@@ -162,6 +170,9 @@ impl ClipPanel {
             next_id,
             tab: None,
             pinned_only: false,
+            favorites_only: false,
+            group_edit: None,
+            group_field: Field::default(),
             search: Field::default(),
             paused: false,
             scroll: 0.0,
@@ -239,7 +250,7 @@ impl ClipPanel {
     }
 
     fn item(&self, id: u64, kind: ClipKind) -> ClipItem {
-        ClipItem { id, kind, text: None, files: vec![], image_file: None, pinned: false, at_ms: now_unix_ms(), private: false, app: None }
+        ClipItem { id, kind, text: None, files: vec![], image_file: None, pinned: false, at_ms: now_unix_ms(), private: false, app: None, group: None, favorite: false, image_fingerprint: None }
     }
 
     fn capture(&mut self, c: Captured, private: bool, app: Option<String>, dev: &RenderDevice) {
@@ -260,12 +271,38 @@ impl ClipPanel {
                         return;
                     }
                 };
-                let name = format!("{id}.png");
-                if let Err(e) = std::fs::write(dir().join("images").join(&name), &png) {
-                    log::debug(&format!("clipboard image save failed: {e}"));
+                let fingerprint = image_fingerprint(&png);
+                let images = dir().join("images");
+                // Only compare exact encoded bytes with candidates from the
+                // same source. Legacy entries without fingerprints are not scanned.
+                let duplicate = self.store.items.iter().find(|old| {
+                    !old.private && old.kind == ClipKind::Image && old.app == app &&
+                    old.image_fingerprint == Some(fingerprint) &&
+                    old.image_file.as_ref().filter(|f| safe_image_name(f)).is_some_and(|f| {
+                        let path = images.join(f);
+                        std::fs::metadata(&path).is_ok_and(|m| m.len() == png.len() as u64) &&
+                            std::fs::read(path).is_ok_and(|b| b == png)
+                    })
+                }).map(|i| i.id);
+                if let Some(existing) = duplicate {
+                    self.store.touch(existing, now_unix_ms());
+                    self.load_thumb(existing, dev);
+                    self.scroll = 0.0;
+                    self.dirty = true;
+                    self.save(false);
                     return;
                 }
-                ClipItem { image_file: Some(name), ..self.item(id, ClipKind::Image) }
+                let name = format!("{id}.png");
+                // Never overwrite an orphan left by a previous interrupted save.
+                use std::io::Write as _;
+                let result = std::fs::OpenOptions::new().create_new(true).write(true)
+                    .open(images.join(&name)).and_then(|mut f| f.write_all(&png));
+                if let Err(e) = result {
+                    log::debug(&format!("clipboard image save failed: {e}"));
+                    self.next_id = self.next_id.saturating_add(1);
+                    return;
+                }
+                ClipItem { image_file: Some(name), image_fingerprint: Some(fingerprint), ..self.item(id, ClipKind::Image) }
             }
         };
         self.next_id += 1;
@@ -356,8 +393,33 @@ impl ClipPanel {
         }
     }
 
+    fn finish_group(&mut self, save: bool) {
+        if let Some(id) = self.group_edit.take() {
+            if save && self.store.set_group(id, &self.group_field.text) {
+                self.dirty = true;
+                self.save(true);
+            }
+        }
+        self.group_field.release();
+        self.group_field = Field::default();
+    }
+
     fn draw_head(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
+        if self.group_edit.is_some() {
+            let label = RectF { w: 86.0, ..r };
+            p.text("Group name", label, &TextStyle { size: 12.0, color: theme.text, ..Default::default() });
+            let cancel = RectF { x: r.x + r.w - 24.0, w: 24.0, ..r };
+            let save = RectF { x: cancel.x - 26.0, ..cancel };
+            let field = RectF { x: label.x + label.w, w: (save.x - label.x - label.w - 6.0).max(1.0), ..r };
+            p.round_rect(field, 8.0, faint(theme.text, 0x20));
+            self.group_field.draw(p, RectF { x: field.x + 8.0, w: (field.w - 16.0).max(1.0), ..field }, "Empty removes group", 12.0);
+            p.icon('\u{E73E}', save, 12.0, theme.accent);
+            p.icon('\u{E711}', cancel, 12.0, theme.subtext);
+            hits.push(HitRegion { rect: save, action: Action::Clip(ClipAction::SaveGroup), drag: false });
+            hits.push(HitRegion { rect: cancel, action: Action::Clip(ClipAction::CancelGroup), drag: false });
+            return;
+        }
         let mut x = r.x;
         for (label, kind) in TABS {
             let label = tr(label);
@@ -415,6 +477,14 @@ impl ClipPanel {
             hits.push(HitRegion { rect: pin, action: Action::Clip(ClipAction::TogglePinned), drag: false });
             x += 28.0;
         }
+        if search.x - x >= 28.0 {
+            let star = RectF { x, y: r.y, w: 24.0, h: r.h };
+            if self.favorites_only { p.round_rect(star, r.h / 2.0, faint(theme.accent, 0x33)); }
+            p.icon(if self.favorites_only { '\u{E735}' } else { '\u{E734}' }, star, 12.0,
+                if self.favorites_only { theme.accent } else { theme.subtext });
+            hits.push(HitRegion { rect: star, action: Action::Clip(ClipAction::ToggleFavorites), drag: false });
+            x += 28.0;
+        }
         if self.paused && search.x - x >= 52.0 {
             let note = RectF { x: x + 6.0, w: search.x - x - 12.0, ..r };
             p.text(tr("Paused"), note, &TextStyle { size: 11.0, weight: 600, color: theme.accent, ..TextStyle::default() });
@@ -424,11 +494,16 @@ impl ClipPanel {
     fn draw_card(&self, p: &mut Painter, r: RectF, it: &ClipItem, now: i64, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         p.round_rect(r, CARD_R, faint(theme.text, 0x12));
-        let body = RectF { x: r.x + 10.0, y: r.y + 10.0, w: r.w - 20.0, h: r.h - FOOT_H - 12.0 };
+        let group = it.group.as_deref().filter(|_| !it.private);
+        let inset = if group.is_some() { 18.0 } else { 0.0 };
+        if let Some(group) = group {
+            p.text(group, RectF { x: r.x+8.0, y:r.y+3.0,w:r.w-16.0,h:18.0 }, &TextStyle { size:10.0,color:theme.accent,..Default::default() });
+        }
+        let body = RectF { x: r.x + 10.0, y: r.y + 10.0 + inset, w: r.w - 20.0, h: (r.h - FOOT_H - 12.0 - inset).max(1.0) };
         hits.push(HitRegion { rect: RectF { h: r.h - FOOT_H, ..r }, action: Action::Clip(ClipAction::Copy(it.id)), drag: false });
         match it.kind {
             ClipKind::Image if !it.private => match self.thumbs.get(&it.id) {
-                Some(b) => p.image(b, RectF { x: r.x + 4.0, y: r.y + 4.0, w: r.w - 8.0, h: r.h - FOOT_H - 6.0 }, CARD_R - 4.0),
+                Some(b) => p.image(b, RectF { x: r.x + 4.0, y: r.y + 4.0 + inset, w: r.w - 8.0, h: (r.h - FOOT_H - 6.0 - inset).max(1.0) }, CARD_R - 4.0),
                 None => p.icon(GLYPH_IMAGE, body, 22.0, theme.subtext),
             },
             _ if it.private => {
@@ -476,18 +551,28 @@ impl ClipPanel {
             ClipKind::Image => GLYPH_IMAGE,
             ClipKind::Files => GLYPH_FILES,
         };
-        p.icon(glyph, RectF { w: 14.0, ..foot }, 10.0, theme.subtext);
-        let age = TextStyle { size: 10.5, weight: 600, color: theme.subtext, ..TextStyle::default() };
-        p.text(&relative_time(now, it.at_ms), RectF { x: foot.x + 18.0, w: 40.0, ..foot }, &age);
-        let del = RectF { x: foot.x + foot.w - 22.0, w: 22.0, ..foot };
+        let age = TextStyle { size: 10.0, weight: 600, color: theme.subtext, ..TextStyle::default() };
+        let del = RectF { x: foot.x + foot.w - 18.0, w: 18.0, ..foot };
+        p.text(&relative_time(now, it.at_ms), RectF { w: 26.0, ..foot }, &age);
+        if it.private { p.icon(glyph, RectF { x:foot.x+28.0,w:14.0,..foot },10.0,theme.subtext); }
         p.icon(GLYPH_DELETE, del, 11.0, theme.subtext);
         hits.push(HitRegion { rect: del, action: Action::Clip(ClipAction::Delete(it.id)), drag: false });
-        let pin = RectF { x: del.x - 24.0, ..del };
+        let pin = RectF { x: del.x - 18.0, ..del };
         let (g, c) = if it.pinned { (GLYPH_PINNED, theme.accent) } else { (GLYPH_PIN, theme.subtext) };
         p.icon(g, pin, 11.0, c);
         hits.push(HitRegion { rect: pin, action: Action::Clip(ClipAction::Pin(it.id, !it.pinned)), drag: false });
+        let mut left = pin.x;
+        if !it.private {
+            let star = RectF { x:left-18.0,..pin };
+            p.icon(if it.favorite { '\u{E735}' } else { '\u{E734}' },star,11.0,if it.favorite {theme.accent}else{theme.subtext});
+            hits.push(HitRegion {rect:star,action:Action::Clip(ClipAction::Favorite(it.id,!it.favorite)),drag:false});
+            let group = RectF {x:star.x-18.0,..star};
+            p.icon('\u{E8B7}',group,11.0,if it.group.is_some(){theme.accent}else{theme.subtext});
+            hits.push(HitRegion {rect:group,action:Action::Clip(ClipAction::EditGroup(it.id)),drag:false});
+            left=group.x;
+        }
         if it.app.is_some() {
-            let skip = RectF { x: pin.x - 24.0, ..pin };
+            let skip = RectF { x: left - 18.0, ..pin };
             p.icon(GLYPH_SKIP_APP, skip, 11.0, theme.subtext);
             hits.push(HitRegion { rect: skip, action: Action::Clip(ClipAction::SkipApp(it.id)), drag: false });
         }
@@ -497,7 +582,7 @@ impl ClipPanel {
         let theme = p.theme.clone();
         let mid = r.y + r.h / 2.0;
         p.icon(GLYPH_EMPTY, RectF { y: mid - 46.0, h: 30.0, ..r }, 22.0, theme.subtext);
-        let (title, sub) = if self.search.text.is_empty() && !self.pinned_only {
+        let (title, sub) = if self.search.text.is_empty() && !self.pinned_only && !self.favorites_only {
             (tr("Nothing copied yet"), tr("Copy text, links, pictures or files and they show up here"))
         } else {
             (tr("No matches"), tr("Try another word, or another tab"))
@@ -525,6 +610,8 @@ impl Panel for ClipPanel {
     fn on_close(&mut self, ctx: &mut Ctx) {
         self.apply_retention(ctx.cfg.clipboard.retention_days, true);
         self.search.release();
+        self.group_field.release();
+        self.group_edit = None;
         self.clear_armed = None;
         self.save(true);
     }
@@ -534,7 +621,7 @@ impl Panel for ClipPanel {
         self.draw_head(p, head, hits);
         let strip = RectF { y: area.y + HEAD_H + 10.0, h: area.h - HEAD_H - 12.0, ..area };
         let shown: Vec<&ClipItem> = self.store.search(&self.search.text, self.tab).into_iter()
-            .filter(|item| !self.pinned_only || item.pinned).collect();
+            .filter(|item| (!self.pinned_only || item.pinned) && (!self.favorites_only || (item.favorite && !item.private))).collect();
         if shown.is_empty() {
             self.draw_empty(p, strip);
             return;
@@ -557,7 +644,20 @@ impl Panel for ClipPanel {
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Clip(a) = a else { return false };
+        if self.group_edit.is_some() && !matches!(a, ClipAction::SaveGroup | ClipAction::CancelGroup) { return true; }
         match a {
+            ClipAction::SaveGroup => self.finish_group(true),
+            ClipAction::CancelGroup => self.finish_group(false),
+            ClipAction::ToggleFavorites => { self.favorites_only = !self.favorites_only; self.scroll = 0.0; }
+            ClipAction::Favorite(id,on) => { self.store.favorite(*id,*on); self.dirty=true; self.save(false); }
+            ClipAction::EditGroup(id) => {
+                let Some(item) = self.store.items.iter().find(|i|i.id==*id && !i.private) else{return true};
+                self.group_field = Field::default();
+                self.group_field.text = item.group.clone().unwrap_or_default();
+                self.search.release();
+                self.group_edit = Some(*id);
+                self.group_field.focus(ctx.hwnd);
+            }
             ClipAction::Tab(k) => {
                 self.tab = *k;
                 self.scroll = 0.0;
@@ -650,6 +750,18 @@ impl Panel for ClipPanel {
     }
 
     fn on_char(&mut self, c: char, _ctx: &mut Ctx) -> bool {
+        if self.group_edit.is_some() {
+            match c {
+                '\r' => self.finish_group(true),
+                '\u{1b}' => self.finish_group(false),
+                _ => {
+                    let before=self.group_field.text.clone();
+                    self.group_field.type_char(c);
+                    if self.group_field.text.chars().count()>40 {self.group_field.text=before;}
+                }
+            }
+            return true;
+        }
         if !self.search.active() {
             return false;
         }
@@ -728,7 +840,7 @@ mod tests {
     fn picture_clipboard() {
         use crate::ui::painter::shot;
         let now = now_unix_ms();
-        let item = |id: u64, kind, text: &str, ago: i64, pinned| ClipItem { id, kind, text: Some(text.into()), files: Vec::new(), image_file: None, pinned, at_ms: now - ago * 60_000, private: false , app: None};
+        let item = |id: u64, kind, text: &str, ago: i64, pinned| ClipItem { id, kind, text: Some(text.into()), files: Vec::new(), image_file: None, pinned, at_ms: now - ago * 60_000, private: false , app: None, group: None, favorite: false, image_fingerprint: None };
         let mut c = ClipPanel::new();
         c.store = ClipStore::new(50);
         c.store.items = vec![

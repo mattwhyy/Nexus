@@ -38,6 +38,12 @@ pub struct ClipItem {
     /// The program it was copied from (file name), when known.
     #[serde(default)]
     pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_fingerprint: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -101,6 +107,27 @@ impl ClipStore {
         self.prune()
     }
 
+    pub fn favorite(&mut self, id: u64, on: bool) {
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id && !i.private) { i.favorite = on; }
+    }
+
+    pub fn set_group(&mut self, id: u64, name: &str) -> bool {
+        let Some(i) = self.items.iter_mut().find(|i| i.id == id && !i.private) else { return false };
+        let name = name.trim();
+        if name.chars().count() > 40 || name.chars().any(char::is_control) { return false; }
+        i.group = (!name.is_empty()).then(|| name.to_owned());
+        true
+    }
+
+    /// The caller verifies exact on-disk bytes before reusing an image.
+    pub fn touch(&mut self, id: u64, at_ms: i64) -> bool {
+        let Some(pos) = self.items.iter().position(|i| i.id == id) else { return false };
+        let mut item = self.items.remove(pos);
+        item.at_ms = at_ms;
+        self.items.insert(0, item);
+        true
+    }
+
     pub fn pin(&mut self, id: u64, on: bool) {
         if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
             i.pinned = on;
@@ -149,16 +176,21 @@ impl ClipStore {
             .filter(|i| {
                 if terms.is_empty() { return true; }
                 if terms.contains(&"is:pinned") && !i.pinned { return false; }
-                let content_terms = terms.iter().copied().filter(|t| *t != "is:pinned");
+                if terms.contains(&"is:favorite") && (!i.favorite || i.private) { return false; }
+                let content_terms = terms.iter().copied().filter(|t| !matches!(*t, "is:pinned" | "is:favorite"));
                 if i.private { return content_terms.count() == 0; }
                 let text = i.text.as_deref().unwrap_or("").to_lowercase();
                 let app = i.app.as_deref().unwrap_or("").to_lowercase();
+                let group = i.group.as_deref().unwrap_or("").to_lowercase();
                 let files: Vec<String> = i.files.iter().map(|f| f.to_lowercase()).collect();
                 content_terms.into_iter().all(|term| {
                     if let Some(name) = term.strip_prefix("app:") {
                         return !name.is_empty() && app.contains(name);
                     }
-                    text.contains(term) || app.contains(term) || files.iter().any(|f| f.contains(term))
+                    if let Some(name) = term.strip_prefix("group:") {
+                        return !name.is_empty() && group.contains(name);
+                    }
+                    text.contains(term) || app.contains(term) || group.contains(term) || files.iter().any(|f| f.contains(term))
                 })
             })
             .collect()
@@ -199,6 +231,12 @@ impl ClipStore {
     }
 }
 
+/// Stable, inexpensive candidate fingerprint for encoded PNG bytes. A match
+/// alone is NEVER sufficient to merge; the caller compares exact bytes.
+pub fn image_fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
+}
+
 fn same_content(a: &ClipItem, b: &ClipItem) -> bool {
     !a.private && !b.private && a.app == b.app && a.kind == b.kind
         && a.text == b.text && a.files == b.files && a.kind != ClipKind::Image
@@ -237,11 +275,11 @@ mod tests {
     use super::*;
 
     fn text(id: u64, s: &str) -> ClipItem {
-        ClipItem { id, kind: classify_text(s), text: Some(s.into()), files: vec![], image_file: None, pinned: false, at_ms: id as i64, private: false , app: None}
+        ClipItem { id, kind: classify_text(s), text: Some(s.into()), files: vec![], image_file: None, pinned: false, at_ms: id as i64, private: false , app: None, group: None, favorite: false, image_fingerprint: None }
     }
 
     fn image(id: u64, file: &str) -> ClipItem {
-        ClipItem { id, kind: ClipKind::Image, text: None, files: vec![], image_file: Some(file.into()), pinned: false, at_ms: id as i64, private: false , app: None}
+        ClipItem { id, kind: ClipKind::Image, text: None, files: vec![], image_file: Some(file.into()), pinned: false, at_ms: id as i64, private: false , app: None, group: None, favorite: false, image_fingerprint: None }
     }
 
     fn secret(id: u64, s: &str) -> ClipItem {
@@ -345,6 +383,41 @@ mod tests {
     }
 
     #[test]
+    fn groups_and_favorites_roundtrip_and_survive_dedupe() {
+        let mut s = ClipStore::new(10);
+        s.add(text(1, "build log"));
+        assert!(s.set_group(1, "  Nexus work  "));
+        s.favorite(1, true);
+        s.add(text(2, "build log"));
+        assert_eq!(s.items[0].id, 1);
+        assert!(s.items[0].favorite);
+        assert_eq!(s.search("group:nexus is:favorite", None).len(), 1);
+        assert_eq!(s.search("work build", None).len(), 1);
+        let back: ClipItem = serde_json::from_slice(&serde_json::to_vec(&s.items[0]).unwrap()).unwrap();
+        assert_eq!(back, s.items[0]);
+        assert!(s.set_group(1, ""));
+        assert!(s.search("group:nexus", None).is_empty());
+        s.add(secret(3, "private"));
+        assert!(!s.set_group(3, "secret"));
+        s.favorite(3, true);
+        assert_eq!(s.search("is:favorite", None).len(), 1);
+    }
+
+    #[test]
+    fn touching_an_exact_image_preserves_metadata() {
+        let mut s = ClipStore::new(10);
+        s.add(image(1, "1.png"));
+        s.add(text(2, "other"));
+        s.pin(1, true);
+        s.favorite(1, true);
+        assert!(s.touch(1, 3));
+        assert_eq!(s.items[0].id, 1);
+        assert!(s.items[0].pinned && s.items[0].favorite);
+        assert_eq!(s.items[0].at_ms, 3);
+        assert_ne!(image_fingerprint(b"png-a"), image_fingerprint(b"png-b"));
+    }
+
+    #[test]
     fn prune_keeps_pinned_and_caps_unpinned_at_max() {
         let mut s = ClipStore::new(3);
         s.add(text(1, "one"));
@@ -415,7 +488,7 @@ mod tests {
         let mut s = ClipStore::new(10);
         s.add(text(1, "Hello World"));
         s.add(text(2, "https://hello.example"));
-        s.add(ClipItem { id: 3, kind: ClipKind::Files, text: None, files: vec![r"C:\x\HELLO.txt".into()], image_file: None, pinned: false, at_ms: 3, private: false , app: None});
+        s.add(ClipItem { id: 3, kind: ClipKind::Files, text: None, files: vec![r"C:\x\HELLO.txt".into()], image_file: None, pinned: false, at_ms: 3, private: false , app: None, group: None, favorite: false, image_fingerprint: None });
         assert_eq!(s.search("hello", None).len(), 3);
         let links = s.search("HELLO", Some(ClipKind::Link));
         assert_eq!(links.len(), 1);
