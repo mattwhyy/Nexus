@@ -176,8 +176,38 @@ fn resolve_app<'a>(name:&str,apps:&'a [(String,String)])->Result<&'a (String,Str
             let found=exact(alias);if !found.is_empty(){return choose(found)}
         }
     }
+    // Ignore word separators. Only
+    // launch a unique target; no fuzzy guess may beat an exact match.
+    let compact=|s:&str|app_key(s).replace(' ',"");
+    let compact_key=compact(&key);
+    let joined=apps.iter().filter(|(n,_)|compact(n)==compact_key).collect::<Vec<_>>();
+    if !joined.is_empty(){return choose(joined)}
     let prefix=format!("{key} ");
-    choose(apps.iter().filter(|(n,_)|app_key(n).starts_with(&prefix)).collect())
+    let prefixes=apps.iter().filter(|(n,_)|app_key(n).starts_with(&prefix)).collect::<Vec<_>>();
+    if !prefixes.is_empty(){return choose(prefixes)}
+    // One insertion, deletion, replacement or adjacent transposition on a
+    // sufficiently long name. Do not execute a different app on a tie.
+    if compact_key.chars().count()>=5 {
+        let near=apps.iter().filter(|(n,_)|one_typo(&compact_key,&compact(n))).collect::<Vec<_>>();
+        if !near.is_empty(){return choose(near)}
+    }
+    choose(Vec::new())
+}
+fn one_typo(a:&str,b:&str)->bool{
+    let a:Vec<char>=a.chars().collect();
+    let b:Vec<char>=b.chars().collect();
+    if a.len().abs_diff(b.len())>1{return false}
+    if a.len()==b.len(){
+        let differences:Vec<_>=a.iter().zip(&b).enumerate().filter_map(|(i,(x,y))|(x!=y).then_some(i)).collect();
+        return match differences.as_slice(){
+            [_]=>true,
+            [i,j]=>*j==*i+1&&a[*i]==b[*j]&&a[*j]==b[*i],
+            _=>false
+        }
+    }
+    let (short,long)=if a.len()<b.len(){(&a,&b)}else{(&b,&a)};
+    let i=short.iter().zip(long).position(|(x,y)|x!=y).unwrap_or(short.len());
+    short[i..]==long[i+1..]
 }
 pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Result<String,String>{
     use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_APARTMENTTHREADED};
@@ -290,6 +320,13 @@ mod tests{
         assert_eq!(resolve_app("Nvidia GeForce",&apps).unwrap().1,"nvidia-app");
         assert_eq!(resolve_app("Cloudtap",&apps).unwrap().1,"cloudtap");
         assert!(resolve_app("missing",&apps).is_err());
+        assert_eq!(resolve_app("Cloudatp",&apps).unwrap().1,"cloudtap");
+        assert_eq!(resolve_app("Cloud Tap",&apps).unwrap().1,"cloudtap");
+        let ambiguous=vec![("Cloudtap".into(),"a".into()),("Cloudtop".into(),"b".into())];
+        assert!(resolve_app("Cloudtep",&ambiguous).is_err());
+        assert!(!one_typo("cat","dog"));
+        assert!(one_typo("cloudtap","cloudta"));
+        assert!(one_typo("cloudap","cloudtap"));
     }
     #[test]fn quick_commands_are_narrow(){
         assert!(matches!(offline_quick("Set volume to 30%"),Some(QuickAction::Volume(30))));
