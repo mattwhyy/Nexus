@@ -231,6 +231,11 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
         Ok(c) => c,
         Err(e) => {
             out.push(div().p_4().child(format!("Cannot read shell settings: {e}")).into_any_element());
+            if native::recovery_available() {
+                out.push(card(p,L::Activity,"Settings recovery",
+                    Some("Restore the last valid shell settings. The damaged original is preserved."),
+                    button("nexus-restore-settings",p,"Restore settings",|_,cx|report(native::restore_recovery(),cx))));
+            }
             out.push(advanced_card(p));
             return out;
         }
