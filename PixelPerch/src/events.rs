@@ -118,6 +118,7 @@ pub enum AppEvent {
     CaptureText,
     CaptureEdit,
     CaptureQr,
+    CaptureScroll,
     CaptureQrResult { sequence:u32,result:Result<String,String> },
     CaptureTextResult { sequence: u32, result: Result<String, String> },
     AssistantOpen,

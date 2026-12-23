@@ -52,6 +52,7 @@ pub enum ToolAction {
     TextArea,
     EditArea,
     QrArea,
+    ScrollArea,
     WindowsCapture,
     OpenShot(usize),
     /// The folder the screenshots are in.
@@ -206,6 +207,7 @@ impl ToolsPanel {
         let inner = r.inset(PAD);
         let st = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
         if cfg!(feature="nexus"){
+            button(p,RectF{x:inner.x+inner.w-112.0,y:inner.y,w:46.0,h:HEAD},None,"Scroll",ToolAction::ScrollArea,hits);
             button(p,RectF{x:inner.x+inner.w-62.0,y:inner.y,w:30.0,h:HEAD},None,"Win",ToolAction::WindowsCapture,hits);
         }else{
             p.text(&self.key, RectF { h: HEAD, w: inner.w - 28.0, ..inner }, &st);
@@ -381,6 +383,7 @@ impl Panel for ToolsPanel {
             ToolAction::TextArea => ctx.tx.send(AppEvent::CaptureText),
             ToolAction::EditArea => ctx.tx.send(AppEvent::CaptureEdit),
             ToolAction::QrArea => ctx.tx.send(AppEvent::CaptureQr),
+            ToolAction::ScrollArea => ctx.tx.send(AppEvent::CaptureScroll),
             ToolAction::WindowsCapture => {
                 ctx.tx.send(AppEvent::CloseIsland);
                 system::open("ms-screenclip:");

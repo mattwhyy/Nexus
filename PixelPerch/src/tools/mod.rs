@@ -3,6 +3,7 @@
 pub mod capture;
 mod markup;
 pub mod qr;
+pub mod scroll_capture;
 pub mod ocr;
 pub mod choose;
 pub mod convert;

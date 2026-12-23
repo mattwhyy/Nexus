@@ -74,6 +74,7 @@ const TIMER_DAILY: usize = 7;
 const TIMER_PREVIEW: usize = 8;
 /// The island closes before a screenshot asked for in it.
 const TIMER_SHOT: usize = 9;
+const TIMER_CAPTURE_SESSION: usize = 18;
 const SHOT_WAIT_MS: u32 = 450;
 const GLYPH_UPDATE: char = '\u{E896}';
 const GLYPH_BELL_OFF: char = '\u{E7ED}';
@@ -235,6 +236,7 @@ pub struct App {
     shot_whole: bool,
     shot_purpose: capture::Purpose,
     picker_purpose: capture::Purpose,
+    scroll_capture: Option<tools::scroll_capture::Session>,
     /// The wallpaper section a new picture comes from every day.
     daily_from: Option<crate::wallpaper::sources::Section>,
     /// The calendar was opened for want of music, not picked.
@@ -570,6 +572,7 @@ impl App {
             shot_whole: false,
             shot_purpose: capture::Purpose::Screenshot,
             picker_purpose: capture::Purpose::Screenshot,
+            scroll_capture: None,
             daily_from: None,
             stood_in: false,
             tray,
@@ -733,6 +736,7 @@ impl App {
 
     /// The screenshot key, or the Tools tab once the island has closed.
     fn take_shot(&mut self, whole: bool, purpose: capture::Purpose) {
+        self.end_scroll_capture();
         // Pressed again: never mind.
         if self.picker.take().is_some() {
             self.picker_purpose = capture::Purpose::Screenshot;
@@ -771,6 +775,20 @@ impl App {
                         Err(message) => tx.send(AppEvent::AssistantCaptureError(message)),
                     }
                 });
+            } else if purpose == capture::Purpose::Scroll {
+                match tools::scroll_capture::Session::start(shot,self.hwnd()){
+                    Ok(session)=>{
+                        self.scroll_capture=Some(session);
+                        let timer=unsafe{SetTimer(Some(self.hwnd()),TIMER_CAPTURE_SESSION,tools::scroll_capture::TIMEOUT_MS,None)};
+                        if timer==0{
+                            self.end_scroll_capture();
+                            self.note(tools::panel::GLYPH_TROUBLE,"Scroll capture unavailable","Could not start the session timer.");
+                        }else{
+                            self.note(tools::panel::GLYPH_SHOT,"Scroll capture started","Scroll down · Ctrl+Alt+F9 add · F10 save · F11 cancel (same modifiers).");
+                        }
+                    }
+                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't start scroll capture",&message),
+                }
             } else if purpose == capture::Purpose::Qr {
                 let seq=unsafe{windows::Win32::System::DataExchange::GetClipboardSequenceNumber()};
                 if let Err(message)=tools::qr::start(shot,seq,self.tx.clone()){
@@ -784,6 +802,41 @@ impl App {
             } else {
                 capture::save(shot, self.tx.clone());
             }
+        }
+    }
+
+    fn end_scroll_capture(&mut self){
+        if self.scroll_capture.take().is_some(){
+            unsafe{let _=KillTimer(Some(self.hwnd()),TIMER_CAPTURE_SESSION);}
+        }
+    }
+
+    fn scroll_capture_key(&mut self,key:usize){
+        use tools::scroll_capture::{self,Added};
+        if self.scroll_capture.is_none(){return}
+        match key{
+            scroll_capture::ADD=>{
+                let result=self.scroll_capture.as_mut().unwrap().append();
+                match result{
+                    Ok(Added::Unchanged)=>self.note(tools::panel::GLYPH_SHOT,"No change","Scroll down a little and try again."),
+                    Ok(Added::Appended{frames,height})=>self.note(tools::panel::GLYPH_SHOT,"Frame added",&format!("{frames} frames · {height}px · Ctrl+Alt+F10 saves")),
+                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Frame not added",&message),
+                }
+            }
+            scroll_capture::SAVE=>{
+                if !self.scroll_capture.as_ref().is_some_and(|s|s.ready()){
+                    self.note(tools::panel::GLYPH_TROUBLE,"Nothing stitched yet","Add at least one overlapping frame.");
+                    return
+                }
+                let session=self.scroll_capture.take().unwrap();
+                unsafe{let _=KillTimer(Some(self.hwnd()),TIMER_CAPTURE_SESSION);}
+                capture::save(session.finish(),self.tx.clone());
+            }
+            scroll_capture::CANCEL=>{
+                self.end_scroll_capture();
+                self.note(tools::panel::GLYPH_SHOT,"Scroll capture cancelled","No screenshot saved.");
+            }
+            _=>{}
         }
     }
 
@@ -1701,6 +1754,12 @@ impl App {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
             }
+            AppEvent::CaptureScroll => {
+                self.collapse();
+                self.shot_whole=false;
+                self.shot_purpose=capture::Purpose::Scroll;
+                unsafe{SetTimer(Some(self.hwnd()),TIMER_SHOT,SHOT_WAIT_MS,None);}
+            }
             AppEvent::CaptureQr => {
                 self.collapse();
                 self.shot_whole=false;
@@ -2529,6 +2588,11 @@ impl App {
                 self.update_hotkeys();
                 Some(LRESULT(0))
             }
+            WM_TIMER if wparam.0 == TIMER_CAPTURE_SESSION => {
+                self.end_scroll_capture();
+                self.note(tools::panel::GLYPH_SHOT,"Scroll capture expired","No screenshot saved.");
+                Some(LRESULT(0))
+            }
             WM_TIMER if wparam.0 == TIMER_SHOT => {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_SHOT);
@@ -2573,6 +2637,10 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_HOTKEY => {
+                if matches!(wparam.0,tools::scroll_capture::ADD|tools::scroll_capture::SAVE|tools::scroll_capture::CANCEL){
+                    self.scroll_capture_key(wparam.0);
+                    return Some(LRESULT(0));
+                }
                 match Job::from_id(wparam.0) {
                     Some(Job::Search) if self.picker.is_none() => self.toggle_search(),
                     Some(Job::Screenshot) => self.tx.send(AppEvent::Screenshot { whole: false }),
@@ -2843,6 +2911,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                self.end_scroll_capture();
                 self.picker = None;
                 self.refresh_monitor();
                 self.on_foreground();
