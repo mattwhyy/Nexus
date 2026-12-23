@@ -1,5 +1,6 @@
 //! Snapshot inspector for ordinary, transparent, hidden and cloaked windows.
 use gpui_kit::*;
+use gpui_kit::gpui_base::StyledExt as _;
 use gpui_kit::component::{h_flex,v_flex,WindowExt as _,Sizable as _};
 use gpui_kit::component::button::{Button,ButtonVariants as _};
 use std::collections::HashMap;
