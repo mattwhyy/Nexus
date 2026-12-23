@@ -29,7 +29,7 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Nexus: verify recency breaks ties in island Search without overtaking stronger matches or introducing stale targets.
 - [ ] iOS: verify missing artwork variants cool down for five minutes and cached lower-resolution covers appear immediately; transient failures must still retry.
 
-- [ ] Test Nexus on-screen lyrics: default off, saved opt-in, music-tab toggle, voice and typed enable/disable, click-through and no focus stealing, resize/DPI/multi-monitor behavior, seek/track changes, pause, instrumental gaps, no lyrics, fullscreen and reduced motion. Verify the inline panel and overlay share a lookup. The first implementation estimates individual word timing from LRCLIB line timestamps; compare with Cloudtap's timed-word lyrics and consider sharing corrections through the companion later.
+- [ ] Test Nexus on-screen lyrics: default off, saved opt-in, music-tab toggle, voice and typed enable/disable, integrated shape animation and no separate caption window, resize/DPI/multi-monitor behavior, seek/track changes, pause, instrumental gaps, no lyrics, fullscreen and reduced motion. Verify the inline panel and overlay share a lookup. The first implementation estimates individual word timing from LRCLIB line timestamps; compare with Cloudtap's timed-word lyrics and consider sharing corrections through the companion later.
 - [ ] Verify cold Win+E restores the saved Nexus Explorer workspace and active tab with Continue selected, without leaving Explorer running in the background. Explicit folder launches and New Tab/Pages startup preferences must remain unchanged.
 
 - [ ] Cloudtap desktop/iOS: test same-millisecond session revisions, offline upload retry, remote restore interrupted by local selection/seek, and exit during pending restore. Verify a rejected old state does not create a repeated upload loop. A failed restore must preserve the previous playable session.
@@ -75,3 +75,10 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Continue useful Nexus–Cloudtap integration without requiring either app for the other to function.
 - [ ] Eliminate visible terminals during ordinary use.
 - [ ] Keep iOS build minutes economical: no automatic iOS builds.
+
+## Follow-up after live testing
+- [ ] Verify native Task Manager window inspector: pick point, list hidden/cloaked candidates, compare window and DWM bounds, copy PID, inspect owning process (including Discord).
+- [ ] Test wake-only and continuous commands, NVIDIA alias, spoken numeric normalization, single microphone toggle, dictation and local spoken replies with recognition suppressed during playback. Measure false accepts and actual latency; choose final speech engine before removing temporary recognition host.
+- [ ] Verify integrated island lyrics at 60 Hz target, shape transitions and unchanged clock typography; no bottom-of-screen caption.
+- [ ] Test desktop EQ at different window sizes and DPI; normal profiles plus real track/artist assignments on both platforms, track precedence, defaults, and deck transitions. Check existing assignments survive the removal of artist-inspired presets.
+- [ ] Finish legacy taskbar window-title branding audit.
