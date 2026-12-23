@@ -68,6 +68,8 @@ pub enum AppEvent {
     Media(Option<crate::music::MediaSnapshot>),
     /// Lyrics for (title, artist); empty when none were found.
     Lyrics { key: (String, String), lines: Vec<crate::music::lyrics::LyricLine> },
+    /// A local assistant command; the UI thread owns the overlay and its timer.
+    SetScreenLyrics { on: bool, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>, reply: Sender<Result<String, String>> },
     /// The weather at `place` (as the user typed it), or why there is none.
     Weather { place: String, answer: Result<crate::widgets::weather::Report, crate::widgets::weather::Trouble> },
     /// The wait for this run of the timer is over.
