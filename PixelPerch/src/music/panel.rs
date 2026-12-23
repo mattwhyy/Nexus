@@ -453,7 +453,7 @@ impl MusicPanel {
 
     /// Asks LRCLIB once per track, only when lyrics are turned on.
     fn maybe_fetch_lyrics(&mut self, ctx: &Ctx) {
-        self.lyrics_on = ctx.cfg.music.lyrics;
+        self.lyrics_on = if cfg!(feature="nexus"){super::screen_lyrics::enabled()}else{ctx.cfg.music.lyrics};
         let Some(s) = &self.snap else { return };
         if !self.lyrics_on || s.title.is_empty() {
             return;
@@ -463,7 +463,7 @@ impl MusicPanel {
             return;
         }
         self.lyrics_pending = Some(key.clone());
-        fetch(ctx.tx.clone(), TrackQuery { key, album: s.album.clone(), duration_ms: s.duration_ms });
+        fetch(ctx.tx.clone(), TrackQuery { key, album: s.album.clone(), duration_ms: s.duration_ms, cloudtap: super::cloudtap::is_cloudtap(&s.app_id) });
     }
 
     /// The current and next lyric lines, when lyrics are on and known.
@@ -564,6 +564,7 @@ impl Panel for MusicPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        if cfg!(feature="nexus"){self.lyrics_on=super::screen_lyrics::enabled();}
         let theme = p.theme.clone();
         let Some(s) = self.snap.clone() else {
             empty::draw(p, area, self.last.as_ref(), &self.places, &mut self.brands, hits);
@@ -713,6 +714,7 @@ impl Panel for MusicPanel {
                 if self.lyrics_pending.as_ref() == Some(key) {
                     self.lyrics_pending = None;
                 }
+                self.lyrics.retain(|(old,_)|old!=key);
                 if self.lyrics.len() >= LYRICS_CACHE {
                     self.lyrics.pop_front();
                 }

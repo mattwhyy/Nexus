@@ -31,6 +31,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct PerfState<'a> {
     /// Each device's minute, built once per sample: the charts flow at up to 60 frames a second.
     pub readings: &'a HashMap<Device, Reading>,
+    pub process_peaks: &'a crate::history::ProcessPeaks,
     pub drawing: Drawing,
     /// Each panel chart's built paths, kept between frames.
     pub caches: &'a HashMap<Device, PathCache>,
@@ -233,6 +234,7 @@ fn panels(s: &PerfState, look: &Look) -> Vec<Panel> {
             subtitle: s.hardware.and_then(|hw| subtitle(device, hw)),
             details: {
                 let mut d = s.snap.map(|snap| details(device, snap)).unwrap_or_default();
+                if s.expanded==Some(device){d.extend(s.process_peaks.detail(device));}
                 d.extend(s.hardware.map(|hw| hardware_details(device, hw)).unwrap_or_default());
                 d
             },

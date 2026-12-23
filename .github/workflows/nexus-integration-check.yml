@@ -13,6 +13,8 @@ on:
       - 'assistant/runtime/**'
       - 'PixelPerch/src/tools/**'
       - 'PixelPerch/src/notes/**'
+      - 'PixelPerch/src/music/**'
+      - 'rustyfiles/crates/nexus-task/**'
       - 'PixelPerch/src/window/nexus_shortcuts.rs'
       - 'PixelPerch/src/app.rs'
       - 'PixelPerch/src/events.rs'
@@ -84,4 +86,11 @@ jobs:
         shell: pwsh
         run: |
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib notes::
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test local Cloudtap lyric protocol
+        shell: pwsh
+        run: |
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib music::cloudtap::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib music::screen_lyrics::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

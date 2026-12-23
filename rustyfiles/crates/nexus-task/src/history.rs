@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration,Instant};
 
 use crate::app::Device;
 use crate::chart::sparkline::Series;
@@ -85,10 +86,60 @@ pub struct Reading {
 
 static EMPTY: History = History { points: VecDeque::new() };
 
+/// Process attribution from existing samples only, with a real elapsed-time
+/// window (collector sampling may slow down or pause). No extra system calls.
+const PEAK_WINDOW:Duration=Duration::from_secs(600);
+const PEAK_MAX:usize=600;
+#[derive(Clone,Debug)]
+struct ProcessPeak {
+    name:String,
+    pid:u32,
+    start_time:u64,
+    cpu:f32,
+    memory:u64,
+}
+impl ProcessPeak {
+    fn from_proc(p:&crate::snapshot::ProcInfo)->Self{
+        Self{name:p.name.chars().take(80).collect(),pid:p.pid,start_time:p.start_time,cpu:p.cpu,memory:p.memory}
+    }
+}
+#[derive(Clone,Debug)]
+struct PeakSample {
+    at:Instant,
+    cpu:Option<ProcessPeak>,
+    memory:Option<ProcessPeak>,
+}
+#[derive(Clone,Debug,Default)]
+pub struct ProcessPeaks {
+    samples:VecDeque<PeakSample>,
+    cpu:Option<ProcessPeak>,
+    memory:Option<ProcessPeak>,
+}
+impl ProcessPeaks {
+    fn push(&mut self,s:&Snapshot){
+        let candidates=s.procs.iter().filter(|p|p.pid!=0);
+        let cpu=candidates.clone().filter(|p|p.cpu.is_finite()&&p.cpu>0.0&&p.cpu<=100.0)
+            .max_by(|a,b|a.cpu.total_cmp(&b.cpu)).map(ProcessPeak::from_proc);
+        let memory=candidates.filter(|p|p.memory>0).max_by_key(|p|p.memory).map(ProcessPeak::from_proc);
+        self.samples.push_back(PeakSample{at:s.taken,cpu,memory});
+        while self.samples.len()>PEAK_MAX||self.samples.front().is_some_and(|p|s.taken.saturating_duration_since(p.at)>PEAK_WINDOW){self.samples.pop_front();}
+        self.cpu=self.samples.iter().filter_map(|s|s.cpu.as_ref()).max_by(|a,b|a.cpu.total_cmp(&b.cpu)).cloned();
+        self.memory=self.samples.iter().filter_map(|s|s.memory.as_ref()).max_by_key(|p|p.memory).cloned();
+    }
+    pub fn detail(&self,device:Device)->Option<String>{
+        match device{
+            Device::Cpu=>self.cpu.as_ref().map(|p|format!("Recent CPU peak (up to 10 min): {} (PID {}) · {}",p.name,p.pid,format::percent(p.cpu))),
+            Device::Memory=>self.memory.as_ref().map(|p|format!("Recent memory peak (up to 10 min): {} (PID {}) · {}",p.name,p.pid,format::bytes(p.memory))),
+            _=>None,
+        }
+    }
+}
+
 /// Every device's retained hour.
 #[derive(Clone, Debug, Default)]
 pub struct Histories {
     pub cpu: History,
+    pub process_peaks: ProcessPeaks,
     pub mem: History,
     /// Each disk's active time, by its number.
     pub disks: std::collections::HashMap<u32, History>,
@@ -122,6 +173,7 @@ pub struct NicHistory {
 impl Histories {
     pub fn push(&mut self, s: &Snapshot) {
         self.cpu.push(s.cpu_total);
+        self.process_peaks.push(s);
         if s.mem_total > 0 {
             self.mem.push((s.mem_used as f64 / s.mem_total as f64 * 100.0) as f32);
         }
@@ -203,6 +255,18 @@ impl Histories {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_peak_history_is_bounded_and_expires(){
+        let mut peaks=ProcessPeaks::default();
+        let mut snap=snapshot_with(Default::default());
+        let start=snap.taken;
+        for i in 0..(PEAK_MAX+10){snap.taken=start+Duration::from_millis(i as u64);peaks.push(&snap);}
+        assert_eq!(peaks.samples.len(),PEAK_MAX);
+        assert!(peaks.detail(Device::Cpu).is_none());
+        snap.taken=start+PEAK_WINDOW+Duration::from_secs(1);peaks.push(&snap);
+        assert_eq!(peaks.samples.len(),1);
+    }
 
     #[test]
     fn keeps_the_last_hour_oldest_first() {

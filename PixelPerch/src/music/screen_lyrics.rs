@@ -27,6 +27,7 @@ impl Overlay{
     pub fn set(&mut self,on:bool){
         ENABLED.store(on,Ordering::Release);
         if !on {self.frame=None;self.words=None;}
+        else if let Some(s)=self.snap.as_ref(){let k=key(s);self.cache.retain(|(old,_)|old!=&k);}
     }
     pub fn invalidate_geometry(&mut self){
         self.words=None;
@@ -34,7 +35,9 @@ impl Overlay{
     pub fn media(&mut self,snap:&Option<MediaSnapshot>){
         let before=self.snap.as_ref().map(key);
         self.snap=snap.clone().map(|mut s|{s.art=None;s});
-        if before!=self.snap.as_ref().map(key){self.frame=None;self.words=None;}
+        if before!=self.snap.as_ref().map(key){self.frame=None;self.words=None;
+            if let Some(s)=self.snap.as_ref(){let k=key(s);self.cache.retain(|(old,lines)|old!=&k||!lines.is_empty());}
+        }
     }
     pub fn accept(&mut self,k:&Key,lines:&[LyricLine]){
         if self.pending.as_ref()==Some(k){self.pending=None;}
@@ -54,7 +57,7 @@ impl Overlay{
             self.frame=None;
             if self.pending.as_ref()!=Some(&k){
                 self.pending=Some(k.clone());
-                lyrics::fetch(tx.clone(),TrackQuery{key:k,album:s.album.clone(),duration_ms:s.duration_ms});
+                lyrics::fetch(tx.clone(),TrackQuery{key:k,album:s.album.clone(),duration_ms:s.duration_ms,cloudtap:super::cloudtap::is_cloudtap(&s.app_id)});
             }
             return None
         };

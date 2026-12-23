@@ -1287,6 +1287,7 @@ impl Render for TaskManager {
             Page::Performance => perf::render(
                 PerfState {
                     readings: &self.readings,
+                    process_peaks: &self.histories.process_peaks,
                     drawing,
                     caches: &self.panel_caches,
                     hardware: self.hardware.as_deref(),

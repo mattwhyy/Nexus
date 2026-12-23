@@ -32,6 +32,14 @@ Extend the existing native Notes widget, shared with the Assistant, with full-co
 
 Capture compilation fix: enable the Windows Globalization projection for language selection and use HSTRING::to_string_lossy for the pinned windows 0.101 crate. These changes address the three observed compiler errors, pending CI.
 
+## Batch 6: Argus-inspired diagnostics (initial implementation)
+
+Retain the existing adaptive collector, file-lock and hardware diagnostics. Capture the highest CPU and private working set process from already available samples, with a bounded 600-sample, ten-minute maximum window. Display the observed recent peak attribution in the expanded CPU and Memory performance panels, including name and PID; no new polling, persistence, administrator requirement or AGPL code. This is a sampled peak, not causal proof. More detailed process history and read-only Assistant diagnostics remain outstanding. Native GPUI compilation and real Windows measurements still required.
+
+## Music regression follow-up
+
+Nexus expanded lyrics now use the same toggle as the closed island. Prefer selected timed lyrics from Cloudtap over a separate LRCLIB search, via a backwards-compatible opt-in loopback request. Validate track identity, order and size; never transfer lyrics on high-frequency spectrum polling. Retry a miss when manually toggled or revisiting a track; retain LRCLIB fallback for older players and unavailable lyrics. Cloudtap desktop must be updated separately. Its main branch also restores a named mutex for the normal UI, keeping helper roles independent.
+
 ## Next independently validated batches
 
 1. EcoPaste-inspired clipboard: retain the existing event listener and DPAPI path; add whole-history deduplication, favorites/groups, privacy exclusions, retention and bounded search. Upstream now uses Go; no Go runtime.

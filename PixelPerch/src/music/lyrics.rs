@@ -84,6 +84,7 @@ pub struct TrackQuery {
     pub key: (String, String),
     pub album: String,
     pub duration_ms: u64,
+    pub cloudtap: bool,
 }
 
 /// Fetches synced lyrics once in the background and sends
@@ -179,6 +180,9 @@ fn search(net: &Net, title: &str, artist: &str, duration_ms: u64) -> windows::co
 }
 
 fn lookup(q: &TrackQuery) -> windows::core::Result<Vec<LyricLine>> {
+    if q.cloudtap {
+        if let Some(lines)=super::cloudtap::synced_lyrics(&q.key.0,&q.key.1){return Ok(lines)}
+    }
     let net = Net::new()?;
     let (title, artist) = (&q.key.0, &q.key.1);
     let base = "https://lrclib.net/api";
@@ -334,6 +338,7 @@ mod live {
             key: ("Bohemian Rhapsody".into(), "Queen".into()),
             album: "A Night at the Opera".into(),
             duration_ms: 354_000,
+            cloudtap: false,
         };
         let lines = lookup(&q).expect("request works");
         assert!(lines.len() > 20, "got {} lines", lines.len());

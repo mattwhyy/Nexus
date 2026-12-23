@@ -18,10 +18,13 @@ struct Command {seq:u64,volume:Option<f32>,muted:Option<bool>,equalizer:bool}
 struct LikeRequest{seq:u64,track:u64}
 #[derive(Clone,Copy,Deserialize)]
 struct LikeReceipt{seq:u64,success:bool}
+fn is_false(v:&bool)->bool{!*v}
 #[derive(Serialize)]
-struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>,#[serde(skip_serializing_if="Option::is_none")] like:Option<LikeRequest>}
+struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>,#[serde(skip_serializing_if="Option::is_none")] like:Option<LikeRequest>,#[serde(skip_serializing_if="is_false")] lyrics:bool}
 #[derive(Clone,Deserialize)]
-pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool,#[serde(default)] like_supported:bool,#[serde(default)] current_track:Option<u64>,#[serde(default)] like_receipt:Option<LikeReceipt>}
+struct LyricsReply {title:String,artist:String,lines:Vec<(u32,String)>}
+#[derive(Clone,Deserialize)]
+pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool,#[serde(default)] like_supported:bool,#[serde(default)] current_track:Option<u64>,#[serde(default)] like_receipt:Option<LikeReceipt>,#[serde(default)] lyrics_supported:bool,#[serde(default)] lyrics:Option<LyricsReply>}
 #[derive(Default)]
 struct State {
     pending:Option<(Command,Instant)>,
@@ -73,17 +76,47 @@ fn poll(e:&Endpoint,n:usize,cmd:Option<Command>)->Option<Report>{
     poll_request(e,n,cmd,None)
 }
 fn poll_request(e:&Endpoint,n:usize,cmd:Option<Command>,like:Option<LikeRequest>)->Option<Report>{
+    poll_inner(e,n,cmd,like,false)
+}
+fn poll_inner(e:&Endpoint,n:usize,cmd:Option<Command>,like:Option<LikeRequest>,lyrics:bool)->Option<Report>{
     let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,e.port));
     let mut socket=TcpStream::connect_timeout(&addr,Duration::from_millis(100)).ok()?;
     socket.set_read_timeout(Some(Duration::from_millis(180))).ok()?;
     socket.set_write_timeout(Some(Duration::from_millis(100))).ok()?;
-    let mut request=serde_json::to_vec(&Request{version:1,token:&e.token,bands:n,command:cmd,like}).ok()?;
+    let mut request=serde_json::to_vec(&Request{version:1,token:&e.token,bands:n,command:cmd,like,lyrics}).ok()?;
     request.push(b'\n');socket.write_all(&request).ok()?;
     let mut line=Vec::new();
-    BufReader::new(&socket).take(8192).read_until(b'\n',&mut line).ok()?;
+    BufReader::new(&socket).take(if lyrics {262_144} else {8192}).read_until(b'\n',&mut line).ok()?;
     if line.last()!=Some(&b'\n'){return None}
     let r:Report=serde_json::from_slice(&line).ok()?;
     (r.version==1&&(0.0..=1.0).contains(&r.volume)&&r.bands.len()==n&&r.bands.iter().all(|v|(0.0..=1.0).contains(v))).then_some(r)
+}
+/// Query lyrics only when the user enabled them. Never attach full lyrics
+/// to the high-frequency volume and spectrum polling stream.
+pub(super) fn synced_lyrics(title:&str,artist:&str)->Option<Vec<super::lyrics::LyricLine>>{
+    let ep=endpoint()?;
+    let start=Instant::now();
+    loop {
+        let r=poll_inner(&ep,16,None,None,true)?;
+        if let Some(reply)=r.lyrics.and_then(|l|checked_lyrics(l,title,artist)){return Some(reply)}
+        // Older Cloudtap builds cannot supply the selected lyrics; fall back
+        // immediately. A newer build may be fetching its first result.
+        if !r.lyrics_supported||start.elapsed()>=Duration::from_secs(5){return None}
+        std::thread::sleep(Duration::from_millis(350));
+    }
+}
+fn checked_lyrics(reply:LyricsReply,title:&str,artist:&str)->Option<Vec<super::lyrics::LyricLine>>{
+    if !reply.title.trim().eq_ignore_ascii_case(title.trim())||!reply.artist.trim().eq_ignore_ascii_case(artist.trim())
+        || reply.lines.is_empty()||reply.lines.len()>2000{return None}
+    let mut bytes=0usize;
+    let mut lines=Vec::new();
+    for (at_ms,text) in reply.lines{
+        bytes=bytes.checked_add(text.len())?;
+        if bytes>32*1024||text.len()>2048||at_ms>86_400_000{return None}
+        if lines.last().is_some_and(|l:&super::lyrics::LyricLine|l.at_ms>at_ms){return None}
+        lines.push(super::lyrics::LyricLine{at_ms,text});
+    }
+    lines.iter().any(|l|!l.text.trim().is_empty()).then_some(lines)
 }
 /// Called from an assistant worker. A positive receipt means SoundCloud
 /// accepted the write; old companion versions cannot acknowledge this action.
@@ -152,6 +185,13 @@ mod tests{
         assert!(!reply.like_supported);
         assert!(reply.current_track.is_none());
         assert!(reply.like_receipt.is_none());
+    }
+    #[test]fn lyrics_are_bound_to_matching_track_and_ordered(){
+        let reply=super::LyricsReply{title:"Song".into(),artist:"Artist".into(),lines:vec![(100,"First".into()),(200,"Second".into())]};
+        assert!(super::checked_lyrics(reply.clone(),"Song","Other").is_none());
+        assert_eq!(super::checked_lyrics(reply.clone(),"Song","Artist").unwrap().len(),2);
+        let mut bad=reply;bad.lines.reverse();
+        assert!(super::checked_lyrics(bad,"Song","Artist").is_none());
     }
     #[test]fn only_cloudtap_gets_direct_controls(){
         assert!(super::is_cloudtap("cloudtap"));
