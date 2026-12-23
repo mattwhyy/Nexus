@@ -48,6 +48,7 @@ pub enum Operation{
     Session,SignIn,Models,Disconnect,
     Local{action:LocalAction},
     LaunchApp{name:String},
+    Quick{action:actions::QuickAction},
     Turn{model:String,messages:Vec<Value>,allow_actions:bool},
 }
 #[derive(Debug)]
@@ -102,6 +103,16 @@ pub fn start(op:Operation,tx:EventSender,groq:bool)->(u64,Arc<AtomicBool>,Kind){
         }).is_err(){emit(&tx,id,Notice::Failed{kind,message:"Could not start local app lookup.".into()});}
         return(id,cancel,kind);
     }
+    if let Operation::Quick{action}= &op {
+        let action=action.clone();let tx2=tx.clone();let kind=Kind::Turn;
+        if std::thread::Builder::new().name("nexus-quick-command".into()).spawn(move||{
+            let result=actions::run_quick(action,&c);
+            let text=match &result{Ok(text)=>text.clone(),Err(e)=>e.clone()};
+            emit(&tx2,id,Notice::ActionResult{description:text.clone(),result:actions::result(result.map(|_|json!({})))});
+            emit(&tx2,id,Notice::Done{kind,value:json!({"text":text,"toolCalls":1,"requests":0,"tokens":0,"local":true})});
+        }).is_err(){emit(&tx,id,Notice::Failed{kind,message:"Could not start local command.".into()});}
+        return(id,cancel,kind);
+    }
     if let Operation::Local{action}= &op {
         let action=action.clone();let tx2=tx.clone();
         let kind=Kind::Turn;
@@ -115,7 +126,7 @@ pub fn start(op:Operation,tx:EventSender,groq:bool)->(u64,Arc<AtomicBool>,Kind){
         return(id,cancel,kind);
     }
     let (kind,request,allowed,seconds)=match op{
-        Operation::Local{..}|Operation::LaunchApp{..}=>unreachable!(),
+        Operation::Local{..}|Operation::LaunchApp{..}|Operation::Quick{..}=>unreachable!(),
         Operation::Session=>(Kind::Session,json!({"op":"session"}),false,30),
         Operation::SignIn=>(Kind::SignIn,json!({"op":"sign_in","reconsent":true}),false,610),
         Operation::Models=>(Kind::Models,json!({"op":"models"}),false,60),
