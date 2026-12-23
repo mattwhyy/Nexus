@@ -153,7 +153,7 @@ impl WordLayout {
 }
 fn draw_words(p:&mut crate::ui::painter::Painter,r:RectF,frame:&Frame,t:&Theme,layout:&WordLayout){
     let (w,h)=(r.w,r.h);
-    let st=TextStyle{size:20.0,weight:700,color:t.text,align:Align::Left,..Default::default()};
+    let st=TextStyle{size:16.0,weight:700,color:t.text,align:Align::Left,..Default::default()};
     if layout.fallback{
         p.text(&frame.line,RectF{x:r.x+16.0,y:r.y+4.0,w:(w-32.0).max(1.0),h:(h-8.0).max(1.0)},&TextStyle{size:16.0,align:Align::Center,ellipsis:false,..st});
         return
@@ -167,11 +167,11 @@ fn draw_words(p:&mut crate::ui::painter::Painter,r:RectF,frame:&Frame,t:&Theme,l
     let lit=Rgba(channel(t.text.0,t.accent.0),channel(t.text.1,t.accent.1),channel(t.text.2,t.accent.2),255);
     let line_h=22.0;
     let y=r.y+(h-rows.len() as f32*line_h)/2.0+((12-frame.rise) as f32/12.0).powi(3)*6.0;
-    for (r,row) in rows.iter().enumerate(){
+    for (row_index,row) in rows.iter().enumerate(){
         let total=row.iter().map(|(_,_,w)|*w).sum::<f32>()+space*row.len().saturating_sub(1) as f32;
         let mut x=r.x+(w-total)/2.0;
         for (idx,word,width) in row{
-            p.text(word,RectF{x,y:y+r as f32*line_h,w:*width,h:line_h},&TextStyle{color:if *idx==frame.active{lit}else{t.text},..st});
+            p.text(word,RectF{x,y:y+row_index as f32*line_h,w:*width,h:line_h},&TextStyle{color:if *idx==frame.active{lit}else{t.text},..st});
             x+=*width+space;
         }
     }

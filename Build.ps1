@@ -38,6 +38,7 @@ $legacy = Join-Path $bundle 'NexusExplorer.exe'
 if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\LICENSE') -Destination (Join-Path $bundle 'LICENSE-PixelPerch')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\LICENSE') -Destination (Join-Path $bundle 'LICENSE-rustyfiles')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\nexus-calc\LICENSE-fend.md') -Destination (Join-Path $bundle 'LICENSE-Fend')
 
 if (-not (Test-Path -LiteralPath $config)) {
     $initial = @'
