@@ -1,6 +1,6 @@
 # Nexus and Cloudtap development backlog
 
-Scope: personal daily-use apps. Batch several useful improvements per release, avoid low-value features, preserve existing data, keep the apps independently usable. Do not equate committed code with tested or published code.
+Scope: personal daily-use apps. Batch several useful improvements per release, avoid low-value features, preserve existing data, keep the apps independently usable. Do not equate committed code with tested or published code. Continue source work in batches while Matt is away; collect a single consolidated hands-on test plan. The final speech engine and hardware-dependent performance decisions remain conditional on measurements.
 
 ## Current batch: implemented, needs verification
 - [ ] Nexus voice: test the native Windows speech engine through the temporary SAPI/.NET host, wake phrase, microphone toggle, cancellation and offline actions. Measure recognition, latency and resource usage.
@@ -15,9 +15,15 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Cloudtap: compare stream preparation time before/after overlapping HLS init and media downloads, including MP3/progressive sources and slow connections; check for regressions in underruns.
 - [ ] Cloudtap: verify local selection wins over pending remote restore; disconnect during session upload, reconnect, and confirm the latest local session is retried rather than lost.
 
+- [ ] Verify explicit voice/typed folder commands resolve redirected Windows known folders and open Nexus Explorer without Groq. Check aliases against installed app names.
+- [ ] Verify native search refresh throttling (15 seconds between opens) and low-ranked app typo suggestions in GPUI Search. Exact matches must still win.
+- [ ] iOS: verify immediate ranked Likes matches, combined artist/title searches, deduplication and cancellation of stale network results.
+- [ ] iOS: test Storage settings, cache statistics and 250 MB–4 GB budget; active/upcoming tracks may exceed the soft limit. Cache policy unit tests passed on Linux Swift; AVFoundation/device verification pending.
+- [ ] Desktop Mix: verify stretch-deck failure falls back to one ordinary transition using existing segments, retaining stream report metadata.
+
 ## Next: Nexus
 - [ ] Replace the temporary speech PowerShell host with direct integration after choosing the recognition engine. No permanent PowerShell speech process.
-- [ ] Extend voice to useful folders, Cloudtap likes, spoken arithmetic and explicitly requested AI questions; retain opt-in listening and typed/offline routes.
+- [ ] Extend voice to Cloudtap likes, spoken arithmetic and explicitly requested AI questions; known folders are staged. Retain opt-in listening and typed/offline routes.
 - [ ] Measure cold/warm first-open latency of Start, Search, Explorer and Settings; improve without making heavy runtimes permanently resident.
 - [ ] Profile idle CPU/RAM, background polling, unnecessary repaints and process lifetimes.
 - [ ] Improve file/settings search ranking, recency and typo tolerance where missing.
@@ -29,8 +35,8 @@ Scope: personal daily-use apps. Batch several useful improvements per release, a
 - [ ] Measure and improve time-to-first-audio, preload and gapless behavior.
 - [ ] Refine Mix transition timing, quality and fallback decisions.
 - [ ] Improve synchronization and existing cross-device session handoff; verify waveform/analysis/history sync.
-- [ ] Improve eligible offline audio caching, storage limits and cleanup without bypassing restrictions.
-- [ ] Bring search improvements to iOS where needed; audit desktop/iOS visuals, artwork caching, idle rendering and resource use.
+- [ ] Improve eligible offline playback and cache lifecycle without bypassing restrictions; iOS storage limit controls staged.
+- [ ] Audit desktop/iOS visuals, artwork caching, idle rendering and resource use; iOS local search parity staged.
 
 ## Shared
 - [ ] Regression tests and reproducible build checks before updates.
