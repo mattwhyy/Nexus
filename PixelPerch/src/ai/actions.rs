@@ -1,6 +1,6 @@
 //! Allowlisted, typed local operations. The UI confirms every read/write
 //! except clear user-authorized additions and the clock; model text is never executable.
-use std::sync::{Arc, atomic::{AtomicU8,Ordering},mpsc};
+use std::sync::{Arc, atomic::{AtomicBool,AtomicU8,Ordering},mpsc};
 use std::time::Duration;
 use chrono::{Datelike,Local,LocalResult,NaiveDate,NaiveDateTime,TimeZone,Timelike};
 use serde::Deserialize;
@@ -149,7 +149,7 @@ pub fn offline_app(text:&str)->Option<&str>{
     if name.is_empty()||name.chars().count()>120||name.chars().any(|c|c.is_control()||matches!(c,'/'|'\\'|':'|'"'|'\x60'|'?'|'|'|'<'|'>')){return None}
     Some(name)
 }
-fn app_key(s:&str)->String{
+pub(super) fn app_key(s:&str)->String{
     s.split(|c:char|!c.is_alphanumeric()).filter(|w|!w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().join(" ")
 }
 fn resolve_app<'a>(name:&str,apps:&'a [(String,String)])->Result<&'a (String,String),String>{
@@ -166,6 +166,9 @@ fn resolve_app<'a>(name:&str,apps:&'a [(String,String)])->Result<&'a (String,Str
     };
     let direct=exact(&key);
     if !direct.is_empty(){return choose(direct)}
+    if matches!(key.as_str(),"cloud tap"|"cloutap"|"clou tap"){
+        let found=exact("cloudtap");if !found.is_empty(){return choose(found)}
+    }
     // NVIDIA replaced GeForce Experience with NVIDIA App; prefer an
     // installed exact name, never invent a path or a command.
     if matches!(key.as_str(),"nvidia geforce"|"geforce"|"geforce experience"|"nvidia geforce experience"){
@@ -186,6 +189,64 @@ pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Re
         if cancel.load(Ordering::Acquire){return Err("Launch cancelled.".into())}
         if crate::search::shell::launch_entry(id){Ok(label.clone())}
         else{Err(format!("Windows could not launch {label}. No AI request used."))}
+    })();
+    unsafe{CoUninitialize()};
+    result
+}
+/// These explicit, non-destructive commands never reach the provider.
+#[derive(Clone,Debug)]
+pub(crate) enum QuickAction {
+    Volume(u8),
+    Media(crate::music::session::QuickMedia),
+    Answer(String),
+}
+pub fn offline_quick(text:&str)->Option<QuickAction>{
+    use crate::music::session::QuickMedia;
+    let s=text.trim().trim_end_matches(['.','!','?']).to_ascii_lowercase();
+    let s=s.strip_prefix("please ").unwrap_or(&s);
+    let s=s.trim();
+    let media=match s {
+        "play music"|"resume music"|"resume playback"=>Some(QuickMedia::Play),
+        "pause music"|"pause playback"=>Some(QuickMedia::Pause),
+        "next song"|"next track"|"skip song"=>Some(QuickMedia::Next),
+        "previous song"|"previous track"=>Some(QuickMedia::Previous),
+        _=>None,
+    };
+    if let Some(media)=media{return Some(QuickAction::Media(media))}
+    if let Some(v)=s.strip_prefix("set volume to ").or_else(||s.strip_prefix("set system volume to ")){
+        let v=v.trim_end_matches('%').trim_end_matches(" percent").trim().parse::<u8>().ok()?;
+        return (v<=100).then_some(QuickAction::Volume(v))
+    }
+    let expr=s.strip_prefix("calculate ").or_else(||s.strip_prefix("what is ")).or_else(||s.strip_prefix("what's "))?;
+    let expr=expr.replace(" percent of ","% of ").replace(" multiplied by "," * ").replace(" divided by "," / ").replace(" plus "," + ").replace(" minus "," - ");
+    let parse=|x:&str|x.trim().parse::<f64>().ok().filter(|v|v.is_finite()&&v.abs()<=1e15);
+    let value=if let Some((a,b))=expr.split_once("% of "){
+        parse(a)?*parse(b)?/100.0
+    }else{
+        let (at,op)=expr.char_indices().skip(1).find(|(_,c)|matches!(c,'+'|'-'|'*'|'/'|'×'|'÷'))?;
+        let a=parse(&expr[..at])?;let b=parse(&expr[at+op.len_utf8()..])?;
+        match op{'+' => a+b,'-' => a-b,'*'|'×'=>a*b,'/'|'÷' if b!=0.0=>a/b,_=>return None}
+    };
+    if !value.is_finite(){return None}
+    let formatted=format!("{value:.10}");
+    let formatted=formatted.trim_end_matches('0').trim_end_matches('.');
+    Some(QuickAction::Answer(if formatted=="-0"{"0".into()}else{formatted.into()}))
+}
+pub fn run_quick(action:QuickAction,cancel:&AtomicBool)->Result<String,String>{
+    use windows::Win32::System::Com::{CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED};
+    if cancel.load(Ordering::Acquire){return Err("Request stopped.".into())}
+    if let QuickAction::Answer(answer)=&action{return Ok(answer.clone())}
+    if unsafe{CoInitializeEx(None,COINIT_MULTITHREADED)}.is_err(){return Err("Windows controls unavailable.".into())}
+    let result=(||{
+        if cancel.load(Ordering::Acquire){return Err("Request stopped.".into())}
+        match action{
+            QuickAction::Volume(v)=>{
+                crate::controls::audio::Audio::new().and_then(|a|a.set_volume(f32::from(v)/100.0)).map_err(|_|"Windows could not change system volume.".to_string())?;
+                Ok(format!("System volume set to {v}%."))
+            }
+            QuickAction::Media(a)=>crate::music::session::quick_media(a),
+            QuickAction::Answer(answer)=>Ok(answer),
+        }
     })();
     unsafe{CoUninitialize()};
     result
@@ -229,6 +290,14 @@ mod tests{
         assert_eq!(resolve_app("Nvidia GeForce",&apps).unwrap().1,"nvidia-app");
         assert_eq!(resolve_app("Cloudtap",&apps).unwrap().1,"cloudtap");
         assert!(resolve_app("missing",&apps).is_err());
+    }
+    #[test]fn quick_commands_are_narrow(){
+        assert!(matches!(offline_quick("Set volume to 30%"),Some(QuickAction::Volume(30))));
+        assert!(offline_quick("set volume to 101 percent").is_none());
+        assert!(matches!(offline_quick("What's 15% of 240?"),Some(QuickAction::Answer(s)) if s=="36"));
+        assert!(matches!(offline_quick("Calculate 2+3"),Some(QuickAction::Answer(s)) if s=="5"));
+        assert!(offline_quick("calculate 2/0").is_none());
+        assert!(offline_quick("play music and delete files").is_none());
     }
     #[test]fn only_once(){let t=AtomicU8::new(0);assert!(begin(&t));assert!(!begin(&t));assert!(!begin(&AtomicU8::new(2)));}
 }
