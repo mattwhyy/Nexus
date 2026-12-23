@@ -244,6 +244,7 @@ pub(crate) enum QuickAction {
     Volume(u8),
     Folder(KnownFolder),
     LikeCloudtap,
+    ScreenLyrics(bool),
     Media(crate::music::session::QuickMedia),
     Answer(String),
 }
@@ -286,6 +287,11 @@ pub fn offline_quick(text:&str)->Option<QuickAction>{
     };
     if let Some(folder)=folder{return Some(QuickAction::Folder(folder))}
     if matches!(s,"like this song"|"like this track"|"like current cloudtap track"){return Some(QuickAction::LikeCloudtap)}
+    match s{
+        "turn on lyrics"|"enable lyrics"|"show lyrics"|"turn on screen lyrics"|"turn on on-screen lyrics"=>return Some(QuickAction::ScreenLyrics(true)),
+        "turn off lyrics"|"disable lyrics"|"hide lyrics"|"turn off screen lyrics"|"turn off on-screen lyrics"=>return Some(QuickAction::ScreenLyrics(false)),
+        _=>{}
+    }
     let media=match s {
         "play music"|"resume music"|"resume playback"=>Some(QuickMedia::Play),
         "pause music"|"pause playback"=>Some(QuickMedia::Pause),
@@ -328,6 +334,7 @@ pub fn run_quick(action:QuickAction,cancel:&AtomicBool)->Result<String,String>{
             }
             QuickAction::Folder(folder)=>folder.open(),
             QuickAction::LikeCloudtap=>unreachable!("handled before COM initialization"),
+            QuickAction::ScreenLyrics(_)=>Err("Lyrics commands must be sent to the shell UI.".into()) ,
             QuickAction::Media(a)=>crate::music::session::quick_media(a),
             QuickAction::Answer(answer)=>Ok(answer),
         }
@@ -397,6 +404,11 @@ mod tests{
         assert!(matches!(offline_quick("Like this song"),Some(QuickAction::LikeCloudtap)));
         assert!(offline_quick("like this song and skip").is_none());
         assert!(offline_quick("unlike this song").is_none());
+    }
+    #[test]fn screen_lyrics_commands_are_explicit(){
+        assert!(matches!(offline_quick("Turn on lyrics"),Some(QuickAction::ScreenLyrics(true))));
+        assert!(matches!(offline_quick("turn off lyrics"),Some(QuickAction::ScreenLyrics(false))));
+        assert!(offline_quick("turn on lyrics and play music").is_none());
     }
     #[test]fn quick_commands_are_narrow(){
         assert!(matches!(offline_quick("Set volume to 30%"),Some(QuickAction::Volume(30))));
