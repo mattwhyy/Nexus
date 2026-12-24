@@ -729,7 +729,7 @@ impl App {
 
     /// The search key opens HyperSearch or toggles the island's Search tab.
     fn toggle_search(&mut self) {
-        if self.cfg.current.taskbar.rustyfiles && crate::controls::rustyfiles::search() {
+        if (cfg!(feature="nexus")||self.cfg.current.taskbar.rustyfiles) && crate::controls::rustyfiles::search() {
             return;
         }
         let Some(idx) = self.panels.iter().position(|p| p.id() == PanelId::Search) else { return };
@@ -1657,7 +1657,7 @@ impl App {
     }
 
     fn open_rustyfiles_tab(&mut self, id: PanelId) -> bool {
-        if !self.cfg.current.taskbar.rustyfiles {
+        if !cfg!(feature="nexus") && !self.cfg.current.taskbar.rustyfiles {
             return false;
         }
         let opened = match id {
@@ -2689,7 +2689,7 @@ impl App {
                     }
                     crate::window::nexus_shortcuts::TASK_MANAGER => {
                         if !crate::controls::rustyfiles::task_manager() {
-                            crate::controls::system::open("taskmgr.exe");
+                            self.note(tools::panel::GLYPH_TROUBLE,"Task Manager unavailable","Nexus Task Manager could not start.");
                         }
                     }
                     _ => {}

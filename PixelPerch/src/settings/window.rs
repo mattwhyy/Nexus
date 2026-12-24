@@ -1279,9 +1279,7 @@ fn read_config() -> Config {
 }
 
 fn shell_open(path: &str) {
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL);
-    }
+    crate::controls::system::open(path);
 }
 
 /// Where each row starts below the top of the page's content, and how tall

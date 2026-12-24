@@ -165,7 +165,8 @@ impl TodoPanel {
         if self.show_done {
             let b = RectF { x: row.x + row.w - 70.0, y: row.y + 3.0, w: 66.0, h: row.h - 6.0 };
             p.round_rect(b, b.h / 2.0, faint(theme.text, 0x1C));
-            p.text(tr("Clear"), b, &TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() });
+            p.icon('\u{E74D}',RectF{w:16.0,..b},11.0,theme.subtext);
+        p.text(tr("Clear"), RectF{x:b.x+16.0,w:b.w-16.0,..b}, &TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() });
             hits.push(HitRegion { rect: RectF { y: seen.y.max(b.y), h: b.h.min(seen.h), ..b }, action: Action::Todo(TodoAction::ClearDone), drag: false });
         }
     }

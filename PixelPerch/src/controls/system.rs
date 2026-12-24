@@ -57,6 +57,23 @@ pub fn send_keys(keys: &[u16]) {
 
 /// Opens a Windows page or flyout (`ms-settings:…`, `ms-availablenetworks:`).
 pub fn open(target: &str) {
+    if cfg!(feature="nexus"){
+        // Explicit Windows fallbacks are launched at their own call sites.
+        // Ordinary folder opens (screenshots, drives, settings data) always
+        // use the bundled Explorer, even when the taskbar is disabled.
+        let path=std::path::Path::new(target);
+        let opened=if target.eq_ignore_ascii_case("explorer.exe"){
+            Some(crate::controls::rustyfiles::open(&[]))
+        }else if target.eq_ignore_ascii_case("taskmgr.exe"){
+            Some(crate::controls::rustyfiles::task_manager())
+        }else if path.is_absolute()&&path.is_dir(){
+            Some(crate::controls::rustyfiles::open(&[target]))
+        }else{None};
+        if let Some(ok)=opened{
+            if !ok{crate::log::debug("Nexus could not open the requested shell tool");}
+            return
+        }
+    }
     unsafe {
         // Another program shows the page: it may come to the front for this
         // click, or it would open behind the window in use.

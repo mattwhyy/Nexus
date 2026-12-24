@@ -177,10 +177,20 @@ fn all_apps() -> Vec<AppItem> {
         list.retain(|a| !["cloudtap", "cloudtap.exe"].iter().any(|name| a.name.eq_ignore_ascii_case(name) || a.id.eq_ignore_ascii_case(name)));
         for path in cloudtap {list.push(AppItem{name:"Cloudtap".into(),id:format!("{EXE_PREFIX}{path}")});}
     }
+    if cfg!(feature="nexus"){
+        list.retain(|a| !["File Explorer","Windows Explorer","Task Manager","Windows Task Manager"].iter().any(|name|a.name.eq_ignore_ascii_case(name))
+            && !["Microsoft.Windows.Explorer","Microsoft.Windows.TaskManager","Nexus.Explorer","Nexus.TaskManager"].iter().any(|id|a.id.eq_ignore_ascii_case(id)));
+        list.push(AppItem{name:"File Explorer".into(),id:"Nexus.Explorer".into()});
+        list.push(AppItem{name:"Task Manager".into(),id:"Nexus.TaskManager".into()});
+    }
     list
 }
 
 pub fn launch_entry(id:&str)->bool{
+    if cfg!(feature="nexus"){
+        if ["Nexus.Explorer","Microsoft.Windows.Explorer"].iter().any(|v|id.eq_ignore_ascii_case(v)){return crate::controls::rustyfiles::open(&[])}
+        if ["Nexus.TaskManager","Microsoft.Windows.TaskManager"].iter().any(|v|id.eq_ignore_ascii_case(v)){return crate::controls::rustyfiles::task_manager()}
+    }
     if let Some(path)=executable(id) {
         if !std::path::Path::new(path).is_file(){return false}
         // Restore a running app rather than start another copy.
@@ -200,6 +210,10 @@ pub fn app_list() -> Vec<(String, String)> {
 
 /// Opens the folder `path` is in, with it selected.
 pub fn show_in_folder(path: &str, rustyfiles: bool) {
+    if cfg!(feature="nexus") {
+        if !crate::controls::rustyfiles::open(&["/select,",path]){log::debug("Nexus Explorer could not select the file");}
+        return;
+    }
     if rustyfiles && crate::controls::rustyfiles::open(&["/select,", path]) {
         return;
     }

@@ -27,7 +27,7 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 const HEAD_H: f32 = 26.0;
-const CARD_W: f32 = 132.0;
+const CARD_W: f32 = if cfg!(feature="nexus"){164.0}else{132.0};
 const CARD_GAP: f32 = 10.0;
 const CARD_R: f32 = 14.0;
 const FOOT_H: f32 = 26.0;
@@ -474,7 +474,8 @@ impl ClipPanel {
         let (g, c) = if self.paused { (GLYPH_RECORD, theme.accent) } else { (GLYPH_PAUSE, theme.subtext) };
         p.icon(g, pause, 12.0, c);
         hits.push(HitRegion { rect: pause, action: Action::Clip(ClipAction::TogglePause), drag: false });
-        let search = RectF { x: pause.x - 6.0 - SEARCH_W, y: r.y, w: SEARCH_W, h: r.h };
+        let search_w=(pause.x-6.0-x-56.0).clamp(72.0,SEARCH_W);
+        let search = RectF { x: pause.x - 6.0 - search_w, y: r.y, w: search_w, h: r.h };
         p.round_rect(search, r.h / 2.0, faint(theme.text, if self.search.active() { 0x24 } else { 0x14 }));
         p.icon(GLYPH_SEARCH, RectF { x: search.x + 6.0, w: 18.0, ..search }, 11.0, theme.subtext);
         let field = RectF { x: search.x + 26.0, w: search.w - 32.0, ..search };
@@ -660,8 +661,16 @@ impl Panel for ClipPanel {
             self.draw_card(p, RectF { x, w: CARD_W, ..strip }, it, now, hits);
         }
         p.pop_clip();
-        // Cards cut off at the edges must not take clicks outside the strip.
-        hits.retain(|h| !matches!(h.action, Action::Clip(_)) || h.rect.y < strip.y || overlaps(h.rect, strip));
+        // Clip the interactive/hover regions too, not only the artwork.
+        hits.retain_mut(|hit| {
+            if !matches!(hit.action,Action::Clip(_))||hit.rect.y<strip.y{return true}
+            let r=hit.rect;
+            let x=r.x.max(strip.x);let y=r.y.max(strip.y);
+            let w=(r.x+r.w).min(strip.x+strip.w)-x;
+            let h=(r.y+r.h).min(strip.y+strip.h)-y;
+            if w<=0.0||h<=0.0{return false}
+            hit.rect=RectF{x,y,w,h};true
+        });
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {

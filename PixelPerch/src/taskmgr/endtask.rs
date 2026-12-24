@@ -146,6 +146,10 @@ pub fn proc_id(pid: u32) -> Option<ProcId> {
 }
 
 pub fn open_task_manager() {
+    if cfg!(feature="nexus") {
+        if !crate::controls::rustyfiles::task_manager(){crate::log::debug("Nexus Task Manager could not start");}
+        return;
+    }
     unsafe { ShellExecuteW(None, w!("open"), w!("taskmgr.exe"), None, None, SW_SHOWNORMAL) };
 }
 

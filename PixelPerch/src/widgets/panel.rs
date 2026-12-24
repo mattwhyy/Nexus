@@ -408,7 +408,7 @@ impl Panel for WidgetsPanel {
             WidgetAction::Stop => self.timer = self.timer.stop(),
             WidgetAction::OpenDrive(letter) => {
                 let root = drives::root(*letter);
-                if !ctx.cfg.taskbar.rustyfiles || !crate::controls::rustyfiles::open(&[&root]) {
+                if cfg!(feature="nexus") || !ctx.cfg.taskbar.rustyfiles || !crate::controls::rustyfiles::open(&[&root]) {
                     crate::controls::system::open(&root);
                 }
                 ctx.tx.send(AppEvent::CloseIsland);

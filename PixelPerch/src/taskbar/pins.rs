@@ -416,6 +416,8 @@ pub fn launch(entry: &str) -> bool {
     if cfg!(feature = "nexus") && entry.eq_ignore_ascii_case("nexus:settings") {
         return crate::controls::rustyfiles::open(&["--settings=appearance/theme"]);
     }
+    let path=std::path::Path::new(entry);
+    if cfg!(feature="nexus")&&path.is_absolute()&&path.is_dir(){return crate::controls::rustyfiles::open(&[entry]);}
     let ok = match pin_target(entry) {
         PinTarget::App(id) => launch_app(&id),
         PinTarget::Path(p) => !p.chars().any(char::is_control) && invoke_item(&current_path(&p)),
