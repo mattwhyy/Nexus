@@ -90,7 +90,7 @@ impl Stitch{
         Shot{at:RectI{left:0,top:0,right:self.width as i32,bottom:height as i32},px:self.pixels}
     }
 }
-fn window_rect(hwnd:HWND)->Option<RectI>{
+pub(super) fn window_rect(hwnd:HWND)->Option<RectI>{
     unsafe{
         if !IsWindow(Some(hwnd)).as_bool()||IsIconic(hwnd).as_bool(){return None}
         let mut rect=RECT::default();
@@ -98,7 +98,7 @@ fn window_rect(hwnd:HWND)->Option<RectI>{
         Some(RectI{left:rect.left,top:rect.top,right:rect.right,bottom:rect.bottom})
     }
 }
-fn contains(outer:RectI,inner:RectI)->bool{
+pub(super) fn contains(outer:RectI,inner:RectI)->bool{
     outer.left<=inner.left&&outer.top<=inner.top&&outer.right>=inner.right&&outer.bottom>=inner.bottom
 }
 struct Keys{hwnd:HWND,ids:Vec<i32>}

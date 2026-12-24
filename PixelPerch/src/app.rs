@@ -237,6 +237,7 @@ pub struct App {
     shot_purpose: capture::Purpose,
     picker_purpose: capture::Purpose,
     scroll_capture: Option<tools::scroll_capture::Session>,
+    gif_capture: Option<tools::gif_capture::Session>,
     /// The wallpaper section a new picture comes from every day.
     daily_from: Option<crate::wallpaper::sources::Section>,
     /// The calendar was opened for want of music, not picked.
@@ -573,6 +574,7 @@ impl App {
             shot_purpose: capture::Purpose::Screenshot,
             picker_purpose: capture::Purpose::Screenshot,
             scroll_capture: None,
+            gif_capture: None,
             daily_from: None,
             stood_in: false,
             tray,
@@ -737,6 +739,7 @@ impl App {
     /// The screenshot key, or the Tools tab once the island has closed.
     fn take_shot(&mut self, whole: bool, purpose: capture::Purpose) {
         self.end_scroll_capture();
+        self.gif_capture=None;
         // Pressed again: never mind.
         if self.picker.take().is_some() {
             self.picker_purpose = capture::Purpose::Screenshot;
@@ -775,6 +778,14 @@ impl App {
                         Err(message) => tx.send(AppEvent::AssistantCaptureError(message)),
                     }
                 });
+            } else if purpose == capture::Purpose::Gif {
+                match tools::gif_capture::Session::start(shot,self.hwnd(),self.tx.clone()){
+                    Ok(session)=>{
+                        self.gif_capture=Some(session);
+                        self.note(tools::panel::GLYPH_SHOT,"Recording GIF · up to 8 seconds","Ctrl+Alt+F10 saves early · Ctrl+Alt+F11 discards. Switching windows discards.");
+                    }
+                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't record GIF",&message),
+                }
             } else if purpose == capture::Purpose::Scroll {
                 match tools::scroll_capture::Session::start(shot,self.hwnd()){
                     Ok(session)=>{
@@ -1754,6 +1765,31 @@ impl App {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
             }
+            AppEvent::CaptureGif => {
+                self.collapse();
+                self.shot_whole=false;
+                self.shot_purpose=capture::Purpose::Gif;
+                unsafe{SetTimer(Some(self.hwnd()),TIMER_SHOT,SHOT_WAIT_MS,None);}
+            }
+            AppEvent::CaptureGifResult{id,result}=>{
+                if self.gif_capture.as_ref().is_some_and(|s|s.id==id&&!s.cancelled()){
+                    self.gif_capture=None;
+                    match result{
+                        Ok(Some(clip))=>{
+                            let tx=self.tx.clone();
+                            crate::net::spawn("save-gif",move||tx.send(AppEvent::CaptureGifSaved(clip.save())));
+                        }
+                        Ok(None)=>self.note(tools::panel::GLYPH_SHOT,"No GIF saved","The recording was too short."),
+                        Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Recording discarded",&message),
+                    }
+                }
+            }
+            AppEvent::CaptureGifSaved(result)=>{
+                match result{
+                    Ok(path)=>self.note(tools::panel::GLYPH_SHOT,"GIF saved",&path.to_string_lossy()),
+                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't save GIF",&message),
+                }
+            }
             AppEvent::CaptureScroll => {
                 self.collapse();
                 self.shot_whole=false;
@@ -2637,6 +2673,16 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_HOTKEY => {
+                if wparam.0==tools::gif_capture::STOP{
+                    if let Some(session)=&self.gif_capture{session.stop();}
+                    return Some(LRESULT(0));
+                }
+                if wparam.0==tools::gif_capture::CANCEL{
+                    if self.gif_capture.take().is_some(){
+                        self.note(tools::panel::GLYPH_SHOT,"Recording cancelled","No GIF saved.");
+                    }
+                    return Some(LRESULT(0));
+                }
                 if matches!(wparam.0,tools::scroll_capture::ADD|tools::scroll_capture::SAVE|tools::scroll_capture::CANCEL){
                     self.scroll_capture_key(wparam.0);
                     return Some(LRESULT(0));
@@ -2911,6 +2957,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                self.gif_capture=None;
                 self.end_scroll_capture();
                 self.picker = None;
                 self.refresh_monitor();
@@ -2930,6 +2977,8 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.gif_capture=None;
+        self.end_scroll_capture();
         taskbar::shutdown();
         tools::convert::end();
         foreground::stop();

@@ -53,6 +53,7 @@ pub enum ToolAction {
     EditArea,
     QrArea,
     ScrollArea,
+    GifArea,
     WindowsCapture,
     OpenShot(usize),
     /// The folder the screenshots are in.
@@ -229,7 +230,13 @@ impl ToolsPanel {
             button(p, RectF { x: inner.x + 2.0*(w + GAP), y, w, h: BUTTON_H }, None, "QR", ToolAction::QrArea, hits);
             bottom = y + BUTTON_H;
         }
+        if cfg!(feature="nexus") && inner.y+inner.h-bottom>=30.0 {
+            let y=bottom+GAP;
+            button(p,RectF{x:inner.x,y,w:inner.w,h:24.0},None,"Record GIF",ToolAction::GifArea,hits);
+            bottom=y+24.0;
+        }
         let row = RectF { y: bottom + 10.0, h: (inner.y + inner.h - bottom - 10.0).max(0.0), ..inner };
+        if row.h<16.0{return}
         if self.shots.is_empty() {
             let st = TextStyle { size: 12.0, align: Align::Center, ..st };
             p.text(tr("The last ones show here"), row, &st);
@@ -384,6 +391,7 @@ impl Panel for ToolsPanel {
             ToolAction::EditArea => ctx.tx.send(AppEvent::CaptureEdit),
             ToolAction::QrArea => ctx.tx.send(AppEvent::CaptureQr),
             ToolAction::ScrollArea => ctx.tx.send(AppEvent::CaptureScroll),
+            ToolAction::GifArea => ctx.tx.send(AppEvent::CaptureGif),
             ToolAction::WindowsCapture => {
                 ctx.tx.send(AppEvent::CloseIsland);
                 system::open("ms-screenclip:");

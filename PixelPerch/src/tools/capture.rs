@@ -37,6 +37,7 @@ pub enum Purpose {
     Edit,
     Qr,
     Scroll,
+    Gif,
 }
 
 fn frame_bytes(w: i32, h: i32) -> Option<usize> {

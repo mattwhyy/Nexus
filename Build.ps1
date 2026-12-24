@@ -41,6 +41,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\LICENSE') -Destinati
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rustyfiles\crates\nexus-calc\LICENSE-fend.md') -Destination (Join-Path $bundle 'LICENSE-Fend')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\licenses\rqrr\LICENSE-MIT') -Destination (Join-Path $bundle 'LICENSE-rqrr-MIT')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\licenses\rqrr\LICENSE-ISC') -Destination (Join-Path $bundle 'LICENSE-rqrr-ISC')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PixelPerch\licenses\gif\LICENSE-MIT') -Destination (Join-Path $bundle 'LICENSE-gif-MIT')
 
 if (-not (Test-Path -LiteralPath $config)) {
     $initial = @'
