@@ -75,14 +75,14 @@ impl PanelId {
     pub fn title(self) -> &'static str {
         match self {
             PanelId::Music => k!("Music"),
-            PanelId::Ai => if cfg!(feature = "nexus") { "Assistant" } else { k!("AI") },
+            PanelId::Ai => if cfg!(feature = "nexus") { "AI Assistant" } else { k!("AI") },
             PanelId::Calendar => k!("Calendar"),
             PanelId::Todo => k!("Todo"),
             PanelId::Notes => k!("Notes"),
             PanelId::Widgets => k!("Widgets"),
             PanelId::Wallpapers => k!("Wallpapers"),
             PanelId::Search => k!("Search"),
-            PanelId::Tools => k!("Tools"),
+            PanelId::Tools => if cfg!(feature = "nexus") {"Capture & Convert"}else{k!("Tools")},
             PanelId::Shelf => k!("File shelf"),
             PanelId::TaskMgr => k!("Task Manager"),
             PanelId::ScreenTime => k!("Screen time"),

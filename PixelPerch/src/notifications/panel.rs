@@ -228,6 +228,7 @@ impl NotifPanel {
             let b=RectF{x:r.x+r.w-26.0,w:26.0,..r};
             p.round_rect(b,r.h/2.0,Rgba(theme.text.0,theme.text.1,theme.text.2,0x14));
             p.icon('\u{E72C}',b,13.0,theme.text);
+            p.light_as(b,8.0);
             hits.push(HitRegion{rect:b,action:Action::Notif(NotifAction::Refresh),drag:false});
         }
         if count == 0 { return; }

@@ -209,7 +209,7 @@ impl ShelfPanel {
             hits.push(HitRegion { rect: b, action: Action::Shelf(a), drag: false });
             right = b.x - GAP;
         };
-        pill(p, None, tr("Clear"), ShelfAction::Clear);
+        pill(p, Some('\u{E74D}'), tr("Clear"), ShelfAction::Clear);
         if self.items.len() > 1 {
             pill(p, Some(GLYPH_ALL), tr("Drag all"), ShelfAction::All);
         }

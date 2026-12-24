@@ -240,7 +240,8 @@ impl NotesPanel {
 
         let search = RectF { y: new.y + new.h + 6.0, h: 26.0, ..r };
         p.round_rect(search, 8.0, faint(theme.text, 0x14));
-        self.search.draw(p, RectF { x: search.x + 8.0, w: search.w - 16.0, ..search }, "Search notes", 11.5);
+        p.icon('\u{E721}',RectF{x:search.x+4.0,w:20.0,..search},12.0,theme.subtext);
+        self.search.draw(p, RectF { x: search.x + 26.0, w: search.w - 32.0, ..search }, "Search notes", 11.5);
         hits.push(HitRegion { rect: search, action: Action::Note(NoteAction::Search), drag: false });
         let list = RectF { y: search.y + search.h + 6.0, h: (r.y + r.h - search.y - search.h - 6.0).max(0.0), ..r };
         self.list = list;
@@ -382,7 +383,8 @@ impl Panel for NotesPanel {
             let theme=p.theme.clone();
             let button=RectF{x:area.x+(area.w-180.0).max(0.0)/2.0,y:area.y+area.h/2.0-16.0,w:180.0f32.min(area.w),h:32.0};
             p.round_rect(button,10.0,faint(theme.text,0x18));
-            p.text("Open Notes window",button,&TextStyle{size:13.0,color:theme.text,align:Align::Center,..Default::default()});
+            p.icon('\u{E8A7}',RectF{x:button.x+10.0,w:20.0,..button},13.0,theme.text);
+            p.text("Open Notes window",RectF{x:button.x+30.0,w:button.w-40.0,..button},&TextStyle{size:12.0,color:theme.text,align:Align::Center,..Default::default()});
             hits.push(HitRegion{rect:button,action:Action::Note(NoteAction::OpenFull),drag:false});
             return
         }

@@ -204,6 +204,7 @@ impl ToolsPanel {
     }
 
     fn draw_shots(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        if cfg!(feature="nexus") { self.draw_nexus_capture(p,r,hits); return; }
         let theme = p.theme.clone();
         head(p, r, if cfg!(feature = "nexus") { "Capture" } else { tr("Screenshot") });
         let inner = r.inset(PAD);
@@ -254,6 +255,67 @@ impl ToolsPanel {
         }
     }
 
+    // Three clearly separated groups. Each control remains visible even on a
+    // short display; only the recent thumbnail strip yields space.
+    fn draw_nexus_capture(&self,p:&mut Painter,r:RectF,hits:&mut Vec<HitRegion>){
+        let theme=p.theme.clone();
+        head(p,r,"Capture");
+        corner(p,r,GLYPH_FOLDER,14.0,ToolAction::Folder,hits);
+        let inner=r.inset(PAD);
+        let windows=RectF{x:inner.x+inner.w-54.0,y:inner.y-3.0,w:24.0,h:26.0};
+        p.icon('\u{E8A7}',windows,13.0,theme.subtext);
+        p.light_as(windows,8.0);
+        hits.push(HitRegion{rect:windows,action:Action::Tool(ToolAction::WindowsCapture),drag:false});
+        let groups:[(&str,&[(char,&str,ToolAction)]);3]=[
+            ("Screenshots",&[(GLYPH_AREA,"Area",ToolAction::Area),(GLYPH_SCREEN,"Screen",ToolAction::Screen),('\u{E8FD}',"Scroll",ToolAction::ScrollArea)]),
+            ("Capture tools",&[('\u{E70F}',"Edit",ToolAction::EditArea),('\u{E8A5}',"OCR",ToolAction::TextArea),('\u{ED14}',"QR",ToolAction::QrArea),('\u{E99A}',"Ask AI",ToolAction::AssistantArea)]),
+            ("Recording",&[('\u{E714}',"MP4",ToolAction::Mp4Area),('\u{E786}',"GIF",ToolAction::GifArea)]),
+        ];
+        let available=(inner.h-HEAD-4.0).max(0.0);
+        let spacious=available>=190.0;
+        let label_h=if spacious{16.0}else{12.0};
+        let group_gap=if spacious{7.0}else{3.0};
+        let tile_h=((available-3.0*label_h-2.0*group_gap-4.0)/3.0).clamp(20.0,36.0);
+        let mut y=inner.y+HEAD+4.0;
+        let caption=TextStyle{size:10.5,weight:600,color:theme.subtext,..Default::default()};
+        let title=TextStyle{size:11.0,weight:600,color:theme.text,align:Align::Center,..Default::default()};
+        for (heading,actions) in groups{
+            p.text(heading,RectF{x:inner.x,y,w:inner.w,h:label_h},&caption);
+            y+=label_h;
+            let gap=5.0;
+            let w=(inner.w-(actions.len()-1)as f32*gap)/actions.len()as f32;
+            for (i,(glyph,label,action)) in actions.iter().enumerate(){
+                let cell=RectF{x:inner.x+i as f32*(w+gap),y,w,h:tile_h};
+                p.round_rect(cell,9.0,faint(theme.text,BUTTON_ALPHA));
+                if tile_h>=32.0{
+                    p.icon(*glyph,RectF{h:19.0,..cell},13.0,theme.text);
+                    p.text(label,RectF{y:y+18.0,h:tile_h-18.0,..cell},&title);
+                }else{
+                    let icon_w=if w>=47.0{14.0}else{0.0};
+                    if icon_w>0.0{p.icon(*glyph,RectF{w:icon_w,..cell},11.0,theme.text);}
+                    p.text(label,RectF{x:cell.x+icon_w,w:cell.w-icon_w,..cell},&title);
+                }
+                hits.push(HitRegion{rect:cell,action:Action::Tool(action.clone()),drag:false});
+            }
+            y+=tile_h+group_gap;
+        }
+        let remaining=inner.y+inner.h-y;
+        if remaining<30.0{return}
+        p.text("Recent captures",RectF{x:inner.x,y,w:inner.w,h:15.0},&caption);
+        let row=RectF{x:inner.x,y:y+17.0,w:inner.w,h:remaining-17.0};
+        if self.shots.is_empty(){
+            p.text("No recent captures",row,&TextStyle{size:11.0,color:theme.subtext,align:Align::Center,..Default::default()});
+        }else{
+            let w=(row.w-GAP*(SHOWN as f32-1.0))/SHOWN as f32;
+            for (i,(_,bmp,size)) in self.shots.iter().enumerate(){
+                let cell=RectF{x:row.x+i as f32*(w+GAP),w,..row};
+                p.round_rect(cell,8.0,faint(theme.text,TILE_ALPHA));
+                p.image(bmp,fitted(*size,cell.inset(3.0)),5.0);
+                hits.push(HitRegion{rect:cell,action:Action::Tool(ToolAction::OpenShot(i)),drag:false});
+            }
+        }
+    }
+
     fn draw_convert(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         head(p, r, tr("Convert files"));
@@ -271,7 +333,7 @@ impl ToolsPanel {
                 p.text(trouble.unwrap_or(tr("Drop pictures, videos or documents here")), line(34.0), &mid);
                 let label = tr("Choose files");
                 let w = fit(p, label, 124.0).min(foot.w);
-                button(p, RectF { x: foot.x + (foot.w - w) / 2.0, w, ..foot }, None, label, ToolAction::Choose, hits);
+                button(p, RectF { x: foot.x + (foot.w - w) / 2.0, w, ..foot }, Some(GLYPH_FILES), label, ToolAction::Choose, hits);
             }
             Work::Ready { kind, files } => {
                 corner(p, r, GLYPH_CLOSE, 11.0, ToolAction::Clear, hits);
@@ -309,7 +371,7 @@ impl ToolsPanel {
                 p.text(trouble.unwrap_or(&rest_text(o)), line(20.0), &soft);
                 let w = (foot.w - GAP) / 2.0;
                 button(p, RectF { w, ..foot }, Some(GLYPH_FOLDER), tr("Show it"), ToolAction::Show, hits);
-                button(p, RectF { x: foot.x + w + GAP, w, ..foot }, None, tr("More files"), ToolAction::Choose, hits);
+                button(p, RectF { x: foot.x + w + GAP, w, ..foot }, Some(GLYPH_FILES), tr("More files"), ToolAction::Choose, hits);
             }
         }
     }
@@ -380,8 +442,9 @@ impl Panel for ToolsPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
-        self.draw_shots(p, RectF { w: SHOT_W, ..area }, hits);
-        self.draw_convert(p, RectF { x: area.x + SHOT_W + GAP, w: area.w - SHOT_W - GAP, ..area }, hits);
+        let shot_w=if cfg!(feature="nexus"){(area.w*0.56).max(SHOT_W).min(area.w-190.0)}else{SHOT_W};
+        self.draw_shots(p, RectF { w: shot_w, ..area }, hits);
+        self.draw_convert(p, RectF { x: area.x + shot_w + GAP, w: area.w - shot_w - GAP, ..area }, hits);
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -459,6 +522,8 @@ impl Panel for ToolsPanel {
             News::Converted { job, outcome } => self.on_converted(*job, outcome),
         }
     }
+
+    fn preferred_height(&self)->Option<f32>{cfg!(feature="nexus").then_some(350.0)}
 
     fn take_popups(&mut self) -> Vec<PopupKind> {
         std::mem::take(&mut self.popups)

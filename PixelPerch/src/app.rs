@@ -1072,7 +1072,7 @@ impl App {
     // assistant's vertical spring animations. Normal tabs retain their size.
     fn frame_island(&self) -> crate::config::IslandCfg {
         let mut cfg = self.cfg.current.island.clone();
-        if cfg!(feature = "nexus") && self.panels.iter().any(|p| p.id() == PanelId::Ai) {
+        if cfg!(feature = "nexus") && self.panels.iter().any(|p| matches!(p.id(),PanelId::Ai|PanelId::Tools)) {
             cfg.expanded_h = cfg.expanded_h.max(self.monitor.rect.height() as f32 / self.monitor.scale * 0.4);
         }
         cfg

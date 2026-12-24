@@ -44,7 +44,7 @@ const BUTTON_R: f32 = 22.0;
 
 const SEEK_GAP: f32 = 27.0;
 /// The buttons' column, and their centres from its right edge.
-const CONTROLS_W: f32 = 156.0;
+const CONTROLS_W: f32 = if cfg!(feature="nexus"){182.0}else{156.0};
 const PREV_FROM_RIGHT: f32 = 120.0;
 const PLAY_FROM_RIGHT: f32 = 72.0;
 const NEXT_FROM_RIGHT: f32 = 24.0;
@@ -73,7 +73,7 @@ fn draw_screen_lyrics_toggle(p:&mut Painter,r:RectF,hits:&mut Vec<HitRegion>){
     if on{p.round_rect(r,8.0,Rgba(t.accent.0,t.accent.1,t.accent.2,0x24));}
     // Caption icon: compact, distinct from transport and the seek times.
     let color=if on{t.accent}else{t.subtext};
-    p.icon('\u{E8BA}',r,14.0,color);
+    p.icon('\u{E8BA}',r,16.0,color);
     p.light_as(r,8.0);
     hits.push(HitRegion{rect:r,action:Action::MusicLyrics,drag:false});
 }
@@ -415,9 +415,14 @@ impl MusicPanel {
         let theme = p.theme.clone();
         let y = r.y + r.h - 10.0;
         let direct = self.companion.is_some();
-        let eq_w = if direct { 26.0 } else { 0.0 };
+        // Secondary music actions belong together, away from the timeline.
+        let lyric_w = if cfg!(feature="nexus") {26.0}else{0.0};
+        let eq_w = (if direct { 26.0 } else { 0.0 }) + lyric_w;
+        if lyric_w > 0.0 {
+            draw_screen_lyrics_toggle(p,RectF{x:r.x+r.w-24.0,y:y-12.0,w:24.0,h:24.0},hits);
+        }
         if direct {
-            let eq = RectF { x:r.x+r.w-24.0, y:y-12.0, w:24.0, h:24.0 };
+            let eq = RectF { x:r.x+r.w-24.0-lyric_w, y:y-12.0, w:24.0, h:24.0 };
             self.icons.draw(p,Icon::Eq,eq.x+12.0,y,18.0,if self.companion_ready{theme.subtext}else{Rgba(theme.subtext.0,theme.subtext.1,theme.subtext.2,0x70)});
             if self.companion_ready {
                 p.light_as(eq,8.0);
@@ -573,9 +578,6 @@ impl Panel for MusicPanel {
         let theme = p.theme.clone();
         let Some(s) = self.snap.clone() else {
             empty::draw(p, area, self.last.as_ref(), &self.places, &mut self.brands, hits);
-            if cfg!(feature="nexus") {
-                draw_screen_lyrics_toggle(p,RectF{x:area.x+area.w-26.0,y:area.y,w:26.0,h:24.0},hits);
-            }
             return;
         };
         self.sync_volume();
@@ -629,9 +631,6 @@ impl Panel for MusicPanel {
         p.text(&fmt_time(shown_ms), times, &mono);
         let rem = format!("-{}", fmt_time(left_ms(duration, shown_ms)));
         p.text(&rem, times, &TextStyle { align: Align::Right, ..mono });
-        if cfg!(feature="nexus") {
-            draw_screen_lyrics_toggle(p,RectF{x:area.x+(area.w-26.0)/2.0,y:times.y-2.0,w:26.0,h:24.0},hits);
-        }
 
         if let Some((cur, next)) = lyric {
             let y = times.y + 24.0;
