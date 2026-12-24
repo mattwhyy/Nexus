@@ -1,6 +1,7 @@
 //! The Notes tab: short notes, kept in `data\notes.json` by themselves.
 
 pub mod panel;
+pub mod window;
 
 use serde::{Deserialize, Serialize};
 

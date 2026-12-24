@@ -1891,7 +1891,9 @@ impl App {
             }
             event @ AppEvent::NexusAction { .. } => {
                 if let AppEvent::NexusAction { action, reply, .. } = &event {
-                    if self.panels.iter().any(|p| p.id() == action.panel()) {
+                    if action.panel()==PanelId::Notes && crate::notes::window::is_open(){
+                        crate::notes::window::route(&event);
+                    } else if self.panels.iter().any(|p| p.id() == action.panel()) {
                         self.route_to_panels(&event);
                     } else {
                         let _ = reply.send(Err("Enable the corresponding Nexus tab first.".into()));
@@ -1921,6 +1923,7 @@ impl App {
             | AppEvent::DailyWallpaper
             | AppEvent::Search(_)
             | AppEvent::TaskSample(_)
+            | AppEvent::NotesWindowClosed
             | AppEvent::ClipboardChanged
             | AppEvent::ClipboardOcrResult { .. }
             | AppEvent::Notifications(_)

@@ -134,6 +134,7 @@ pub enum AppEvent {
     NexusAction { action: crate::ai::actions::LocalAction, ticket: std::sync::Arc<std::sync::atomic::AtomicU8>, reply: Sender<Result<serde_json::Value, String>> },
     /// The open tab is done (something was opened from it).
     CloseIsland,
+    NotesWindowClosed,
     /// What looking for an update has found.
     Update(crate::update::Status),
     /// Notifications were set up from their tab, or not.

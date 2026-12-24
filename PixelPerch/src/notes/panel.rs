@@ -40,6 +40,7 @@ const GLYPH_EXPORT: char = '\u{E74E}';
 #[derive(Clone, Debug, PartialEq)]
 pub enum NoteAction {
     New,
+    OpenFull,
     Open(usize),
     Search,
     TogglePin,
@@ -50,6 +51,7 @@ pub enum NoteAction {
 
 #[derive(Default)]
 pub struct NotesPanel {
+    pub(super) full_size: bool,
     notes: Vec<Note>,
     open: usize,
     text: TextBox,
@@ -76,6 +78,23 @@ fn faint(c: Rgba, a: u8) -> Rgba {
 impl NotesPanel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // The full-size window temporarily owns this very model, not a second
+    // file reader/writer. The empty island placeholder cannot save anything.
+    fn reclaim(&mut self) {
+        if !self.full_size {
+            if let Some(panel)=super::window::take_returned(){*self=panel;}
+        }
+    }
+
+    pub(super) fn prepare_close(&mut self)->bool{
+        self.written();
+        self.save(true);
+        if self.dirty{return false}
+        self.search.let_go();
+        self.text.keys.let_go();
+        true
     }
 
     fn load(&mut self, file: PathBuf) {
@@ -118,7 +137,7 @@ impl NotesPanel {
         let Some(file) = &self.file else { return };
         self.saved_at = tick_ms();
         match kept::save(file, &tidied(&self.notes)) {
-            Ok(()) => self.dirty = false,
+            Ok(()) => { self.dirty = false; if self.status == "Could not save notes." {self.status.clear();} },
             Err(e) => {
                 self.status = "Could not save notes.".into();
                 log::debug(&format!("keeping the notes failed: {e}"));
@@ -177,12 +196,18 @@ impl NotesPanel {
 
     fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let new = RectF { h: ROW_H, ..r };
+        let new = RectF { h: ROW_H, w: if self.full_size {r.w}else{(r.w-34.0).max(1.0)}, ..r };
         p.round_rect(new, ROW_H / 2.0, faint(theme.text, 0x1C));
         p.icon(GLYPH_NEW, RectF { x: new.x + 10.0, w: 16.0, ..new }, 11.0, theme.accent);
         let full = self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST;
         p.text(if full { tr("No more fit") } else { tr("New note") }, RectF { x: new.x + 34.0, w: new.w - 40.0, ..new }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
         hits.push(HitRegion { rect: new, action: Action::Note(NoteAction::New), drag: false });
+        if !self.full_size {
+            let open=RectF{x:r.x+r.w-28.0,w:28.0,h:ROW_H,..r};
+            p.round_rect(open,8.0,faint(theme.text,0x1C));
+            p.icon('\u{E8A7}',open,12.0,theme.accent);
+            hits.push(HitRegion{rect:open,action:Action::Note(NoteAction::OpenFull),drag:false});
+        }
 
         let search = RectF { y: new.y + new.h + 6.0, h: 26.0, ..r };
         p.round_rect(search, 8.0, faint(theme.text, 0x14));
@@ -231,12 +256,12 @@ impl NotesPanel {
             p.text(error, area, &TextStyle { size: TEXT, color: theme.subtext, ellipsis: false, ..Default::default() });
             return;
         }
-        self.text.draw(p, area, tr("Write something down…"), TEXT);
+        self.text.draw(p, area, tr("Write something down…"), if self.full_size {16.0}else{TEXT});
         let Some(n) = self.notes.get(self.open).filter(|n| !n.is_blank()) else { return };
         let small = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
         let now = now_unix_ms();
         let words = if now - n.at_ms < 60_000 { tr("Saved just now").to_string() } else { trf("Saved {} ago", &[&relative_time(now, n.at_ms)]) };
-        let status = if self.dirty { "…" } else if !self.status.is_empty() { &self.status } else { &words };
+        let status = if !self.status.is_empty() { &self.status } else if self.dirty { "Saving…" } else { &words };
         p.text(status, RectF { w: (foot.w - 158.0).max(1.0), ..foot }, &small);
         let bin = if clear_confirmed(self.delete_armed, tick_ms()) {
             let b = RectF { x: foot.x + foot.w - 96.0, w: 100.0, ..foot };
@@ -266,12 +291,16 @@ impl Panel for NotesPanel {
     }
 
     fn on_open(&mut self, _ctx: &mut Ctx) {
+        self.reclaim();
+        if !self.full_size && super::window::is_open(){return}
         if self.file.is_none() {
             self.load(data_dir().join("notes.json"));
         }
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.reclaim();
+        if !self.full_size && super::window::is_open(){return}
         self.search.release();
         self.text.keys.release();
         self.written();
@@ -285,18 +314,37 @@ impl Panel for NotesPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.reclaim();
+        if !self.full_size && super::window::is_open(){
+            let theme=p.theme.clone();
+            let button=RectF{x:area.x+(area.w-180.0).max(0.0)/2.0,y:area.y+area.h/2.0-16.0,w:180.0f32.min(area.w),h:32.0};
+            p.round_rect(button,10.0,faint(theme.text,0x18));
+            p.text("Open Notes window",button,&TextStyle{size:13.0,color:theme.text,align:Align::Center,..Default::default()});
+            hits.push(HitRegion{rect:button,action:Action::Note(NoteAction::OpenFull),drag:false});
+            return
+        }
+        if self.file.is_none(){self.load(data_dir().join("notes.json"));}
         self.save(false);
         self.delete_armed = self.delete_armed.filter(|t| clear_confirmed(Some(*t), tick_ms()));
-        self.draw_list(p, RectF { w: LIST_W, ..area }, hits);
-        self.draw_note(p, RectF { x: area.x + LIST_W + GAP, w: area.w - LIST_W - GAP, ..area }, hits);
+        let list_w=if self.full_size{(area.w*0.28).clamp(180.0,280.0)}else{LIST_W};
+        self.draw_list(p, RectF { w: list_w, ..area }, hits);
+        self.draw_note(p, RectF { x: area.x + list_w + GAP, w: area.w - list_w - GAP, ..area }, hits);
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Note(a) = a else { return false };
-        if self.storage_error.is_some() { return true; }
+        self.reclaim();
+        if *a==NoteAction::OpenFull{
+            if !self.full_size{
+                if let Err(e)=super::window::open(self,ctx){self.status=format!("Couldn't open Notes: {e}");}
+            }
+            return true
+        }
+        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some(){return true}
         self.written();
         self.status.clear();
         match a {
+            NoteAction::OpenFull => {},
             NoteAction::New => {
                 self.search.release();
                 self.new_note();
@@ -315,8 +363,11 @@ impl Panel for NotesPanel {
     }
 
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
+        self.reclaim();
+        if matches!(e,AppEvent::NotesWindowClosed){return true}
         use crate::ai::actions::{LocalAction, begin};
         let AppEvent::NexusAction { action: LocalAction::CreateNote { text }, ticket, reply } = e else { return false };
+        if !self.full_size&&super::window::is_open(){return super::window::route(e)}
         if !begin(ticket) { return false; }
         if self.file.is_none() { self.load(data_dir().join("notes.json")); }
         self.written();
@@ -347,7 +398,7 @@ impl Panel for NotesPanel {
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
-        if self.storage_error.is_some() { return false; }
+        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some(){return false}
         if self.search.active() {
             if c == '\u{1b}' && self.search.text.is_empty() { self.search.release(); }
             else { self.search.type_char(c); }
@@ -367,14 +418,14 @@ impl Panel for NotesPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
-        if self.storage_error.is_some() || self.search.active() { return false; }
+        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some()||self.search.active(){return false}
         let meant = self.text.keys.active() && self.text.on_key(key);
         self.written();
         meant
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        if self.storage_error.is_some() || !self.text.press(x, y) {
+        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some()||!self.text.press(x,y){
             return false;
         }
         self.search.release();
@@ -437,6 +488,26 @@ mod tests {
 
     fn titles(n: &NotesPanel) -> Vec<&str> {
         n.notes.iter().map(Note::title).collect()
+    }
+
+    #[test]
+    fn model_handoff_preserves_selection_and_unsaved_text(){
+        let mut island=panel("notes-handoff");
+        write(&mut island,"First");
+        island.new_note();
+        write(&mut island,"Second");
+        let mut full=std::mem::take(&mut island);
+        full.full_size=true;
+        assert!(island.file.is_none()&&!island.dirty);
+        assert_eq!(full.text.text(),"Second");
+        write(&mut full," edited");
+        assert!(full.prepare_close());
+        full.full_size=false;
+        island=full;
+        assert_eq!(island.text.text(),"Second edited");
+        let file=island.file.clone().unwrap();
+        drop(island);
+        let _=std::fs::remove_file(file);
     }
 
     #[test]
