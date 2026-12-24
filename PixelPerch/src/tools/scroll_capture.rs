@@ -2,7 +2,7 @@
 //! Strict exact overlap avoids silently stitching uncertain or changing pages.
 use std::hash::{Hash,Hasher,DefaultHasher};
 use windows::Win32::Foundation::{HWND,RECT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey,UnregisterHotKey,MOD_CONTROL,MOD_ALT,MOD_NOREPEAT,VK_F9,VK_F10,VK_F11};
+use crate::window::hotkeys::CaptureKeys;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow,GetWindowRect,IsWindow,IsIconic};
 use crate::layout::RectI;
 use super::capture::{self,Shot};
@@ -101,28 +101,11 @@ pub(super) fn window_rect(hwnd:HWND)->Option<RectI>{
 pub(super) fn contains(outer:RectI,inner:RectI)->bool{
     outer.left<=inner.left&&outer.top<=inner.top&&outer.right>=inner.right&&outer.bottom>=inner.bottom
 }
-struct Keys{hwnd:HWND,ids:Vec<i32>}
-impl Keys{
-    fn register(hwnd:HWND)->Result<Self,String>{
-        let mut keys=Self{hwnd,ids:Vec::new()};
-        for (id,key) in [(ADD,VK_F9),(SAVE,VK_F10),(CANCEL,VK_F11)]{
-            unsafe{RegisterHotKey(Some(hwnd),id as i32,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,u32::from(key.0))}
-                .map_err(|_|"Scrolling capture shortcuts are already in use.".to_owned())?;
-            keys.ids.push(id as i32);
-        }
-        Ok(keys)
-    }
-}
-impl Drop for Keys{
-    fn drop(&mut self){
-        for id in self.ids.drain(..){unsafe{let _=UnregisterHotKey(Some(self.hwnd),id);}}
-    }
-}
 pub struct Session{
     stitch:Stitch,
     target:HWND,
     target_rect:RectI,
-    _keys:Keys,
+    keys:CaptureKeys,
 }
 impl Session{
     pub fn start(shot:Shot,owner:HWND)->Result<Self,String>{
@@ -130,8 +113,8 @@ impl Session{
         let target_rect=window_rect(target).filter(|r|target!=owner&&contains(*r,shot.at))
             .ok_or("Select a region within the active window.")?;
         let stitch=Stitch::new(shot)?;
-        let keys=Keys::register(owner)?;
-        Ok(Self{stitch,target,target_rect,_keys:keys})
+        let keys=CaptureKeys::register(owner,&[(ADD,9),(SAVE,10),(CANCEL,11)])?;
+        Ok(Self{stitch,target,target_rect,keys})
     }
     pub fn append(&mut self)->Result<Added,String>{
         if unsafe{GetForegroundWindow()}!=self.target||window_rect(self.target)!=Some(self.target_rect){
@@ -141,6 +124,7 @@ impl Session{
         let shot=capture::grab(self.stitch.at).map_err(|_|"Could not capture the region.".to_owned())?;
         self.stitch.append(shot)
     }
+    pub fn key(&self,id:usize)->String{self.keys.label(id)}
     pub fn ready(&self)->bool{self.stitch.frames>1}
     pub fn finish(self)->Shot{self.stitch.finish()}
 }

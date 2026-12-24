@@ -17,8 +17,8 @@ fn panel_words(id: PanelId) -> &'static str {
     }
 }
 
-const SEARCH_KEYS: &[(&str, &str)] = &[("alt+space", k!("Alt+Space")), ("ctrl+space", k!("Ctrl+Space")), ("off", k!("Off"))];
-const SHOT_KEYS: &[(&str, &str)] = &[("ctrl+printscreen", k!("Ctrl+Print Screen")), ("ctrl+shift+s", k!("Ctrl+Shift+S")), ("off", k!("Off"))];
+const SEARCH_KEYS: &[(&str, &str)] = if cfg!(feature="nexus"){&[("win+s","Win+S"),("alt+space",k!("Alt+Space")),("ctrl+alt+f6","Ctrl+Alt+F6"),("off",k!("Off"))]}else{&[("alt+space", k!("Alt+Space")), ("ctrl+space", k!("Ctrl+Space")), ("off", k!("Off"))]};
+const SHOT_KEYS: &[(&str, &str)] = if cfg!(feature="nexus"){&[("ctrl+printscreen",k!("Ctrl+Print Screen")),("ctrl+alt+f12","Ctrl+Alt+F12"),("off",k!("Off"))]}else{&[("ctrl+printscreen", k!("Ctrl+Print Screen")), ("ctrl+shift+s", k!("Ctrl+Shift+S")), ("off", k!("Off"))]};
 
 /// Which of `options` is in use; none when config.toml has other keys.
 fn chosen_key(options: &'static [(&'static str, &'static str)], key: Hotkey) -> &'static str {

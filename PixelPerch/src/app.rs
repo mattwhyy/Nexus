@@ -691,23 +691,29 @@ impl App {
             self.desktop_menu = None;
         }
         let mut refused = Vec::new();
+        let mut used = Vec::new();
         for job in JOBS {
             let has = |id| self.panels.iter().any(|p| p.id() == id);
             let key = match job {
                 // The session hook already handles Win+S; don't register
                 // the same chord or the injected Windows fallback will loop.
-                Job::Search if cfg!(feature = "nexus") && self.cfg.current.search.key.is("win+s") => Default::default(),
+                Job::Search if self.nexus_shortcuts.is_some() && self.cfg.current.search.key.is("win+s") => Default::default(),
                 Job::Search if self.cfg.current.taskbar.rustyfiles || has(PanelId::Search) => self.cfg.current.search.key,
                 Job::Screenshot if has(PanelId::Tools) => self.cfg.current.screenshots.key,
                 Job::Assistant if cfg!(feature = "nexus") && has(PanelId::Ai) => crate::window::hotkeys::Hotkey::parse("ctrl+alt+space").unwrap_or_default(),
                 _ => Default::default(),
             };
-            if !self.hotkeys.set(hwnd, job, key) {
+            let reserved=cfg!(feature="nexus") && job!=Job::Assistant && crate::window::hotkeys::reserved_for_nexus(key)
+                && !(job==Job::Search && key.is("win+s") && self.nexus_shortcuts.is_none());
+            if key!=Default::default() && (reserved||used.contains(&key)) {
+                self.hotkeys.set(hwnd,job,Default::default());
                 refused.push(key);
-            }
+            }else if !self.hotkeys.set(hwnd, job, key) {
+                refused.push(key);
+            }else if key!=Default::default(){used.push(key);}
         }
         for key in self.refused.note(&refused) {
-            self.push_popup(PopupKind::Error(trf("{} is taken by another app. Pick other keys in Settings, Tabs.", &[&key])));
+            self.push_popup(PopupKind::Error(format!("{key} is reserved or already in use. Choose another key in Settings → Island tabs.")));
         }
         unsafe {
             match self.refused.wait() {
@@ -784,21 +790,23 @@ impl App {
                 }else{(tools::gif_capture::Format::Mp4,"Recording MP4 · up to 15 seconds")};
                 match tools::gif_capture::Session::start(shot,self.hwnd(),self.tx.clone(),format){
                     Ok(session)=>{
+                        let detail=format!("{} saves early · {} discards. Switching windows discards.",session.key(tools::gif_capture::STOP),session.key(tools::gif_capture::CANCEL));
                         self.gif_capture=Some(session);
-                        self.note(tools::panel::GLYPH_SHOT,title,"Ctrl+Alt+F10 saves early · Ctrl+Alt+F11 discards. Switching windows discards.");
+                        self.note(tools::panel::GLYPH_SHOT,title,&detail);
                     }
                     Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't record region",&message),
                 }
             } else if purpose == capture::Purpose::Scroll {
                 match tools::scroll_capture::Session::start(shot,self.hwnd()){
                     Ok(session)=>{
+                        let detail=format!("Scroll down · {} add · {} save · {} cancel.",session.key(tools::scroll_capture::ADD),session.key(tools::scroll_capture::SAVE),session.key(tools::scroll_capture::CANCEL));
                         self.scroll_capture=Some(session);
                         let timer=unsafe{SetTimer(Some(self.hwnd()),TIMER_CAPTURE_SESSION,tools::scroll_capture::TIMEOUT_MS,None)};
                         if timer==0{
                             self.end_scroll_capture();
                             self.note(tools::panel::GLYPH_TROUBLE,"Scroll capture unavailable","Could not start the session timer.");
                         }else{
-                            self.note(tools::panel::GLYPH_SHOT,"Scroll capture started","Scroll down · Ctrl+Alt+F9 add · F10 save · F11 cancel (same modifiers).");
+                            self.note(tools::panel::GLYPH_SHOT,"Scroll capture started",&detail);
                         }
                     }
                     Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't start scroll capture",&message),
@@ -830,10 +838,11 @@ impl App {
         if self.scroll_capture.is_none(){return}
         match key{
             scroll_capture::ADD=>{
+                let save=self.scroll_capture.as_ref().unwrap().key(scroll_capture::SAVE);
                 let result=self.scroll_capture.as_mut().unwrap().append();
                 match result{
                     Ok(Added::Unchanged)=>self.note(tools::panel::GLYPH_SHOT,"No change","Scroll down a little and try again."),
-                    Ok(Added::Appended{frames,height})=>self.note(tools::panel::GLYPH_SHOT,"Frame added",&format!("{frames} frames · {height}px · Ctrl+Alt+F10 saves")),
+                    Ok(Added::Appended{frames,height})=>self.note(tools::panel::GLYPH_SHOT,"Frame added",&format!("{frames} frames · {height}px · {save} saves")),
                     Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Frame not added",&message),
                 }
             }

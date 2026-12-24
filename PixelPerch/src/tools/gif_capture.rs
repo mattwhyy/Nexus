@@ -4,7 +4,7 @@ use std::io::{self,Write};
 use std::sync::{Arc,atomic::{AtomicU8,AtomicBool,AtomicU64,Ordering}};
 use std::time::{Duration,Instant};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey,UnregisterHotKey,MOD_CONTROL,MOD_ALT,MOD_NOREPEAT,VK_F10,VK_F11};
+use crate::window::hotkeys::CaptureKeys;
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use crate::{layout::RectI,events::{AppEvent,EventSender}};
 use super::{capture::{self,Shot},scroll_capture::{contains,window_rect}};
@@ -33,22 +33,7 @@ static NEXT:AtomicU64=AtomicU64::new(1);
 struct Active;
 impl Drop for Active{fn drop(&mut self){ACTIVE.store(false,Ordering::Release)}}
 
-struct Keys{hwnd:HWND,ids:Vec<i32>}
-impl Keys{
-    fn register(hwnd:HWND)->Result<Self,String>{
-        let mut keys=Self{hwnd,ids:Vec::new()};
-        for (id,key) in [(STOP,VK_F10),(CANCEL,VK_F11)]{
-            unsafe{RegisterHotKey(Some(hwnd),id as i32,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,u32::from(key.0))}
-                .map_err(|_|"Recording shortcuts are already in use.".to_owned())?;
-            keys.ids.push(id as i32);
-        }
-        Ok(keys)
-    }
-}
-impl Drop for Keys{
-    fn drop(&mut self){for id in self.ids.drain(..){unsafe{let _=UnregisterHotKey(Some(self.hwnd),id);}}}
-}
-pub struct Session{pub id:u64,control:Arc<AtomicU8>,_keys:Keys}
+pub struct Session{pub id:u64,control:Arc<AtomicU8>,keys:CaptureKeys}
 impl Session{
     pub fn start(shot:Shot,owner:HWND,tx:EventSender,format:Format)->Result<Self,String>{
         let(w,h)=dimensions_for(&shot,format)?;
@@ -57,7 +42,7 @@ impl Session{
         let target=unsafe{GetForegroundWindow()};
         let rect=window_rect(target).filter(|r|target!=owner&&contains(*r,at))
             .ok_or("Select a region within the active window.")?;
-        let keys=Keys::register(owner)?;
+        let keys=CaptureKeys::register(owner,&[(STOP,7),(CANCEL,8)])?;
         if ACTIVE.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).is_err(){
             return Err("The previous recording is still closing.".into())
         }
@@ -71,8 +56,9 @@ impl Session{
             drop(guard);
             tx.send(AppEvent::CaptureGifResult{id,result});
         }).map_err(|_|"Could not start recording.".to_owned())?;
-        Ok(Self{id,control,_keys:keys})
+        Ok(Self{id,control,keys})
     }
+    pub fn key(&self,id:usize)->String{self.keys.label(id)}
     pub fn stop(&self){let _=self.control.compare_exchange(RUNNING,SAVE,Ordering::AcqRel,Ordering::Acquire);}
     pub fn cancelled(&self)->bool{self.control.load(Ordering::Acquire)==DISCARD}
 }

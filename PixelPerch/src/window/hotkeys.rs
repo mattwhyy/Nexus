@@ -128,6 +128,46 @@ impl Hotkeys {
     }
 }
 
+/// Temporary capture shortcuts are never held while idle. Try alternate
+/// chords so common driver/IDE registrations do not block the feature.
+pub struct CaptureKeys{hwnd:HWND,keys:Vec<(usize,Hotkey)>}
+const CAPTURE_MODS:[&str;4]=["ctrl+alt","ctrl+alt+shift","ctrl+shift","alt+shift"];
+impl CaptureKeys{
+    pub fn register(hwnd:HWND,functions:&[(usize,u8)])->Result<Self,String>{
+        let mut result=Self{hwnd,keys:Vec::new()};
+        for &(id,f) in functions{
+            let mut selected=None;
+            for mods in CAPTURE_MODS{
+                let key=Hotkey::parse(&format!("{mods}+f{f}")).unwrap();
+                let Some((mods,vk))=key.0 else{continue};
+                if unsafe{RegisterHotKey(Some(hwnd),id as i32,HOT_KEY_MODIFIERS(mods)|MOD_NOREPEAT,u32::from(vk))}.is_ok(){
+                    selected=Some(key);break;
+                }
+            }
+            let key=selected.ok_or_else(||format!("All four capture combinations for F{f} are in use. Close the conflicting shortcut app and retry."))?;
+            result.keys.push((id,key));
+        }
+        Ok(result)
+    }
+    pub fn label(&self,id:usize)->String{
+        self.keys.iter().find(|(i,_)|*i==id).map(|(_,key)|key.to_string()).unwrap_or_default()
+    }
+}
+impl Drop for CaptureKeys{
+    fn drop(&mut self){
+        for (id,_) in self.keys.drain(..){unsafe{let _=UnregisterHotKey(Some(self.hwnd),id as i32);}}
+    }
+}
+
+/// A manually configured global chord must not steal a reserved shell,
+/// Explorer or active-capture command. Ordinary Windows chords pass through.
+pub fn reserved_for_nexus(key:Hotkey)->bool{
+    let Some((mods,vk))=key.0 else{return false};
+    if mods&MOD_WIN.0!=0{return true}
+    if key.is("ctrl+alt+space")||key.is("ctrl+space")||key.is("ctrl+shift+s"){return true}
+    (VK_F1.0+6..=VK_F1.0+10).contains(&vk)&&CAPTURE_MODS.iter().any(|m|Hotkey::parse(&format!("{m}+f{}",vk-VK_F1.0+1))==Some(key))
+}
+
 /// Keys another program had, and how often they were asked for.
 #[derive(Default)]
 pub struct Refused(Vec<(Hotkey, u32)>);
@@ -184,5 +224,15 @@ mod tests {
             assert_eq!(Job::from_id(j as usize), Some(j));
         }
         assert_eq!(Job::from_id(0), None);
+    }
+}
+
+#[test]
+fn nexus_global_shortcuts_keep_reserved_keys_free(){
+    for key in ["win+e","win+d","win+s","win+shift+s","ctrl+space","ctrl+shift+s","ctrl+alt+space","ctrl+alt+f7","ctrl+alt+shift+f11"]{
+        assert!(reserved_for_nexus(Hotkey::parse(key).unwrap()),"{key}");
+    }
+    for key in ["off","alt+space","ctrl+printscreen","ctrl+alt+f6","ctrl+alt+f12"]{
+        assert!(!reserved_for_nexus(Hotkey::parse(key).unwrap()),"{key}");
     }
 }

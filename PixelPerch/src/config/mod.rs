@@ -1288,6 +1288,9 @@ pub fn parse_live(text: &str) -> Result<Config, ConfigError> {
     #[cfg(feature = "nexus")]
     {
         cfg.general.updates = false;
+        // Migrate old global choices in memory: they shadow Explorer commands.
+        if cfg.search.key.is("ctrl+space"){cfg.search.key=Hotkey::parse("ctrl+alt+f6").unwrap_or_default();}
+        if cfg.screenshots.key.is("ctrl+shift+s"){cfg.screenshots.key=Hotkey::parse("ctrl+alt+f12").unwrap_or_default();}
         // One theme is authoritative for every Nexus role. Old local theme
         // choices stay in the file for compatibility, but are not rendered.
         cfg.general.shared_appearance = true;
