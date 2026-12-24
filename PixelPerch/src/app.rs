@@ -895,6 +895,7 @@ impl App {
                 log::debug(&format!("screenshot not kept: {e}"));
                 self.note(tools::panel::GLYPH_TROUBLE, tr("No screenshot"), tr("It couldn't be saved"));
             }
+            News::ChooseError(message)=>self.note(tools::panel::GLYPH_TROUBLE,"File selection unavailable",message),
             News::Shots(_) | News::Progress { .. } | News::Converted { .. } => {}
         }
     }

@@ -27,6 +27,7 @@ pub enum News {
     DragIn,
     /// Files to convert.
     Files(Vec<String>),
+    ChooseError(String),
     /// The last screenshots, the newest first.
     Shots(Vec<Thumb>),
     /// A screenshot was taken (or why it couldn't be).

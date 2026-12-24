@@ -1,4 +1,4 @@
-//! Files to convert, picked in Windows' own dialog.
+//! Files to convert: Nexus Explorer's own picker, with an explicit Windows option.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -37,7 +37,23 @@ fn pick() -> Result<Vec<String>> {
     }
 }
 
-/// Shows Windows' dialog (on a thread of its own: the island goes on).
+#[cfg(feature="nexus")]
+fn nexus_pick()->std::result::Result<Option<Vec<String>>,String>{
+    use rustyfiles_dialog::proto::{Filter,Mode,Request};
+    let req=Request{
+        mode:Mode::Open,multi:true,title:"Files to convert".into(),ok_label:"Choose files".into(),
+        filters:vec![Filter{name:"Files that can be converted".into(),spec:pattern()}],
+        filter_index:1,app:"Nexus.exe".into(),..Default::default()
+    };
+    let answer=rustyfiles_dialog::pick_nexus(&req).ok_or("Nexus File Explorer did not respond. Retry Choose files or drag files onto Convert files.")?;
+    if answer.windows {
+        // Only when the user explicitly chose the original Windows dialog.
+        return Ok(pick().ok());
+    }
+    Ok(answer.ok.then_some(answer.paths))
+}
+
+/// Shows the picker on a worker, without blocking the island.
 pub fn choose(tx: EventSender) {
     static UP: AtomicBool = AtomicBool::new(false);
     if UP.swap(true, Ordering::Relaxed) {
@@ -47,6 +63,13 @@ pub fn choose(tx: EventSender) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
+        #[cfg(feature="nexus")]
+        match nexus_pick(){
+            Ok(Some(files))=>tx.send(AppEvent::Tool(News::Files(files))),
+            Ok(None)=>{},
+            Err(message)=>tx.send(AppEvent::Tool(News::ChooseError(message))),
+        }
+        #[cfg(not(feature="nexus"))]
         if let Ok(files) = pick() {
             tx.send(AppEvent::Tool(News::Files(files)));
         }

@@ -216,9 +216,7 @@ mod tests {
 
 /// Asks rustyfiles. `None`: it couldn't be reached or broke off (the caller shows Windows'
 /// own dialog instead).
-pub fn pick(req: &Request, owner: HWND) -> Option<Response> {
-    static N: AtomicU32 = AtomicU32::new(0);
-    let name = format!(r"\\.\pipe\rustyfiles-pick-{}-{}-{}", unsafe { GetCurrentProcessId() }, N.fetch_add(1, Ordering::Relaxed), unguessable());
+pub fn pick(req: &Request, _owner: HWND) -> Option<Response> {
     // next to the DLL (a dev build), or where the sidecar file says (the registered copy)
     let dir = own_dir()?;
     let exe = Some(dir.join("rustyfiles.exe"))
@@ -228,6 +226,14 @@ pub fn pick(req: &Request, owner: HWND) -> Option<Response> {
         crate::log(&format!("pick: no rustyfiles.exe found from {}", dir.display()));
         return None;
     };
+    pick_executable(req, &exe, true)
+}
+
+/// The unified Nexus shell calls the existing authenticated picker protocol
+/// directly. No COM registration or other application is needed.
+pub(crate) fn pick_executable(req:&Request,exe:&std::path::Path,allow_store:bool)->Option<Response>{
+    static N: AtomicU32 = AtomicU32::new(0);
+    let name = format!(r"\\.\pipe\rustyfiles-pick-{}-{}-{}", unsafe { GetCurrentProcessId() }, N.fetch_add(1, Ordering::Relaxed), unguessable());
     unsafe {
         let pipe = Handle(
             // (the first and only instance of the name, and not from another PC)
@@ -267,11 +273,10 @@ pub fn pick(req: &Request, owner: HWND) -> Option<Response> {
             }
             Err(_) => return None,
         }
-        let _ = owner;
         // only rustyfiles itself may answer (a private security report: another program that connected first could hand the app a
         // forged answer)
         match client_image(pipe.0) {
-            Some(img) if same_file(&img, &exe) || store_package_exe(&img) => {}
+            Some(img) if same_file(&img, exe) || (allow_store && store_package_exe(&img)) => {}
             other => {
                 crate::log(&format!("pick: the pipe's other end is not rustyfiles ({:?}); Windows' dialog instead", other));
                 return None;

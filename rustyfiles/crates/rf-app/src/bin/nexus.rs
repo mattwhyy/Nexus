@@ -55,7 +55,7 @@ mod tests {
     fn all_explorer_and_helper_requests_use_the_same_executable() {
         for arg in ["--nexus-explorer", "--quick-search", "--nexus-menu=task-manager",
                     "--nexus-menu=start bottom 10 100 50 140 0 0 1920 1080 1",
-                    "--settings=general", "--directlook", "--select", "/select,C:\\file.txt",
+                    "--settings=general", "--directlook", "--pick", "--select", "/select,C:\\file.txt",
                     "C:\\Users", "shell:RecycleBinFolder", "--background", "--no-window"] {
             assert_eq!(mode(Some(arg)), Mode::Explorer, "{arg}");
         }

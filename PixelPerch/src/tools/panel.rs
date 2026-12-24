@@ -503,6 +503,7 @@ impl Panel for ToolsPanel {
         let AppEvent::Tool(news) = e else { return false };
         match news {
             News::DragIn => false,
+            News::ChooseError(message)=>{self.trouble=Some(message.clone());true}
             News::Files(files) => {
                 self.take_files(files);
                 true

@@ -15,6 +15,14 @@ pub mod proto;
 #[cfg_attr(test, allow(dead_code))]
 mod ipc;
 
+/// Open the bundled Explorer picker in the current unified executable, using
+/// the same authenticated local IPC as common file dialogs. Explicit opt-in.
+#[cfg(windows)]
+pub fn pick_nexus(req:&proto::Request)->Option<proto::Response>{
+    let exe=std::env::current_exe().ok()?;
+    ipc::pick_executable(req,&exe,false)
+}
+
 /// One line to `%LOCALAPPDATA%/rustyfiles/dialog.log` (kept under 256 KB): which app asked,
 /// whether rustyfiles answered, and how the app read the result. For diagnosing apps.
 pub(crate) fn log(line: &str) {
