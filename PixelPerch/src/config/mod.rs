@@ -376,6 +376,28 @@ pub struct MusicCfg {
 
 /// The AI tab (#27): which of the well-known assistants it shows, and the
 /// user's own, apps on this PC or websites.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Deserialize)]
+#[serde(rename_all="lowercase")]
+pub enum SpeechBackend{#[default] Auto,Windows,Local}
+impl SpeechBackend{
+    pub fn key(self)->&'static str{match self{Self::Auto=>"auto",Self::Windows=>"windows",Self::Local=>"local"}}
+    pub fn enabled(self,has_paths:bool)->bool{match self{Self::Auto=>has_paths,Self::Windows=>false,Self::Local=>true}}
+}
+#[derive(Clone,Debug,PartialEq,Deserialize)]
+#[serde(default,deny_unknown_fields)]
+pub struct SpeechCfg{
+    pub recognition:SpeechBackend,
+    pub replies:SpeechBackend,
+    pub glimpse_exe:String,
+    pub glimpse_model:String,
+    pub glimpse_language:String,
+    pub piper_exe:String,
+    pub piper_model:String,
+}
+impl Default for SpeechCfg{
+    fn default()->Self{Self{recognition:SpeechBackend::Auto,replies:SpeechBackend::Auto,glimpse_exe:String::new(),glimpse_model:String::new(),glimpse_language:"auto".into(),piper_exe:String::new(),piper_model:String::new()}}
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct AiCfg {
@@ -862,6 +884,7 @@ pub struct Config {
     pub preview: PreviewCfg,
     pub screenshots: ScreenshotsCfg,
     pub ai: AiCfg,
+    pub speech: SpeechCfg,
 }
 
 impl Default for Config {
@@ -886,6 +909,7 @@ impl Default for Config {
             preview: PreviewCfg::default(),
             screenshots: ScreenshotsCfg::default(),
             ai: AiCfg::default(),
+            speech: SpeechCfg::default(),
         };
         c.add_builtin_themes();
         c

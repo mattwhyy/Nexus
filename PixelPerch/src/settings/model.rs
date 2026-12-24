@@ -49,6 +49,7 @@ pub enum Control {
     AiAssistants,
     /// Assistants found on this PC, and Paste link.
     AiAdd,
+    SpeechPath(&'static str),
     /// The music player the island follows.
     Player,
     /// The languages as chips (`general.language`).
@@ -90,6 +91,7 @@ impl Control {
                 | Control::Language
                 | Control::AiAssistants
                 | Control::AiAdd
+                | Control::SpeechPath(_)
                 | Control::Player
         )
     }
@@ -513,7 +515,15 @@ pub fn pages() -> Vec<Page> {
             glyph: '\u{E99A}',
             subtitle: if cfg!(feature = "nexus") { "Connect Groq and manage the local assistant" } else { k!("Which assistants the AI tab shows") },
             colour: Rgba(0x6E, 0x5B, 0xF0, 0xFF),
-            rows: if cfg!(feature = "nexus") { Vec::new() } else { vec![
+            rows: if cfg!(feature = "nexus") { vec![
+                row("Dictation engine","Glimpse transcribes drafts locally; wake commands still use Windows.",Control::Choice{table:"speech",key:"recognition",options:&[("auto","Auto"),("windows","Windows"),("local","Glimpse")],get:|c|c.speech.recognition.key()}),
+                row("Glimpse executable","Copy the installed executable path in Explorer, then paste.",Control::SpeechPath("glimpse_exe")),
+                row("Glimpse model","Select a local .bin or .gguf model.",Control::SpeechPath("glimpse_model")),
+                row("Dictation language","Auto detects the language; English and Slovak can be selected.",Control::Choice{table:"speech",key:"glimpse_language",options:&[("auto","Auto"),("en","English"),("sk","Slovak")],get:|c|match c.speech.glimpse_language.as_str(){"en"=>"en","sk"=>"sk",_=>"auto"}}),
+                row("Spoken replies","Piper is an optional local neural voice; Windows remains the fallback.",Control::Choice{table:"speech",key:"replies",options:&[("auto","Auto"),("windows","Windows"),("local","Piper")],get:|c|c.speech.replies.key()}).apart(),
+                row("Piper executable","Copy the installed piper.exe path in Explorer, then paste.",Control::SpeechPath("piper_exe")),
+                row("Piper voice model","Choose a local .onnx voice with its adjacent .onnx.json file.",Control::SpeechPath("piper_model")),
+            ] } else { vec![
                 row(k!("Assistants"), k!("Click one to show or hide it in the AI tab"), Control::AiAssistants),
                 row(k!("Add your own"), k!("AI apps on this PC, a website, or any program"), Control::AiAdd),
             ] },

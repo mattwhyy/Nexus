@@ -106,6 +106,8 @@ enum Hit {
     Unskip(String),
     OpenData,
     OpenConfig,
+    SpeechPaste(&'static str),
+    SpeechClear(&'static str),
     ExplorerSettings,
     SharedAppearance,
     TaskManager,
@@ -154,6 +156,7 @@ struct View {
     provider: usize,
     /// What the last Paste link found wrong.
     apps_said: Option<&'static str>,
+    speech_said: Option<&'static str>,
     /// The mouse, for what lights up under it.
     ptr: Pointer,
     /// The client area in DIPs.
@@ -324,7 +327,7 @@ impl Win {
             content,
             surface,
             text: TextCache::default(),
-            view: View { pages: pages(), page: 0, cfg: read_config(), scroll: 0.0, drag: None, provider: 0, apps_said: None, ptr: Pointer::default(), size: (0.0, 0.0), flip: None },
+            view: View { pages: pages(), page: 0, cfg: read_config(), scroll: 0.0, drag: None, provider: 0, apps_said: None, speech_said: None, ptr: Pointer::default(), size: (0.0, 0.0), flip: None },
             hits: Vec::new(),
             finger: None,
             tracking: false,
@@ -549,6 +552,7 @@ impl Win {
                 self.view.page = i;
                 self.view.scroll = 0.0;
                 self.view.apps_said = None;
+                self.view.speech_said=None;
                 if self.view.pages[i].rows.iter().any(|r| matches!(r.control, Control::AiAdd)) {
                     // What was installed since is found too.
                     apps::look_again();
@@ -592,6 +596,17 @@ impl Win {
             }
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
+            Hit::SpeechPaste(key)=>{
+                let text=crate::clipboard::watch::read_text(self.hwnd).unwrap_or_default();
+                if let Some(path)=speech_path(key,&text){
+                    self.write("speech",key,&toml_string(&path));
+                    self.view.speech_said=Some(if speech_value(&self.view.cfg,key)==path{"Path saved. Restart the active voice session."}else{"Could not save the path."});
+                }else{self.view.speech_said=Some("Copy a matching, existing local file path first.");}
+            }
+            Hit::SpeechClear(key)=>{
+                self.write("speech",key,&toml_string(""));
+                self.view.speech_said=Some("Path cleared. Choose Windows to disable legacy environment settings.");
+            }
             Hit::ExplorerSettings => { crate::controls::rustyfiles::open(&["--settings=general"]); }
             Hit::SharedAppearance => { crate::controls::rustyfiles::open(&["--settings=appearance"]); }
             Hit::TaskManager => { crate::controls::rustyfiles::task_manager(); }
@@ -896,6 +911,15 @@ impl View {
                 self.draw_chips(p, r, &self.cfg.clipboard.skip_apps, hint, Hit::Unskip, hits);
             }
             Control::DataFolder => draw_data(p, &self.ptr, r, hits),
+            Control::SpeechPath(key)=>{
+                let value=speech_value(&self.cfg,key);
+                let st=TextStyle{size:12.0,color:faint(0xD8),..Default::default()};
+                p.text(if value.is_empty(){"Not configured"}else{value},RectF{x:r.x+INSET,y:r.y+58.0,w:r.w-2.0*INSET,h:20.0},&st);
+                draw_buttons(p,&self.ptr,r.x+INSET,r.y+82.0,[("Paste path",Hit::SpeechPaste(key)),("Clear",Hit::SpeechClear(key))],hits);
+                if let Some(status)=self.speech_said{
+                    p.text(status,RectF{x:r.x+INSET,y:r.y+118.0,w:r.w-2.0*INSET,h:20.0},&TextStyle{size:11.0,color:faint(0xA8),..Default::default()});
+                }
+            }
             Control::NexusModules => draw_buttons(p, &self.ptr, r.x + INSET, r.y + 68.0,
                 [("Explorer settings", Hit::ExplorerSettings), ("Appearance", Hit::SharedAppearance), ("Task Manager", Hit::TaskManager)], hits),
             Control::Updates => draw_updates(p, &self.ptr, r, &crate::update::status(), hits),
@@ -1124,6 +1148,7 @@ fn row_height(r: &Row, w: f32, cfg: &Config) -> f32 {
         Control::Player => apps::player_height(cfg, w),
         Control::Muted | Control::Skipped => 100.0,
         Control::DataFolder => 150.0,
+        Control::SpeechPath(_) => 146.0,
         Control::NexusModules => 112.0,
         Control::Updates => 112.0,
         Control::Calendars => calendars::height(feeds::feeds().len()),
@@ -1150,6 +1175,24 @@ pub fn aurora(p: &mut Painter, w: f32, h: f32) {
     ] {
         p.glow(cx, cy, r, c);
     }
+}
+
+fn speech_value<'a>(cfg:&'a Config,key:&str)->&'a str{
+    match key{"glimpse_exe"=>&cfg.speech.glimpse_exe,"glimpse_model"=>&cfg.speech.glimpse_model,"piper_exe"=>&cfg.speech.piper_exe,"piper_model"=>&cfg.speech.piper_model,_=>""}
+}
+fn speech_path(key:&str,text:&str)->Option<String>{
+    use std::path::{Path,Component,Prefix};
+    let text=text.trim().trim_matches('"');
+    if text.is_empty()||text.len()>4096||text.chars().any(char::is_control){return None}
+    let local=|p:&Path|p.is_absolute()&&matches!(p.components().next(),Some(Component::Prefix(x)) if matches!(x.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_)));
+    let p=Path::new(text);
+    if !local(p){return None}
+    let p=p.canonicalize().ok()?;
+    if !local(&p)||!p.is_file(){return None}
+    let file=p.file_name()?.to_str()?.to_ascii_lowercase();
+    let ext=p.extension()?.to_str()?.to_ascii_lowercase();
+    let ok=match key{"glimpse_exe"=>file=="glimpse-speech.exe","piper_exe"=>file=="piper.exe","glimpse_model"=>matches!(ext.as_str(),"bin"|"gguf"),"piper_model"=>ext=="onnx",_=>false};
+    ok.then(||p.to_string_lossy().into_owned())
 }
 
 fn draw_data(p: &mut Painter, ptr: &Pointer, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
@@ -1265,7 +1308,7 @@ mod tests {
     fn view(title: &str, ptr: Pointer) -> View {
         let pages = pages();
         let page = pages.iter().position(|p| p.title == title).expect("page");
-        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, drag: None, provider: 0, apps_said: None, ptr, size: (W, H), flip: None };
+        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, drag: None, provider: 0, apps_said: None, speech_said: None, ptr, size: (W, H), flip: None };
         v.clamp_scroll();
         v
     }

@@ -9,6 +9,8 @@ on:
       - 'rustyfiles/crates/nexus-calc/**'
       - 'PixelPerch/src/clipboard/**'
       - 'PixelPerch/src/ai/**'
+      - 'PixelPerch/src/settings/**'
+      - 'PixelPerch/src/config/**'
       - 'PixelPerch/Cargo.toml'
       - 'assistant/runtime/**'
       - 'PixelPerch/src/tools/**'
@@ -103,6 +105,11 @@ jobs:
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib music::cloudtap::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib music::screen_lyrics::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test speech settings configuration
+        shell: pwsh
+        run: |
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib settings::model::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test local voice backend and command grammar
         shell: pwsh

@@ -22,16 +22,16 @@ const HEADER_SIZE:u32=std::mem::size_of::<WAVEHDR>() as u32;
 const MAX_REPLY:u64=64*1024;
 const INFERENCE_LIMIT:Duration=Duration::from_secs(60);
 
-pub(super) fn requested()->bool{
-    std::env::var_os("NEXUS_GLIMPSE_EXE").is_some() ||
-    std::env::var_os("NEXUS_GLIMPSE_MODEL").is_some()
+pub(super) fn requested(cfg:&crate::config::SpeechCfg)->bool{
+    cfg.recognition.enabled(!cfg.glimpse_exe.is_empty()||!cfg.glimpse_model.is_empty()||
+        std::env::var_os("NEXUS_GLIMPSE_EXE").is_some()||std::env::var_os("NEXUS_GLIMPSE_MODEL").is_some())
 }
 fn local_path(path:&Path)->bool{
     path.is_absolute() && matches!(path.components().next(),
         Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_)))
 }
-fn installed(var:&str)->Result<PathBuf,String>{
-    let path=PathBuf::from(std::env::var_os(var).ok_or("Configure both local speech paths.")?);
+fn installed(var:&str,configured:&str)->Result<PathBuf,String>{
+    let path=if configured.is_empty(){PathBuf::from(std::env::var_os(var).ok_or("Configure both local speech paths.")?)}else{PathBuf::from(configured)};
     if !local_path(&path){return Err("Speech paths must be absolute local drive paths.".into())}
     let path=path.canonicalize().map_err(|_|"Local speech file not found.")?;
     if !local_path(&path)||!path.is_file(){return Err("Local speech file not found.".into())}
@@ -39,16 +39,18 @@ fn installed(var:&str)->Result<PathBuf,String>{
 }
 pub(super) struct Engine{exe:PathBuf,model:PathBuf,language:Option<String>}
 impl Engine{
-    pub fn from_env()->Result<Self,String>{
-        let exe=installed("NEXUS_GLIMPSE_EXE")?;
-        let model=installed("NEXUS_GLIMPSE_MODEL")?;
+    pub fn from_cfg(cfg:&crate::config::SpeechCfg)->Result<Self,String>{
+        let exe=installed("NEXUS_GLIMPSE_EXE",&cfg.glimpse_exe)?;
+        let model=installed("NEXUS_GLIMPSE_MODEL",&cfg.glimpse_model)?;
         if !exe.file_name().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("glimpse-speech.exe")){
             return Err("Select the installed glimpse-speech.exe CLI.".into())
         }
         if !model.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("bin")||s.eq_ignore_ascii_case("gguf")){
             return Err("Select a local .bin or .gguf speech model.".into())
         }
-        let language=match std::env::var("NEXUS_GLIMPSE_LANGUAGE").ok().as_deref(){
+        let legacy=std::env::var("NEXUS_GLIMPSE_LANGUAGE").ok();
+        let selected=if cfg.recognition==crate::config::SpeechBackend::Auto&&cfg.glimpse_language=="auto"&&cfg.glimpse_exe.is_empty()&&cfg.glimpse_model.is_empty(){legacy.as_deref()}else{Some(cfg.glimpse_language.as_str())};
+        let language=match selected{
             None|Some("")|Some("auto")=>None,
             Some("en")=>Some("en".to_owned()),
             Some("sk")=>Some("sk".to_owned()),

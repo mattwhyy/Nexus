@@ -183,13 +183,13 @@ fn app_names()->Vec<(String,String)>{
     apps
 }
 fn emit(tx:&EventSender,id:u64,notice:Notice){tx.send(AppEvent::AssistantVoice{id,notice})}
-pub fn start(mode:Mode,tx:EventSender)->Result<Session,String>{
+pub fn start(mode:Mode,tx:EventSender,cfg:crate::config::SpeechCfg)->Result<Session,String>{
     let id=NEXT.fetch_add(1,Ordering::Relaxed);
     let stop=Arc::new(AtomicBool::new(false));let cancel=stop.clone();
     let speaking=Arc::new(AtomicBool::new(false));let feedback=speaking.clone();
     ACTIVE.store(id,Ordering::Release);
     if std::thread::Builder::new().name("nexus-voice".into()).spawn(move||{
-        let outcome=run(mode,id,&tx,&cancel,&feedback);
+        let outcome=run(mode,id,&tx,&cancel,&feedback,&cfg);
         if !cancel.load(Ordering::Acquire){
             emit(&tx,id,Notice::Ended(outcome.err().unwrap_or_else(||"Voice listening ended.".into())));
         }
@@ -203,7 +203,7 @@ struct OwnedChild(Child);
 impl Drop for OwnedChild{
     fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
 }
-fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool)->Result<(),String>{
+fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool,cfg:&crate::config::SpeechCfg)->Result<(),String>{
     // A previous wake session may still be releasing the microphone.
     // Wait only on the worker; never start two recording engines together.
     let waiting=Instant::now();
@@ -218,8 +218,8 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool)->
             }
         }
     };
-    if mode==Mode::Dictate&&super::glimpse::requested(){
-        let engine=super::glimpse::Engine::from_env()?;
+    if mode==Mode::Dictate&&super::glimpse::requested(cfg){
+        let engine=super::glimpse::Engine::from_cfg(cfg)?;
         let Some(pcm)=engine.record(stop,||emit(tx,id,Notice::LocalRecording))?else{return Ok(())};
         emit(tx,id,Notice::Transcribing);
         if let Some(text)=engine.transcribe(&pcm,id,stop)?{
@@ -293,14 +293,14 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool)->
 }
 /// Short native Windows speech replies. No external API or helper process.
 /// Ignore recognizer results while speaking and briefly after playback.
-pub fn speak(session:&Session,text:&str,tx:EventSender)->bool{
+pub fn speak(session:&Session,text:&str,tx:EventSender,cfg:crate::config::SpeechCfg)->bool{
     if session.mode!=Mode::Wake||session.speaking.swap(true,Ordering::AcqRel){return false}
     let id=session.id;let stop=session.stop.clone();let speaking=session.speaking.clone();
     let text=text.split('\n').next().unwrap_or("").chars().take(180).filter(|c|*c!='\0').collect::<String>();
     if text.trim().is_empty(){session.speaking.store(false,Ordering::Release);return false}
     let worker=std::thread::Builder::new().name("nexus-voice-reply".into()).spawn(move||{
-        let handled=if super::tts::requested(){
-            match super::tts::speak(&text,&stop){
+        let handled=if super::tts::requested(&cfg){
+            match super::tts::speak(&text,&stop,&cfg){
                 Ok(())=>true,
                 Err(message)=>{crate::log::debug(&format!("Neural speech unavailable: {message}; falling back to Windows voice"));false}
             }

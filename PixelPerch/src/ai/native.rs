@@ -185,7 +185,7 @@ impl NativeAssistant{
     fn start_voice(&mut self,mode:VoiceMode,ctx:&Ctx){
         self.voice_ready=false;
         self.voice_status="Starting Windows microphone…".into();
-        match voice::start(mode,ctx.tx.clone()){Ok(s)=>self.voice=Some(s),Err(e)=>self.voice_status=e}
+        match voice::start(mode,ctx.tx.clone(),ctx.cfg.speech.clone()){Ok(s)=>self.voice=Some(s),Err(e)=>self.voice_status=e}
     }
     fn toggle_voice(&mut self,mode:VoiceMode,ctx:&Ctx){
         if self.voice.is_some(){
@@ -390,7 +390,7 @@ impl NativeAssistant{
                                 if self.voice_turn{
                                     self.voice_turn=false;
                                     self.voice_result_until=unsafe{GetTickCount64()}+2200;
-                                    self.voice_speaking=!self.voice_replies_off&&self.voice.as_ref().is_some_and(|s|voice::speak(s,text,ctx.tx.clone()));
+                                    self.voice_speaking=!self.voice_replies_off&&self.voice.as_ref().is_some_and(|s|voice::speak(s,text,ctx.tx.clone(),ctx.cfg.speech.clone()));
                                     self.voice_status=if self.voice_speaking{"Speaking…"}else{"Response ready · say Hey Nexus"}.into();
                                 }
                                 self.scroll=0.0;
