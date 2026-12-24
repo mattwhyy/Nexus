@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Auto, [switch]$Interactive, [int]$ParentPid = 0, [switch]$BuildFromSource, [string]$InstallRoot)
+param([switch]$Auto, [switch]$Interactive, [int]$ParentPid = 0, [switch]$BuildFromSource, [string]$InstallRoot, [switch]$RefreshUpdater)
 
 $ErrorActionPreference = 'Stop'
 # Supports both repo-root and bundled copies. The clone is never replaced.
@@ -186,13 +186,17 @@ try {
                 Write-Host 'Nexus already has the newest published build. A newer source commit may still be compiling.'
                 return
             }
+            Write-Host "Installed revision: $installed"
+            Write-Host "Published candidate: $target"
             if ($installed -match '^[0-9a-f]{40}$') {
-                $known = [array]::IndexOf($history, $installed)
-                $next = [array]::IndexOf($history, $target)
-                if ($known -lt 0 -or $next -ge $known) {
-                    Write-Host 'No newer compatible published build is available. Keeping the installed version.'
-                    return
-                }
+                # First-parent history selects the release; Git itself checks
+                # ancestry, including merged commits and case-normalized IDs.
+                & git.exe -C $root cat-file -e "$installed^{commit}" 2>$null
+                if ($LASTEXITCODE -ne 0) { throw "Installed revision $installed is not present in the local Git history. Keeping the installed version." }
+                & git.exe -C $root merge-base --is-ancestor $installed $target
+                $ancestorExit = $LASTEXITCODE
+                if ($ancestorExit -eq 1) { throw "Published candidate $target is not a descendant of installed revision $installed. Keeping the installed version." }
+                if ($ancestorExit -ne 0) { throw "Git could not verify update ancestry (exit $ancestorExit)." }
             }
             $release = "https://github.com/mattwhyy/Nexus/releases/download/nexus-build-$target"
             $sum = Join-Path $download 'Nexus-windows-x64.sha256'
@@ -230,6 +234,14 @@ try {
         }
     }
     if ((Get-Content -LiteralPath (Join-Path $stage 'build-revision.txt') -Raw).Trim() -ne $target) { throw 'Built revision does not match the selected release.' }
+
+    # Explicit recovery invocation can retain this trusted, fetched updater
+    # when installing a release whose bundled script predates the fix.
+    # Include the refreshed scripts in the same backup/rollback transaction.
+    if ($RefreshUpdater -and $prebuilt) {
+        Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $stage 'Update.ps1') -Force
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'desktop-update-core.ps1') -Destination (Join-Path $stage 'desktop-update-core.ps1') -Force
+    }
 
     # The Update now click authorizes a graceful restart. Only stop after
     # verification succeeds, so downloads do not interrupt the desktop.
