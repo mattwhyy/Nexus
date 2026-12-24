@@ -1,6 +1,6 @@
 //! Optional local neural speech through a user-provisioned Piper CLI.
-//! No automatic installation, persistent service, network request, or model
-//! bundle. The existing native Windows voice is the fallback.
+//! Explicit setup may install a local voice in the data directory. No persistent
+//! service, network request during synthesis, or model bundled with Nexus.
 use std::io::{Read,Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Component,Path,PathBuf,Prefix};
@@ -18,15 +18,33 @@ const MAX_SECONDS:u32=20;
 const HEADER:u32=std::mem::size_of::<WAVEHDR>()as u32;
 static NEXT:AtomicU64=AtomicU64::new(1);
 
+fn managed_root()->PathBuf{crate::config::data_dir().join("speech").join("piper")}
+fn managed_paths()->(PathBuf,PathBuf){
+    let root=managed_root();
+    (root.join("engine").join("piper.exe"),root.join("voice").join("en_US-lessac-medium.onnx"))
+}
+pub(crate) fn managed_ready()->bool{
+    let (exe,model)=managed_paths();
+    exe.is_file()&&model.is_file()&&config_file(&model).is_file()
+}
 pub(super) fn requested(cfg:&crate::config::SpeechCfg)->bool{
     cfg.replies.enabled(!cfg.piper_exe.is_empty()||!cfg.piper_model.is_empty()||
-        std::env::var_os("NEXUS_PIPER_EXE").is_some()||std::env::var_os("NEXUS_PIPER_MODEL").is_some())
+        std::env::var_os("NEXUS_PIPER_EXE").is_some()||std::env::var_os("NEXUS_PIPER_MODEL").is_some()||managed_ready())
+}
+pub(crate) fn install_voice()->Result<(),String>{
+    let exe=std::env::current_exe().map_err(|_|"Cannot locate Nexus.")?;
+    let script=exe.parent().ok_or("Cannot locate Nexus.")?.join("assistant").join("Install-NeuralVoice.ps1");
+    if !script.is_file(){return Err("Voice setup script is missing. Update Nexus first.".into())}
+    let ps=crate::controls::system::system32(r"WindowsPowerShell\v1.0\powershell.exe").ok_or("PowerShell unavailable.")?;
+    Command::new(ps).args(["-NoProfile","-ExecutionPolicy","Bypass","-File"]).arg(script)
+        .arg("-DataDir").arg(crate::config::data_dir()).spawn().map_err(|_|"Could not open voice setup.".to_string())?;
+    Ok(())
 }
 fn local(path:&Path)->bool{
     path.is_absolute()&&matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::VerbatimDisk(_)))
 }
-fn installed(var:&str,configured:&str)->Result<PathBuf,String>{
-    let p=if configured.is_empty(){PathBuf::from(std::env::var_os(var).ok_or("Configure both Piper paths.")?)}else{PathBuf::from(configured)};
+fn installed(var:&str,configured:&str,managed:PathBuf)->Result<PathBuf,String>{
+    let p=if configured.is_empty(){std::env::var_os(var).map(PathBuf::from).unwrap_or(managed)}else{PathBuf::from(configured)};
     if !local(&p){return Err("Speech paths must be local absolute paths.".into())}
     let p=p.canonicalize().map_err(|_|"Local speech file not found.")?;
     if !local(&p)||!p.is_file(){return Err("Local speech file not found.".into())}
@@ -43,8 +61,9 @@ fn config_ok(bytes:&[u8])->bool{
 struct Engine{exe:PathBuf,model:PathBuf}
 impl Engine{
     fn from_cfg(cfg:&crate::config::SpeechCfg)->Result<Self,String>{
-        let exe=installed("NEXUS_PIPER_EXE",&cfg.piper_exe)?;
-        let model=installed("NEXUS_PIPER_MODEL",&cfg.piper_model)?;
+        let (default_exe,default_model)=managed_paths();
+        let exe=installed("NEXUS_PIPER_EXE",&cfg.piper_exe,default_exe)?;
+        let model=installed("NEXUS_PIPER_MODEL",&cfg.piper_model,default_model)?;
         if !exe.file_name().and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("piper.exe")){
             return Err("Select the installed piper.exe CLI.".into())
         }
@@ -148,7 +167,8 @@ pub(super) fn speak(text:&str,stop:&AtomicBool,cfg:&crate::config::SpeechCfg)->R
     if stop.load(Ordering::Acquire){return Ok(())}
     let engine=Engine::from_cfg(cfg)?;
     let scratch=Scratch::new()?;
-    let mut child=Owned(Command::new(engine.exe).arg("-m").arg(engine.model).arg("-f").arg(&scratch.path)
+    let work=engine.exe.parent().ok_or("Invalid Piper directory.")?.to_owned();
+    let mut child=Owned(Command::new(engine.exe).current_dir(work).arg("-m").arg(engine.model).arg("-f").arg(&scratch.path)
         .creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().map_err(|_|"Cannot start local Piper.")?);
     let mut input=child.0.stdin.take().ok_or("Piper input is unavailable.")?;

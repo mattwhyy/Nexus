@@ -521,7 +521,7 @@ pub fn pages() -> Vec<Page> {
                 row("Glimpse model","Select a local .bin or .gguf model.",Control::SpeechPath("glimpse_model")),
                 row("Dictation language","Auto detects the language; English and Slovak can be selected.",Control::Choice{table:"speech",key:"glimpse_language",options:&[("auto","Auto"),("en","English"),("sk","Slovak")],get:|c|match c.speech.glimpse_language.as_str(){"en"=>"en","sk"=>"sk",_=>"auto"}}),
                 row("Spoken replies","Piper is an optional local neural voice; Windows remains the fallback.",Control::Choice{table:"speech",key:"replies",options:&[("auto","Auto"),("windows","Windows"),("local","Piper")],get:|c|c.speech.replies.key()}).apart(),
-                row("Piper executable","Copy the installed piper.exe path in Explorer, then paste.",Control::SpeechPath("piper_exe")),
+                row("Piper executable","Install the default local voice, or paste your own piper.exe path.",Control::SpeechPath("piper_exe")),
                 row("Piper voice model","Choose a local .onnx voice with its adjacent .onnx.json file.",Control::SpeechPath("piper_model")),
             ] } else { vec![
                 row(k!("Assistants"), k!("Click one to show or hide it in the AI tab"), Control::AiAssistants),

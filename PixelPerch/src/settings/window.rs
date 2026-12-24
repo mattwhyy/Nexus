@@ -108,6 +108,7 @@ enum Hit {
     OpenConfig,
     SpeechPaste(&'static str),
     SpeechClear(&'static str),
+    InstallNeuralVoice,
     ExplorerSettings,
     SharedAppearance,
     TaskManager,
@@ -603,6 +604,12 @@ impl Win {
                     self.view.speech_said=Some(if speech_value(&self.view.cfg,key)==path{"Path saved. Restart the active voice session."}else{"Could not save the path."});
                 }else{self.view.speech_said=Some("Copy a matching, existing local file path first.");}
             }
+            Hit::InstallNeuralVoice=>{
+                self.view.speech_said=Some(match crate::ai::tts::install_voice(){
+                    Ok(())=>"Voice setup opened. Select Auto or Piper after it finishes.",
+                    Err(_)=>"Voice setup could not start. Check the installed package.",
+                });
+            }
             Hit::SpeechClear(key)=>{
                 self.write("speech",key,&toml_string(""));
                 self.view.speech_said=Some("Path cleared. Choose Windows to disable legacy environment settings.");
@@ -914,8 +921,11 @@ impl View {
             Control::SpeechPath(key)=>{
                 let value=speech_value(&self.cfg,key);
                 let st=TextStyle{size:12.0,color:faint(0xD8),..Default::default()};
-                p.text(if value.is_empty(){"Not configured"}else{value},RectF{x:r.x+INSET,y:r.y+58.0,w:r.w-2.0*INSET,h:20.0},&st);
-                draw_buttons(p,&self.ptr,r.x+INSET,r.y+82.0,[("Paste path",Hit::SpeechPaste(key)),("Clear",Hit::SpeechClear(key))],hits);
+                let managed=key.starts_with("piper_")&&crate::ai::tts::managed_ready();
+                p.text(if value.is_empty(){if managed{"Default local voice installed"}else{"Not configured"}}else{value},RectF{x:r.x+INSET,y:r.y+58.0,w:r.w-2.0*INSET,h:20.0},&st);
+                if key=="piper_exe"{
+                    draw_buttons(p,&self.ptr,r.x+INSET,r.y+82.0,[("Install voice",Hit::InstallNeuralVoice),("Paste path",Hit::SpeechPaste(key)),("Clear",Hit::SpeechClear(key))],hits);
+                }else{draw_buttons(p,&self.ptr,r.x+INSET,r.y+82.0,[("Paste path",Hit::SpeechPaste(key)),("Clear",Hit::SpeechClear(key))],hits);}
                 if let Some(status)=self.speech_said{
                     p.text(status,RectF{x:r.x+INSET,y:r.y+118.0,w:r.w-2.0*INSET,h:20.0},&TextStyle{size:11.0,color:faint(0xA8),..Default::default()});
                 }
