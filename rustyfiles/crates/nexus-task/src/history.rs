@@ -86,52 +86,93 @@ pub struct Reading {
 
 static EMPTY: History = History { points: VecDeque::new() };
 
-/// Process attribution from existing samples only, with a real elapsed-time
-/// window (collector sampling may slow down or pause). No extra system calls.
+/// Process attribution from existing samples only, with elapsed-time
+/// expiry and a bounded monotonic queue per metric. No extra system calls.
 const PEAK_WINDOW:Duration=Duration::from_secs(600);
 const PEAK_MAX:usize=600;
-#[derive(Clone,Debug)]
-struct ProcessPeak {
-    name:String,
-    pid:u32,
-    start_time:u64,
-    cpu:f32,
-    memory:u64,
-}
-impl ProcessPeak {
-    fn from_proc(p:&crate::snapshot::ProcInfo)->Self{
-        Self{name:p.name.chars().take(80).collect(),pid:p.pid,start_time:p.start_time,cpu:p.cpu,memory:p.memory}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum Metric{Cpu,Memory,Gpu,Io,Network}
+impl Metric{
+    const ALL:[Self;5]=[Self::Cpu,Self::Memory,Self::Gpu,Self::Io,Self::Network];
+    fn label(self)->&'static str{match self{Self::Cpu=>"CPU",Self::Memory=>"Memory",Self::Gpu=>"GPU engine",Self::Io=>"Process I/O",Self::Network=>"Network"}}
+    fn value(self,p:&crate::snapshot::ProcInfo)->Option<u64>{
+        let percent=|v:f32| (v.is_finite()&&v>0.0&&v<=100.0).then(||(v*1000.0).round()as u64);
+        match self{
+            Self::Cpu=>percent(p.cpu),Self::Gpu=>percent(p.gpu),
+            Self::Memory=>Some(p.memory),Self::Io=>Some(p.io_bps),Self::Network=>p.net_bps,
+        }.filter(|v|*v>0)
     }
+    fn format(self,v:u64)->String{match self{
+        Self::Cpu|Self::Gpu=>format::percent(v as f32/1000.0),
+        Self::Memory=>format::bytes(v),Self::Io=>format::rate(v),Self::Network=>format::bits(v),
+    }}
 }
 #[derive(Clone,Debug)]
-struct PeakSample {
+struct ProcessPeak{
+    name:String,
+    key:crate::snapshot::ProcKey,
+    value:u64,
+    seq:u64,
     at:Instant,
-    cpu:Option<ProcessPeak>,
-    memory:Option<ProcessPeak>,
+}
+#[derive(Clone,Debug,Default)]
+struct MetricHistory{
+    recent:VecDeque<ProcessPeak>,
+    current:Option<ProcessPeak>,
+}
+impl MetricHistory{
+    fn push(&mut self,peak:Option<ProcessPeak>,seq:u64,now:Instant){
+        self.current=peak.clone();
+        while self.recent.front().is_some_and(|p|seq.saturating_sub(p.seq)>=PEAK_MAX as u64||now.saturating_duration_since(p.at)>PEAK_WINDOW){self.recent.pop_front();}
+        if let Some(peak)=peak{
+            // A newer peak of equal or greater magnitude dominates an older
+            // one until the older one's entire retention period has expired.
+            while self.recent.back().is_some_and(|p|p.value<=peak.value){self.recent.pop_back();}
+            self.recent.push_back(peak);
+        }
+    }
 }
 #[derive(Clone,Debug,Default)]
 pub struct ProcessPeaks {
-    samples:VecDeque<PeakSample>,
-    cpu:Option<ProcessPeak>,
-    memory:Option<ProcessPeak>,
+    seq:u64,
+    metrics:[MetricHistory;5],
+}
+#[derive(Clone,Debug,Default)]
+pub struct ProcessDetails {
+    rows:[Vec<String>;5],
+}
+impl ProcessDetails{
+    pub fn detail(&self,device:Device)->impl Iterator<Item=String>+'_{
+        let i=match device{Device::Cpu=>0,Device::Memory=>1,Device::Gpu=>2,Device::Disk(_)=>3,Device::Network=>4};
+        self.rows[i].iter().cloned()
+    }
 }
 impl ProcessPeaks {
     fn push(&mut self,s:&Snapshot){
-        let candidates=s.procs.iter().filter(|p|p.pid!=0);
-        let cpu=candidates.clone().filter(|p|p.cpu.is_finite()&&p.cpu>0.0&&p.cpu<=100.0)
-            .max_by(|a,b|a.cpu.total_cmp(&b.cpu)).map(ProcessPeak::from_proc);
-        let memory=candidates.filter(|p|p.memory>0).max_by_key(|p|p.memory).map(ProcessPeak::from_proc);
-        self.samples.push_back(PeakSample{at:s.taken,cpu,memory});
-        while self.samples.len()>PEAK_MAX||self.samples.front().is_some_and(|p|s.taken.saturating_duration_since(p.at)>PEAK_WINDOW){self.samples.pop_front();}
-        self.cpu=self.samples.iter().filter_map(|s|s.cpu.as_ref()).max_by(|a,b|a.cpu.total_cmp(&b.cpu)).cloned();
-        self.memory=self.samples.iter().filter_map(|s|s.memory.as_ref()).max_by_key(|p|p.memory).cloned();
-    }
-    pub fn detail(&self,device:Device)->Option<String>{
-        match device{
-            Device::Cpu=>self.cpu.as_ref().map(|p|format!("Recent CPU peak (up to 10 min): {} (PID {}) · {}",p.name,p.pid,format::percent(p.cpu))),
-            Device::Memory=>self.memory.as_ref().map(|p|format!("Recent memory peak (up to 10 min): {} (PID {}) · {}",p.name,p.pid,format::bytes(p.memory))),
-            _=>None,
+        self.seq=self.seq.saturating_add(1);
+        // Select each winner using the existing immutable sample.
+        // Clone process names only for the five winners, not all processes.
+        for (i,metric) in Metric::ALL.into_iter().enumerate(){
+            let peak=s.procs.iter().filter(|p|p.pid!=0)
+                .filter_map(|p|metric.value(p).map(|v|(p,v)))
+                .max_by_key(|(_,v)|*v)
+                .map(|(p,value)|ProcessPeak{name:p.name.chars().take(80).collect(),key:p.key(),value,seq:self.seq,at:s.taken});
+            self.metrics[i].push(peak,self.seq,s.taken);
         }
+    }
+    pub fn details(&self)->ProcessDetails{
+        let mut out=ProcessDetails::default();
+        for (i,metric) in Metric::ALL.into_iter().enumerate(){
+            let h=&self.metrics[i];
+            let line=|label:&str,p:&ProcessPeak|format!("{label} {}: {} (PID {}) · {}",metric.label(),p.name,p.key.pid,metric.format(p.value));
+            if let Some(p)=&h.current{out.rows[i].push(line("Top",p));}
+            if let Some(p)=h.recent.front(){
+                out.rows[i].push(line("Recent peak (up to 10 min)",p));
+            }
+            if metric==Metric::Io&&!out.rows[i].is_empty(){out.rows[i].push("Process I/O includes files, devices and pipes; not specific to this disk.".into());}
+            if metric==Metric::Gpu&&!out.rows[i].is_empty(){out.rows[i].push("GPU values refer to each process's busiest engine.".into());}
+        }
+        out
     }
 }
 
@@ -262,10 +303,53 @@ mod tests {
         let mut snap=snapshot_with(Default::default());
         let start=snap.taken;
         for i in 0..(PEAK_MAX+10){snap.taken=start+Duration::from_millis(i as u64);peaks.push(&snap);}
-        assert_eq!(peaks.samples.len(),PEAK_MAX);
-        assert!(peaks.detail(Device::Cpu).is_none());
+        assert!(peaks.metrics.iter().all(|m|m.recent.is_empty()));
+        assert!(peaks.details().detail(Device::Cpu).next().is_none());
         snap.taken=start+PEAK_WINDOW+Duration::from_secs(1);peaks.push(&snap);
-        assert_eq!(peaks.samples.len(),1);
+        assert!(peaks.metrics.iter().all(|m|m.recent.is_empty()));
+    }
+
+    #[test]
+    fn monotonic_peaks_expire_by_time_and_sample_count_and_keep_process_identity(){
+        let start=Instant::now();
+        let sample=|seq:u64,value:u64,creation:u64,at:Instant|ProcessPeak{
+            name:"javaw.exe".into(),key:crate::snapshot::ProcKey{pid:42,start_time:creation},value,seq,at,
+        };
+        let mut h=MetricHistory::default();
+        h.push(Some(sample(1,90,10,start)),1,start);
+        h.push(Some(sample(2,30,11,start+Duration::from_secs(1))),2,start+Duration::from_secs(1));
+        assert_eq!(h.recent.front().unwrap().key.start_time,10);
+        assert_eq!(h.current.as_ref().unwrap().key.start_time,11);
+        let now=start+PEAK_WINDOW+Duration::from_millis(1);
+        h.push(None,3,now);
+        assert_eq!(h.recent.front().unwrap().value,30);
+        assert!(h.current.is_none());
+        h.push(None,602,now);
+        assert!(h.recent.is_empty());
+        for i in 1..=700{
+            h.push(Some(sample(i,1000-i,10,start)),i,start);
+        }
+        assert_eq!(h.recent.len(),PEAK_MAX);
+        assert_eq!(h.recent.front().unwrap().seq,101);
+        h.push(Some(sample(701,1000,11,start)),701,start);
+        assert_eq!(h.recent.len(),1);
+    }
+
+    #[test]
+    fn process_detail_distinguishes_io_and_network_units(){
+        let mut peaks=ProcessPeaks::default();
+        let at=Instant::now();
+        for i in [3usize,4]{
+            peaks.metrics[i].push(Some(ProcessPeak{name:"Cloudtap".into(),key:crate::snapshot::ProcKey{pid:8,start_time:1},value:1024,seq:1,at}),1,at);
+        }
+        let details=peaks.details();
+        let disk:Vec<_>=details.detail(Device::Disk(0)).collect();
+        assert_eq!(disk.len(),3);
+        assert!(disk[0].contains("Process I/O"));
+        assert!(disk[2].contains("not specific to this disk"));
+        let net:Vec<_>=details.detail(Device::Network).collect();
+        assert_eq!(net.len(),2);
+        assert!(net[0].contains("Network"));
     }
 
     #[test]

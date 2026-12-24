@@ -31,7 +31,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct PerfState<'a> {
     /// Each device's minute, built once per sample: the charts flow at up to 60 frames a second.
     pub readings: &'a HashMap<Device, Reading>,
-    pub process_peaks: &'a crate::history::ProcessPeaks,
+    pub process_peaks: &'a crate::history::ProcessDetails,
     pub drawing: Drawing,
     /// Each panel chart's built paths, kept between frames.
     pub caches: &'a HashMap<Device, PathCache>,

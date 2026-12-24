@@ -188,6 +188,7 @@ pub struct TaskManager {
     look: Look,
     sources: Sources,
     histories: Histories,
+    process_details: crate::history::ProcessDetails,
     /// What the machine is (processor, memory, graphics, network), read once in the background.
     hardware: Option<Arc<crate::win::hwinfo::Hardware>>,
     /// Each device's minute for the charts, built when a sample comes and not again until the next: the charts are
@@ -467,6 +468,7 @@ impl TaskManager {
             look,
             sources,
             histories: Histories::default(),
+            process_details: Default::default(),
             hardware: None,
             readings: HashMap::new(),
             panel_caches: HashMap::new(),
@@ -932,6 +934,7 @@ impl TaskManager {
 
     /// The charts' data from the histories as they stand now; done once per sample.
     fn rebuild_readings(&mut self) {
+        self.process_details=self.histories.process_peaks.details();
         let devices = devices(self.last.as_deref());
         self.readings = devices.iter().map(|&d| (d, self.histories.reading(d))).collect();
         self.hour = self.expanded.and_then(|d| perf::Hour::of(&self.histories, d));
@@ -1287,7 +1290,7 @@ impl Render for TaskManager {
             Page::Performance => perf::render(
                 PerfState {
                     readings: &self.readings,
-                    process_peaks: &self.histories.process_peaks,
+                    process_peaks: &self.process_details,
                     drawing,
                     caches: &self.panel_caches,
                     hardware: self.hardware.as_deref(),
