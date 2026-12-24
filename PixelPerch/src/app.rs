@@ -963,6 +963,7 @@ impl App {
         }
         self.popups.push(k, Self::now_ms(), dur);
         self.show_current_popup();
+        self.update_tick();
     }
 
     /// The island can be seen again, closed: what has waited for that.
@@ -976,6 +977,7 @@ impl App {
     /// none is left, returns to the closed island (or opens it if hovered).
     fn show_current_popup(&mut self) {
         let now = Self::now_ms();
+        let was_voice=self.popups.showing_voice();
         let current = self.popups.current(now);
         // A notification can be clicked to open its app; the rest let
         // clicks through to what is under them.
@@ -989,9 +991,10 @@ impl App {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
             }
             if self.size.is_popup() {
-                if self.cursor_inside() {
+                if self.cursor_inside()&&!was_voice {
                     self.expand();
                 } else {
+                    if was_voice{self.dwell.block_until_leave();}
                     self.close_popup();
                 }
             }
@@ -1399,7 +1402,7 @@ impl App {
         let want = if self.size == SizeClass::Expanded {
             let panel = self.panels[self.active].tick_ms();
             if self.tab_slide.running() { Some(panel.unwrap_or(16).min(16)) } else { panel }
-        } else {
+        } else if self.popups.showing_voice(){Some(33)}else{
             None
         };
         unsafe {
@@ -1907,13 +1910,8 @@ impl App {
                 let result=if cancel.load(std::sync::atomic::Ordering::Acquire){Err("Request stopped.".into())}else{self.set_screen_lyrics(on)};
                 let _=reply.send(result);
             }
-            AppEvent::AssistantVoice { id, notice: crate::ai::voice::Notice::Command(_) | crate::ai::voice::Notice::Wake } => {
-                if crate::ai::voice::current(id)&&!self.paused&&self.presence!=Presence::Hidden {
-                    self.open_assistant();
-                    self.held_until=Some(Self::now_ms()+8_500);
-                }
-                self.route_to_panels(&e);
-            }
+            // Voice wake/command feedback comes from the assistant's
+            // compact popup. Only an explicit chat request opens the tab.
             AppEvent::AssistantImage(_) | AppEvent::AssistantNotice { .. } | AppEvent::AssistantVoice { .. } | AppEvent::AssistantUsage { .. } => self.route_to_panels(&e),
             AppEvent::Media(_)
             | AppEvent::Lyrics { .. }
@@ -2199,6 +2197,10 @@ impl App {
                 self.schedule_collapse();
             }
             return;
+        }
+        if self.popups.showing_voice(){
+            self.dwell.block_until_leave();
+            return
         }
         if self.dwell.update(inside, now, delay) {
             self.pick_first_tab();
@@ -2849,6 +2851,7 @@ impl App {
             }
             WM_TIMER if wparam.0 == TIMER_POPUP => {
                 self.show_current_popup();
+                self.update_tick();
                 Some(LRESULT(0))
             }
             WM_INPUT => {
@@ -2951,7 +2954,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_TICK => {
-                if self.size == SizeClass::Expanded {
+                if self.size == SizeClass::Expanded||self.popups.showing_voice() {
                     self.redraw();
                 }
                 Some(LRESULT(0))

@@ -20,7 +20,7 @@ const MAX_APPS:usize=250;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Mode { Once, Wake, Dictate }
 #[derive(Debug)]
-pub enum Notice { Ready, LocalRecording, Transcribing, Wake, WakeExpired, Command(String), Draft(String), Spoken, Ended(String) }
+pub enum Notice { Ready, LocalRecording, Transcribing, Wake, WakeExpired, Command{heard:String,command:String}, Draft(String), Spoken, Ended(String) }
 
 pub struct Session { pub id:u64, pub mode:Mode, stop:Arc<AtomicBool>, speaking:Arc<AtomicBool> }
 impl Drop for Session { fn drop(&mut self){self.stop.store(true,Ordering::Release);let _=ACTIVE.compare_exchange(self.id,0,Ordering::AcqRel,Ordering::Acquire);} }
@@ -158,10 +158,14 @@ fn grammar(apps:&[(String,String)],mode:Mode)->BTreeMap<String,String>{
         ("open music folder","open music folder"),("open videos folder","open videos folder"),
         ("open home folder","open home folder"),
     ] {add(spoken,command)}
+    for &command in super::actions::QUICK_CANONICAL{add(command,command);}
+    for &(alias,command) in super::actions::QUICK_ALIASES{add(alias,command);}
     for (name,_) in apps.iter().take(MAX_APPS){
         let key=super::actions::app_key(name);
         if key.is_empty()||key.len()>80||!key.chars().all(|c|c.is_ascii_alphanumeric()||c==' '){continue}
         add(&format!("open {key}"),&format!("open {name}"));
+        add(&format!("launch {key}"),&format!("open {name}"));
+        add(&format!("start {key}"),&format!("open {name}"));
         // Keep launch targets in the existing installed-app resolver.
     }
     for n in 0..=100{
@@ -279,7 +283,13 @@ fn run(mode:Mode,id:u64,tx:&EventSender,stop:&AtomicBool,speaking:&AtomicBool,cf
                         armed=Some(Instant::now()+Duration::from_secs(8));emit(tx,id,Notice::Wake);
                     }else if let Some(command)=phrases.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,mode)).or_else(||spoken_control(text,mode))
                         .or_else(||armed.filter(|until|Instant::now()<*until).and_then(|_|bare.get(&super::actions::app_key(text)).cloned().or_else(||spoken_math(text,Mode::Once)).or_else(||spoken_control(text,Mode::Once)))){
-                        armed=None;last=Some(Instant::now());emit(tx,id,Notice::Command(command));
+                        // Display recognizer text, not the normalized action.
+                        // Preserve the words it actually returned, including
+                        // articles and synonyms; remove only the wake prefix.
+                        let heard=text.trim();
+                        let heard=heard.get(..9).filter(|p|p.eq_ignore_ascii_case("hey nexus"))
+                            .and_then(|_|heard.get(9..)).map(|s|s.trim_start_matches(|c:char|c.is_whitespace()||matches!(c,','|':'))).unwrap_or(heard).to_owned();
+                        armed=None;last=Some(Instant::now());emit(tx,id,Notice::Command{heard,command});
                         if mode==Mode::Once{return Ok(())}
                     }
                 }
@@ -347,6 +357,10 @@ mod tests{
         let apps=vec![("Cloudtap".into(),"cloudtap".into()),("NVIDIA App".into(),"nvidia".into())];
         let g=grammar(&apps,Mode::Wake);
         assert!(g.contains_key("hey nexus open cloudtap"));
+        for phrase in ["pause the music","stop music","stop the music","pause music"]{
+            assert_eq!(g.get(&format!("hey nexus {phrase}")).map(String::as_str),Some("pause music"));
+        }
+        assert_eq!(g.get("hey nexus turn up the volume").map(String::as_str),Some("volume up"));
         assert_eq!(g.get("hey nexus turn on lyrics").map(String::as_str),Some("turn on lyrics"));
         assert_eq!(g.get("hey nexus turn off lyrics").map(String::as_str),Some("turn off lyrics"));
         assert!(!g.contains_key("turn on lyrics"));

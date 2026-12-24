@@ -105,6 +105,8 @@ impl Panel for AiPanel {
         false
     }
 
+    fn take_popups(&mut self)->Vec<crate::popups::PopupKind>{self.native.take_popups()}
+
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         cfg!(feature = "nexus") && self.native.on_event(e, ctx)
     }

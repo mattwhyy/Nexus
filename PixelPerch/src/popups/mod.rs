@@ -34,6 +34,8 @@ pub enum PopupKind {
     Notification { app: String, title: String, aumid: String },
     /// Something the Tools tab has done (or couldn't do).
     Note { glyph: char, title: String, detail: String },
+    /// A compact, non-activating voice interaction; never a chat window.
+    Voice { title:String, detail:String, duration_ms:u64, animated:bool },
 }
 
 const ERROR_MS: u64 = 5000;
@@ -45,6 +47,7 @@ impl PopupKind {
     /// How long this kind shows; `configured` is `popups.duration_ms`.
     fn duration(&self, configured: u64) -> u64 {
         match self {
+            PopupKind::Voice{duration_ms,..}=>*duration_ms,
             PopupKind::Error(_) => ERROR_MS,
             PopupKind::Timer { .. } => TIMER_MS,
             PopupKind::Reminder { .. } => REMINDER_MS,
@@ -57,7 +60,7 @@ impl PopupKind {
     pub fn size(&self) -> SizeClass {
         match self {
             PopupKind::Volume { .. } | PopupKind::Brightness(_) | PopupKind::Mic(_) | PopupKind::Caps(_) => SizeClass::Level,
-            PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
+            PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } | PopupKind::Voice{..} => {
                 SizeClass::Popup
             },
         }
@@ -91,6 +94,15 @@ pub struct PopupQueue {
 impl PopupQueue {
     pub fn push(&mut self, k: PopupKind, now_ms: u64, duration_ms: u64) {
         let dur = k.duration(duration_ms);
+        if matches!(&k,PopupKind::Voice{..}){
+            // Wake feedback must not wait behind music or system OSDs.
+            // Retain still-pending reminders, drop transient feedback.
+            if let Some((old,deadline))=self.showing.take(){
+                if old.can_wait()&&deadline>now_ms{self.waiting.push_front((old,deadline-now_ms));}
+            }
+            self.showing=Some((k,now_ms+dur));
+            return
+        }
         if let Some((cur, deadline)) = &mut self.showing {
             if cur.same_variant(&k) {
                 *cur = k;
@@ -118,6 +130,8 @@ impl PopupQueue {
         }
         self.showing.as_ref().map(|(k, _)| k)
     }
+
+    pub fn showing_voice(&self)->bool{self.showing.as_ref().is_some_and(|(k,_)|matches!(k,PopupKind::Voice{..}))}
 
     /// When the showing popup ends (for arming a one-shot timer).
     pub fn deadline(&self) -> Option<u64> {
@@ -183,6 +197,7 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
         PopupKind::Notification { app, title, .. } => ('\u{EA8F}', app.clone(), title.clone(), None),
         PopupKind::Note { glyph, title, detail } => (*glyph, title.clone(), detail.clone(), None),
+        PopupKind::Voice{title,detail,..}=>('\u{E720}',title.clone(),detail.clone(),None),
     };
     let muted = matches!(k, PopupKind::Volume { muted: true, .. });
     PopupContent { glyph, title, detail, level, muted }
@@ -211,6 +226,17 @@ fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent) {
 /// Draws a popup filling `r` (the island at the popup's size).
 pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind) {
     let c = popup_content(k);
+    if let PopupKind::Voice{animated,..}=k{
+        let t=p.theme.clone();
+        let x=r.x+32.0;
+        let y=r.y+r.h/2.0;
+        if *animated&&crate::ui::hover::animations_on(){crate::ai::native::orb(p,x,y,16.0,t.accent,true);}
+        else{crate::ai::native::orb_static(p,x,y,16.0,t.accent);}
+        let text=RectF{x:r.x+60.0,y:r.y+8.0,w:(r.w-76.0).max(1.0),h:22.0};
+        p.text(&c.title,text,&TextStyle{size:13.0,weight:600,color:t.text,..Default::default()});
+        p.text(&c.detail,RectF{y:r.y+30.0,h:18.0,..text},&TextStyle{size:12.0,color:t.subtext,..Default::default()});
+        return
+    }
     if k.size() == SizeClass::Level {
         return draw_small(p, r, &c);
     }
@@ -279,6 +305,18 @@ mod tests {
         assert_eq!(popup_content(&PopupKind::Brightness(70)).level, Some(0.7));
     }
 
+    #[test]
+    fn voice_preempts_transient_popup_and_updates_in_place(){
+        let mut q=PopupQueue::default();
+        q.push(PopupKind::Volume{level:0.5,muted:false},0,1500);
+        let voice=|title:&str|PopupKind::Voice{title:title.into(),detail:String::new(),duration_ms:8000,animated:true};
+        q.push(voice("Listening"),1,1500);
+        assert!(q.showing_voice());
+        assert_eq!(q.current(2),Some(&voice("Listening")));
+        q.push(voice("Working"),10,1500);
+        assert_eq!(q.current(11),Some(&voice("Working")));
+        assert!(q.current(8011).is_none());
+    }
     #[test]
     fn same_kind_replaces_and_extends() {
         let mut q = PopupQueue::default();

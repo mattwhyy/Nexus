@@ -242,6 +242,12 @@ pub fn launch_installed_app(name:&str,cancel:&std::sync::atomic::AtomicBool)->Re
 #[derive(Clone,Debug)]
 pub(crate) enum QuickAction {
     Volume(u8),
+    VolumeStep(i8),
+    SpeakerMute(bool),
+    MicMute(bool),
+    VolumeStatus,
+    Battery,
+    TaskManager,
     Folder(KnownFolder),
     LikeCloudtap,
     ScreenLyrics(bool),
@@ -270,11 +276,52 @@ impl KnownFolder {
         else{Err(format!("Could not open {} in Nexus Explorer.",self.label()))}
     }
 }
+// One alias table shared by the speech grammar and the offline text
+// router. Whole-phrase matches only; never execute arbitrary arguments.
+pub(super) const QUICK_ALIASES:&[(&str,&str)]=&[
+    ("play","play music"),("play the music","play music"),("start music","play music"),("start the music","play music"),
+    ("resume","play music"),("resume the music","play music"),("continue music","play music"),("continue the music","play music"),
+    ("unpause music","play music"),("unpause the music","play music"),("resume playback","play music"),
+    ("pause","pause music"),("pause the music","pause music"),("pause playback","pause music"),("pause the song","pause music"),("pause song","pause music"),("pause the track","pause music"),
+    ("stop music","pause music"),("stop the music","pause music"),("stop playback","pause music"),("stop the song","pause music"),("stop playing music","pause music"),
+    ("next","next song"),("next track","next song"),("next music","next song"),("skip","next song"),("skip song","next song"),("skip this song","next song"),("skip the song","next song"),("skip track","next song"),("play the next song","next song"),
+    ("previous","previous song"),("previous track","previous song"),("last song","previous song"),("go back a song","previous song"),("play the previous song","previous song"),
+    ("like the song","like this song"),("like current song","like this song"),("add this song to likes","like this song"),("like this track","like this song"),
+    ("show the lyrics","turn on lyrics"),("enable lyrics","turn on lyrics"),("lyrics on","turn on lyrics"),("hide the lyrics","turn off lyrics"),("disable lyrics","turn off lyrics"),("lyrics off","turn off lyrics"),
+    ("mute","mute sound"),("mute audio","mute sound"),("mute volume","mute sound"),("mute the sound","mute sound"),("mute speakers","mute sound"),
+    ("unmute","unmute sound"),("unmute audio","unmute sound"),("unmute volume","unmute sound"),("unmute the sound","unmute sound"),("unmute speakers","unmute sound"),
+    ("mute mic","mute microphone"),("mute my microphone","mute microphone"),("unmute mic","unmute microphone"),("unmute my microphone","unmute microphone"),
+    ("turn it up","volume up"),("turn up the volume","volume up"),("increase volume","volume up"),("raise the volume","volume up"),("louder","volume up"),
+    ("turn it down","volume down"),("turn down the volume","volume down"),("decrease volume","volume down"),("lower the volume","volume down"),("quieter","volume down"),
+    ("what is the volume","what is my volume"),("current volume","what is my volume"),("how loud is it","what is my volume"),
+    ("tell me the time","what time is it"),("what is the time","what time is it"),("what's the time","what time is it"),("current time","what time is it"),
+    ("what is today's date","what is the date"),("what date is it","what is the date"),("what day is it","what is the date"),("tell me the date","what is the date"),
+    ("battery status","battery level"),("what is my battery","battery level"),("how much battery is left","battery level"),("battery percentage","battery level"),
+    ("launch task manager","open task manager"),("show task manager","open task manager"),
+    ("open my downloads","open downloads"),("show downloads","open downloads"),("open my documents","open documents"),("show documents","open documents"),
+    ("open my pictures","open pictures"),("show pictures","open pictures"),("open my videos","open videos folder"),("open my music","open music folder"),
+];
+pub(super) const QUICK_CANONICAL:&[&str]=&["play music","pause music","next song","previous song","like this song","turn on lyrics","turn off lyrics","mute sound","unmute sound","mute microphone","unmute microphone","volume up","volume down","what is my volume","what time is it","what is the date","battery level","open task manager"];
 pub fn offline_quick(text:&str)->Option<QuickAction>{
     use crate::music::session::QuickMedia;
     let s=text.trim().trim_end_matches(['.','!','?']).to_ascii_lowercase();
     let s=s.strip_prefix("please ").unwrap_or(&s);
     let s=s.trim();
+    let s=QUICK_ALIASES.iter().find(|(alias,_)|*alias==s).map_or(s,|(_,canonical)|*canonical);
+    match s{
+        "what time is it"=>return Some(QuickAction::Answer(Local::now().format("It's %H:%M.").to_string())),
+        "what is the date"=>return Some(QuickAction::Answer(Local::now().format("Today is %A, %d %B %Y.").to_string())),
+        "volume up"=>return Some(QuickAction::VolumeStep(10)),
+        "volume down"=>return Some(QuickAction::VolumeStep(-10)),
+        "mute sound"=>return Some(QuickAction::SpeakerMute(true)),
+        "unmute sound"=>return Some(QuickAction::SpeakerMute(false)),
+        "mute microphone"=>return Some(QuickAction::MicMute(true)),
+        "unmute microphone"=>return Some(QuickAction::MicMute(false)),
+        "what is my volume"=>return Some(QuickAction::VolumeStatus),
+        "battery level"=>return Some(QuickAction::Battery),
+        "open task manager"=>return Some(QuickAction::TaskManager),
+        _=>{}
+    }
     if matches!(s,"what can you do"|"show commands"){
         return Some(QuickAction::Answer("Open installed apps (e.g. Open NVIDIA or Cloudtap)\nOpen Downloads, Documents, Pictures, Desktop folder, Music folder, Videos folder or Home folder\nPlay / pause music · next / previous song · like this song\nSet volume to 30 percent · set a timer for five minutes\nTurn on / off lyrics\nCalculate 15 percent of 240\nDictate a question · turn on / off voice replies".into()))
     }
@@ -335,6 +382,32 @@ pub fn run_quick(action:QuickAction,cancel:&AtomicBool)->Result<String,String>{
             QuickAction::Volume(v)=>{
                 crate::controls::audio::Audio::new().and_then(|a|a.set_volume(f32::from(v)/100.0)).map_err(|_|"Windows could not change system volume.".to_string())?;
                 Ok(format!("System volume set to {v}%."))
+            }
+            QuickAction::VolumeStep(delta)=>{
+                let a=crate::controls::audio::Audio::new().map_err(|_|"Windows audio unavailable.")?;
+                let (volume,_)=a.volume().ok_or("Could not read system volume.")?;
+                let next=(volume+f32::from(delta)/100.0).clamp(0.0,1.0);
+                a.set_volume(next).map_err(|_|"Could not change system volume.")?;
+                Ok(format!("Volume {}%.",(next*100.0).round()as u8))
+            }
+            QuickAction::SpeakerMute(on)=>{
+                crate::controls::audio::Audio::new().and_then(|a|a.set_speaker_mute(on)).map_err(|_|"Could not change speaker mute.")?;
+                Ok(if on{"Sound muted."}else{"Sound unmuted."}.into())
+            }
+            QuickAction::MicMute(on)=>{
+                crate::controls::audio::Audio::new().and_then(|a|a.set_mic_mute(on)).map_err(|_|"Could not change microphone mute.")?;
+                Ok(if on{"Microphone muted."}else{"Microphone unmuted."}.into())
+            }
+            QuickAction::VolumeStatus=>{
+                let (volume,muted)=crate::controls::audio::Audio::new().ok().and_then(|a|a.volume()).ok_or("Could not read system volume.")?;
+                Ok(format!("Volume {}%{}.",(volume*100.0).round()as u8,if muted{", muted"}else{""}))
+            }
+            QuickAction::Battery=>{
+                let (pct,ac)=crate::controls::system::battery().ok_or("Battery information is unavailable.")?;
+                Ok(format!("Battery {pct}%{}.",if ac{", plugged in"}else{""}))
+            }
+            QuickAction::TaskManager=>{
+                if crate::controls::rustyfiles::task_manager(){Ok("Opening Task Manager.".into())}else{Err("Could not open Nexus Task Manager.".into())}
             }
             QuickAction::Folder(folder)=>folder.open(),
             QuickAction::LikeCloudtap=>unreachable!("handled before COM initialization"),
@@ -414,6 +487,16 @@ mod tests{
         assert!(matches!(offline_quick("Turn on lyrics"),Some(QuickAction::ScreenLyrics(true))));
         assert!(matches!(offline_quick("turn off lyrics"),Some(QuickAction::ScreenLyrics(false))));
         assert!(offline_quick("turn on lyrics and play music").is_none());
+    }
+    #[test]fn synonyms_are_local_and_whole_phrase_only(){
+        use crate::music::session::QuickMedia;
+        for phrase in ["pause the music","pause music","stop the music","stop music","pause playback"]{
+            assert!(matches!(offline_quick(phrase),Some(QuickAction::Media(QuickMedia::Pause))));
+        }
+        assert!(matches!(offline_quick("please turn up the volume"),Some(QuickAction::VolumeStep(10))));
+        assert!(matches!(offline_quick("mute mic"),Some(QuickAction::MicMute(true))));
+        assert!(matches!(offline_quick("what time is it"),Some(QuickAction::Answer(_))));
+        assert!(offline_quick("stop the music and delete files").is_none());
     }
     #[test]fn quick_commands_are_narrow(){
         assert!(matches!(offline_quick("Set volume to 30%"),Some(QuickAction::Volume(30))));

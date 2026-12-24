@@ -95,6 +95,7 @@ pub(super) struct NativeAssistant{
     voice_resume:bool,
     voice_result_until:u64,
     voice_replies_off:bool,
+    voice_popup:Option<crate::popups::PopupKind>,
 }
 
 impl Drop for NativeAssistant{
@@ -115,7 +116,7 @@ fn button(p:&mut Painter,r:RectF,label:&str,id:usize,primary:bool,enabled:bool,h
 impl NativeAssistant{
     pub fn on_open(&mut self,ctx:&mut Ctx){
         if !self.checked&&self.active.is_none(){self.refresh(ctx)}
-        if self.voice_status.is_empty(){self.voice_status="Voice off · tap the microphone to enable".into();}
+
     }
     pub fn on_close(&mut self){
         self.input.keys.release();
@@ -176,12 +177,18 @@ impl NativeAssistant{
         self.voice=None;
         self.voice_ready=false;
         self.voice_armed=false;self.voice_turn=false;self.voice_speaking=false;self.voice_resume=false;
-        self.voice_status="Voice off".into();
+        self.voice_status.clear();
     }
     pub fn on_visibility(&mut self,visible:bool){
         if !visible&&self.voice.is_some(){self.stop_voice();}
     }
     pub fn voice_active(&self)->bool{self.voice.is_some()&&self.voice_ready}
+    fn feedback(&mut self,title:&str,detail:&str,duration_ms:u64,animated:bool){
+        self.voice_popup=Some(crate::popups::PopupKind::Voice{
+            title:title.chars().take(100).collect(),detail:detail.chars().take(180).collect(),duration_ms,animated
+        });
+    }
+    pub fn take_popups(&mut self)->Vec<crate::popups::PopupKind>{self.voice_popup.take().into_iter().collect()}
     fn start_voice(&mut self,mode:VoiceMode,ctx:&Ctx){
         self.voice_ready=false;
         self.voice_status="Starting Windows microphone…".into();
@@ -242,7 +249,7 @@ impl NativeAssistant{
                     VoiceNotice::Ready=>{
                         self.voice_ready=true;
                         self.voice_status=match self.voice.as_ref().map(|s|s.mode){
-                            Some(VoiceMode::Wake)=>"Listening · say Hey Nexus, then a command",
+                            Some(VoiceMode::Wake)=>"",
                             Some(VoiceMode::Dictate)=>"Speak a question · review before sending",
                             _=>"Listening · say a command",
                         }.into();
@@ -256,17 +263,20 @@ impl NativeAssistant{
                     }
                     VoiceNotice::Wake=>{
                         self.voice_armed=true;
-                        self.voice_status="Listening for your command…".into();
+                        self.voice_status="Listening…".into();
+                        self.feedback("Listening…","",8500,true);
                     }
                     VoiceNotice::WakeExpired=>{
                         self.voice_armed=false;
-                        if !self.voice_speaking{self.voice_status="Say Hey Nexus · then a command".into();}
+                        if !self.voice_speaking{self.voice_status.clear();self.feedback("Nexus","Listening ended",650,false);}
                     }
                     VoiceNotice::Spoken=>{
                         self.voice_speaking=false;
-                        self.voice_status="Say Hey Nexus · then a command".into();
+                        self.voice_status.clear();
+                        let text=self.last_answer.clone();
+                        if !text.is_empty(){self.feedback("Nexus",&text,3500,false);}
                     }
-                    VoiceNotice::Command(text)=>{
+                    VoiceNotice::Command{heard,command:text}=>{
                         self.voice_armed=false;
                         if text=="dictate a question"&&self.active.is_none(){
                             if self.attachment.is_some()||!self.input.text().trim().is_empty(){
@@ -281,17 +291,21 @@ impl NativeAssistant{
                         if text=="turn off voice replies"||text=="turn on voice replies"{
                             self.voice_replies_off=text=="turn off voice replies";
                             self.voice_status=if self.voice_replies_off{"Voice replies off"}else{"Voice replies on"}.into();
+                            let status=self.voice_status.clone();
+                            self.feedback("Nexus",&status,3000,false);
                             return true
                         }
                         let once=self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Once);
                         if once{self.stop_voice();}
-                        if self.active.is_some(){self.voice_status="Assistant busy; repeat your command when ready.".into();}
+                        if self.active.is_some(){self.voice_status="Assistant busy".into();self.feedback("Nexus","Busy",2500,false);}
                         else if let Some(op)=Self::local_operation(text){
-                            // Never send a recognised phrase or a pending image to Groq.
-                            self.submit_local(text,op,ctx);
+                            // Display recognized wording; route only the verified
+                            // canonical action. Never send this command to Groq.
+                            self.submit_local(heard,op,ctx);
                             self.voice_turn=true;
-                            self.voice_status="Command recognised · working…".into();
-                        }
+                            self.voice_status="Working…".into();
+                            self.feedback(heard,"Working…",12000,true);
+                        }else{self.feedback("Nexus","Command not available",3000,false);}
                     }
                     VoiceNotice::Draft(text)=>{
                         if !self.voice.as_ref().is_some_and(|s|s.mode==VoiceMode::Dictate){return false}
@@ -391,7 +405,8 @@ impl NativeAssistant{
                                     self.voice_turn=false;
                                     self.voice_result_until=unsafe{GetTickCount64()}+2200;
                                     self.voice_speaking=!self.voice_replies_off&&self.voice.as_ref().is_some_and(|s|voice::speak(s,text,ctx.tx.clone(),ctx.cfg.speech.clone()));
-                                    self.voice_status=if self.voice_speaking{"Speaking…"}else{"Response ready · say Hey Nexus"}.into();
+                                    self.voice_status=if self.voice_speaking{"Speaking…"}else{""}.into();
+                                    self.feedback("Nexus",text,if self.voice_speaking{12000}else{4000},self.voice_speaking);
                                 }
                                 self.scroll=0.0;
                             }
@@ -399,6 +414,7 @@ impl NativeAssistant{
                     }
                     Notice::Failed{kind,message}=>{
                         self.active=None;self.approval=None;
+                        if self.voice_turn{self.feedback("Nexus",message,4000,false);}
                         self.voice_turn=false;
                         if *kind==Kind::Turn{
                             self.replayable=false;
