@@ -2,6 +2,7 @@
 
 pub mod panel;
 pub mod window;
+mod preview;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,11 +17,15 @@ pub struct Note {
     /// Optional metadata: older notes without this field still load.
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default,skip_serializing_if="String::is_empty")]
+    pub folder: String,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl Note {
     pub fn new(text: String, at_ms: i64) -> Self {
-        Self { text, at_ms, pinned: false }
+        Self { text, at_ms, pinned: false, folder:String::new(),tags:Vec::new() }
     }
 
     pub fn matches(&self, query: &str) -> bool {
@@ -28,7 +33,30 @@ impl Note {
         let mut terms = q.split_whitespace();
         if q.trim().is_empty() { return true; }
         let text = self.text.to_lowercase();
-        terms.all(|term| if term == "is:pinned" { self.pinned } else { text.contains(term) })
+        let folder=self.folder.to_lowercase();
+        let tags:Vec<_>=self.tags.iter().map(|t|t.to_lowercase()).collect();
+        terms.all(|term| {
+            if term=="is:pinned"{self.pinned}
+            else if let Some(q)=term.strip_prefix("folder:"){!q.is_empty()&&folder.contains(q)}
+            else if let Some(q)=term.strip_prefix("tag:"){!q.is_empty()&&tags.iter().any(|t|t==q)}
+            else{text.contains(term)||folder.contains(term)||tags.iter().any(|t|t.contains(term))}
+        })
+    }
+
+    pub fn set_folder(&mut self,value:&str)->bool{
+        let value=value.trim();
+        if value.chars().count()>40||value.chars().any(char::is_control){return false}
+        self.folder=value.to_owned();true
+    }
+    pub fn set_tags(&mut self,value:&str)->bool{
+        let mut tags:Vec<String>=Vec::new();
+        if value.chars().count()>64{return false}
+        for tag in value.split(',').map(str::trim).filter(|s|!s.is_empty()){
+            if tag.chars().count()>24||tag.chars().any(|c|c.is_control()||c.is_whitespace()){return false}
+            if !tags.iter().any(|t|t.to_lowercase()==tag.to_lowercase()){tags.push(tag.to_owned());}
+            if tags.len()>8{return false}
+        }
+        self.tags=tags;true
     }
 
     pub fn is_blank(&self) -> bool {
@@ -75,6 +103,22 @@ mod tests {
         assert_eq!(tidied(&[new.clone(), pinned.clone()]), vec![pinned, new]);
     }
 
+    #[test]
+    fn folders_and_tags_are_backward_compatible_and_searchable(){
+        let mut n=note("Build notes",1);
+        assert!(n.set_folder("Nexus work"));
+        assert!(n.set_tags("rust, Windows, RUST"));
+        assert_eq!(n.tags,vec!["rust","Windows"]);
+        assert!(n.matches("folder:nexus tag:windows build"));
+        assert!(!n.matches("tag:win"));
+        assert!(!n.set_tags("two words"));
+        assert!(n.matches("tag:rust"));
+        let saved=serde_json::to_string(&n).unwrap();
+        assert_eq!(serde_json::from_str::<Note>(&saved).unwrap(),n);
+        assert!(n.set_tags(""));
+        assert!(n.set_folder(""));
+        assert!(!n.matches("tag:rust"));
+    }
     #[test]
     fn a_note_is_called_by_its_first_words() {
         assert_eq!(note("\n  Shopping \nmilk", 0).title(), "Shopping");

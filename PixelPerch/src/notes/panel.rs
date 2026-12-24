@@ -44,6 +44,11 @@ pub enum NoteAction {
     Open(usize),
     Search,
     TogglePin,
+    TogglePreview,
+    EditFolder,
+    EditTags,
+    CommitMetadata,
+    CancelMetadata,
     Export,
     /// The open one; only the second click does it.
     Delete,
@@ -56,6 +61,10 @@ pub struct NotesPanel {
     open: usize,
     text: TextBox,
     search: Field,
+    preview_on:bool,
+    preview:super::preview::Preview,
+    metadata:Option<bool>, // true = tags, false = folder
+    meta_field:Field,
     // Failed reads must not turn into destructive empty-history writes.
     storage_error: Option<String>,
     status: String,
@@ -93,6 +102,8 @@ impl NotesPanel {
         self.save(true);
         if self.dirty{return false}
         self.search.let_go();
+        self.meta_field.let_go();
+        self.metadata=None;
         self.text.keys.let_go();
         true
     }
@@ -117,6 +128,9 @@ impl NotesPanel {
         }
         self.open = i.min(self.notes.len() - 1);
         self.text.set(&self.notes[self.open].text);
+        self.preview.reset();
+        self.metadata=None;
+        self.meta_field.let_go();
         self.delete_armed = None;
     }
 
@@ -151,6 +165,7 @@ impl NotesPanel {
         }
         self.notes.retain(|n| !n.is_blank());
         self.notes.insert(0, Note::new(String::new(), now_unix_ms()));
+        self.preview_on=false;
         self.search.text.clear();
         self.status.clear();
         self.scroll = 0.0;
@@ -177,6 +192,20 @@ impl NotesPanel {
         self.save(true);
     }
 
+    fn finish_metadata(&mut self,save:bool){
+        if let Some(tags)=self.metadata{
+            if save{
+                let Some(n)=self.notes.get_mut(self.open)else{return};
+                let valid=if tags{n.set_tags(&self.meta_field.text)}else{n.set_folder(&self.meta_field.text)};
+                if !valid{self.status="Invalid folder or tags. Use comma-separated single-word tags.".into();return}
+                self.dirty=true;
+                self.save(true);
+            }
+            self.metadata=None;
+            self.meta_field.let_go();
+            self.meta_field=Field::default();
+        }
+    }
     fn export(&mut self) {
         let Some(note) = self.notes.get(self.open).filter(|n| !n.is_blank()) else { return };
         // Explicit export, never automatic. A fixed safe stem, create-new
@@ -251,12 +280,46 @@ impl NotesPanel {
         let theme = p.theme.clone();
         p.round_rect(r, RADIUS, faint(theme.text, if self.text.keys.active() { 0x1C } else { 0x12 }));
         let foot = RectF { x: r.x + PAD, y: r.y + r.h - FOOT_H - 6.0, w: r.w - 2.0 * PAD, h: FOOT_H };
-        let area = RectF { x: r.x + PAD, y: r.y + PAD - 2.0, w: r.w - 2.0 * PAD, h: foot.y - r.y - PAD - 2.0 };
+        let mut area = RectF { x: r.x + PAD, y: r.y + PAD - 2.0, w: r.w - 2.0 * PAD, h: foot.y - r.y - PAD - 2.0 };
         if let Some(error) = &self.storage_error {
             p.text(error, area, &TextStyle { size: TEXT, color: theme.subtext, ellipsis: false, ..Default::default() });
             return;
         }
-        self.text.draw(p, area, tr("Write something down…"), if self.full_size {16.0}else{TEXT});
+        if self.full_size{
+            let header=RectF{h:28.0,..area};
+            if let Some(tags)=self.metadata{
+                let save=RectF{x:header.x+header.w-54.0,w:24.0,..header};
+                let cancel=RectF{x:save.x+28.0,..save};
+                let field=RectF{w:(header.w-60.0).max(1.0),..header};
+                p.round_rect(field,6.0,faint(theme.text,0x20));
+                self.meta_field.draw(p,RectF{x:field.x+8.0,w:(field.w-16.0).max(1.0),..field},if tags{"tag1, tag2"}else{"Folder name"},12.0);
+                p.icon('\u{E73E}',save,12.0,theme.accent);
+                p.icon('\u{E711}',cancel,12.0,theme.subtext);
+                hits.push(HitRegion{rect:save,action:Action::Note(NoteAction::CommitMetadata),drag:false});
+                hits.push(HitRegion{rect:cancel,action:Action::Note(NoteAction::CancelMetadata),drag:false});
+            }else{
+                let n=self.notes.get(self.open);
+                let folder=n.map(|n|n.folder.as_str()).filter(|v|!v.is_empty()).unwrap_or("Folder");
+                let tags=n.filter(|n|!n.tags.is_empty()).map(|n|n.tags.join(", ")).unwrap_or_else(||"Tags".into());
+                let w=((header.w-100.0)/2.0).max(1.0);
+                for (i,(label,action)) in [(folder,NoteAction::EditFolder),(tags.as_str(),NoteAction::EditTags)].into_iter().enumerate(){
+                    let r=RectF{x:header.x+i as f32*(w+4.0),w,h:header.h,..header};
+                    p.round_rect(r,6.0,faint(theme.text,0x18));
+                    p.text(label,RectF{x:r.x+6.0,w:(r.w-12.0).max(1.0),..r},&TextStyle{size:11.5,color:theme.subtext,..Default::default()});
+                    hits.push(HitRegion{rect:r,action:Action::Note(action),drag:false});
+                }
+                let mode=RectF{x:header.x+header.w-88.0,w:88.0,..header};
+                p.round_rect(mode,6.0,faint(theme.accent,0x24));
+                p.text(if self.preview_on{"Edit"}else{"Preview"},mode,&TextStyle{size:12.0,weight:600,color:theme.accent,align:Align::Center,..Default::default()});
+                hits.push(HitRegion{rect:mode,action:Action::Note(NoteAction::TogglePreview),drag:false});
+            }
+            area.y+=36.0;area.h=(area.h-36.0).max(1.0);
+        }
+        if self.full_size&&self.preview_on{
+            self.preview.draw(p,area,self.text.text());
+        }else{
+            self.text.draw(p, area, tr("Write something down…"), if self.full_size {16.0}else{TEXT});
+        }
         let Some(n) = self.notes.get(self.open).filter(|n| !n.is_blank()) else { return };
         let small = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
         let now = now_unix_ms();
@@ -341,10 +404,28 @@ impl Panel for NotesPanel {
             return true
         }
         if (!self.full_size&&super::window::is_open())||self.storage_error.is_some(){return true}
+        if self.metadata.is_some()&&!matches!(a,NoteAction::CommitMetadata|NoteAction::CancelMetadata){return true}
         self.written();
         self.status.clear();
         match a {
             NoteAction::OpenFull => {},
+            NoteAction::TogglePreview=>{
+                self.text.keys.let_go();
+                self.preview_on=!self.preview_on;
+                self.preview.reset();
+            }
+            NoteAction::EditFolder|NoteAction::EditTags=>{
+                let Some(n)=self.notes.get(self.open).filter(|n|!n.is_blank())else{return true};
+                let tags=matches!(a,NoteAction::EditTags);
+                self.meta_field=Field::default();
+                self.meta_field.text=if tags{n.tags.join(", ")}else{n.folder.clone()};
+                self.search.let_go();
+                self.text.keys.let_go();
+                self.metadata=Some(tags);
+                self.meta_field.focus(ctx.hwnd);
+            }
+            NoteAction::CommitMetadata=>self.finish_metadata(true),
+            NoteAction::CancelMetadata=>self.finish_metadata(false),
             NoteAction::New => {
                 self.search.release();
                 self.new_note();
@@ -399,13 +480,21 @@ impl Panel for NotesPanel {
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
         if (!self.full_size&&super::window::is_open())||self.storage_error.is_some(){return false}
+        if self.metadata.is_some(){
+            match c{
+                '\r'=>self.finish_metadata(true),
+                '\u{1b}'=>self.finish_metadata(false),
+                _=>self.meta_field.type_char(c),
+            }
+            return true
+        }
         if self.search.active() {
             if c == '\u{1b}' && self.search.text.is_empty() { self.search.release(); }
             else { self.search.type_char(c); }
             self.scroll = 0.0;
             return true;
         }
-        if !self.text.keys.active() {
+        if !self.text.keys.active()||self.full_size&&self.preview_on {
             return false;
         }
         if c == '\u{1b}' {
@@ -418,14 +507,14 @@ impl Panel for NotesPanel {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
-        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some()||self.search.active(){return false}
+        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some()||self.search.active()||self.metadata.is_some()||self.full_size&&self.preview_on{return false}
         let meant = self.text.keys.active() && self.text.on_key(key);
         self.written();
         meant
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
-        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some()||!self.text.press(x,y){
+        if (!self.full_size&&super::window::is_open())||self.storage_error.is_some()||self.metadata.is_some()||self.full_size&&self.preview_on||!self.text.press(x,y){
             return false;
         }
         self.search.release();
@@ -442,7 +531,7 @@ impl Panel for NotesPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.text.keys.has_keyboard() || self.search.has_keyboard()
+        self.text.keys.has_keyboard() || self.search.has_keyboard() || self.meta_field.has_keyboard()
     }
 
     fn smooth_wheel(&self) -> bool {
@@ -456,6 +545,8 @@ impl Panel for NotesPanel {
     fn on_wheel(&mut self, delta: i32) -> bool {
         if self.over_list {
             self.scroll -= delta as f32 / 120.0 * WHEEL_STEP;
+        } else if self.full_size&&self.preview_on{
+            self.preview.wheel(delta);
         } else {
             self.text.on_wheel(delta);
         }
