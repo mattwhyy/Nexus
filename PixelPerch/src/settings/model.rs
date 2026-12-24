@@ -732,12 +732,20 @@ mod tests {
 
     #[test]
     fn rows_are_grouped_into_cards() {
-        assert_eq!(cards_of("General"), [0..3, 3..8, 8..11, 11..12]);
-        // The theme cards stand alone; sizes and corners each have their own card.
-        assert_eq!(cards_of("Appearance"), [0..1, 1..5, 5..9, 9..12]);
+        // Nexus adds its module/shortcut controls and removes the duplicated
+        // appearance and updater surfaces. Test each actual layout.
+        if cfg!(feature="nexus"){
+            assert_eq!(cards_of("General"),[0..1,1..6,6..12,12..15,15..16]);
+            assert_eq!(cards_of("Appearance"),[0..2,2..6,6..9]);
+            assert_eq!(cards_of("Data & about"),[0..1]);
+            assert_eq!(cards_of("AI"),[0..1,1..2,2..3,3..4,4..5,5..6,6..7]);
+        }else{
+            assert_eq!(cards_of("General"), [0..3, 3..8, 8..11, 11..12]);
+            assert_eq!(cards_of("Appearance"), [0..1, 1..5, 5..9, 9..12]);
+            assert_eq!(cards_of("Data & about"), [0..1, 1..2]);
+        }
         let behaviour = cards_of("Behaviour");
         assert_eq!((behaviour.len(), behaviour[0].clone()), (1, 0..3));
-        assert_eq!(cards_of("Data & about"), [0..1, 1..2]);
         let tabs = cards_of("Tabs");
         assert_eq!(tabs[0], 0..PANELS.len(), "tabs on and off share the first card");
     }

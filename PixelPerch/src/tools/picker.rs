@@ -190,7 +190,7 @@ impl Picker {
     fn sample_pen(&mut self,point:(i32,i32)){
         if self.points.last()==Some(&point){return}
         if self.points.len()<markup::MAX_POINTS{self.points.push(point)}
-        else if let Some(last)=self.points.last_mut(){*last=point}
+        else{self.limit_hit=true;}
     }
     /// `Some` once something (or nothing) was picked.
     pub fn on_signal(&mut self, s: Signal, lp: LPARAM, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Option<Picked> {
@@ -199,8 +199,9 @@ impl Picker {
             match s {
                 Signal::Cancel=>return Some(Picked::Nothing),
                 Signal::Everything=>{
-                    // Do not export while the pointer is still painting a redaction.
-                    if self.from.is_some(){return None}
+                    // An attempted but uncommitted mark may have been a
+                    // redaction. Never silently export without it.
+                    if !can_export(self.from.is_some(),self.limit_hit){return None}
                     let Some(mut shot)=self.shot.cut(crop)else{return Some(Picked::Nothing)};
                     // A failed flatten must never fall back to an original image.
                     return Some(if markup::flatten(&mut shot,&self.marks){Picked::Part(shot)}else{Picked::Nothing});
@@ -208,25 +209,27 @@ impl Picker {
                 Signal::Redact|Signal::Outline|Signal::Highlight|Signal::Pen|Signal::Arrow=>{
                     if self.from.is_some(){return None}
                     self.tool=match s{Signal::Redact=>Kind::Redact,Signal::Outline=>Kind::Outline,Signal::Highlight=>Kind::Highlight,Signal::Pen=>Kind::Pen,_=>Kind::Arrow};
-                    self.limit_hit=false;
                 }
                 Signal::Undo=>{
                     if self.from.is_some(){return None}
-                    self.marks.pop();self.limit_hit=false;
+                    // First undo explicitly dismisses the rejected mark;
+                    // it must not remove a previously accepted redaction.
+                    if self.limit_hit{self.limit_hit=false;}else{self.marks.pop();}
                 }
                 Signal::Down=>{
+                    if self.limit_hit{return None}
                     self.at=here;
                     self.from=(crop.contains(here.0,here.1)&&self.marks.len()<markup::MAX_MARKS).then_some(here);
-                    self.points.clear();self.limit_hit=false;
+                    self.points.clear();
                     if self.from.is_some(){self.points.push(here)}
                     else if crop.contains(here.0,here.1){self.limit_hit=true;}
                 }
                 Signal::Up=>{
                     self.at=here;
                     if self.from.is_some(){
-                        self.sample_pen(here);
+                        if self.tool==Kind::Pen{self.sample_pen(here);}
                         match self.preview_mark(crop){
-                            Some(mark) if markup::accepts(&self.marks,&mark)=>self.marks.push(mark),
+                            Some(mark) if !self.limit_hit&&markup::accepts(&self.marks,&mark)=>self.marks.push(mark),
                             _=>self.limit_hit=true,
                         }
                         self.from=None;
@@ -310,7 +313,7 @@ impl Picker {
             p.pop_clip();
             if let Some(crop)=self.crop {
                 let preview=self.preview_mark(crop);
-                let allowed=preview.as_ref().filter(|m|markup::accepts(&self.marks,m));
+                let allowed=preview.as_ref().filter(|m|!self.limit_hit&&markup::accepts(&self.marks,m));
                 p.push_clip(bright);
                 for mark in markup::ordered(&self.marks,allowed){
                     for strip in mark.spans(){p.round_rect(local(*strip),0.0,mark.kind.color());}
@@ -319,7 +322,7 @@ impl Picker {
                 // Toolbar is not part of the encoded crop. Keep it on the
                 // active screen and away from the top edge of the selection
                 // where possible.
-                let caption=if self.limit_hit||(dragging&&allowed.is_none()){"Mark limit reached · Undo or draw a shorter stroke".into()}else{format!("{} · {}/{} marks",self.tool.label(),self.marks.len(),markup::MAX_MARKS)};
+                let caption=if self.limit_hit{"Mark rejected · Save blocked · U dismisses rejected mark".into()}else if dragging&&allowed.is_none(){"Adjust this mark before release".into()}else{format!("{} · {}/{} marks",self.tool.label(),self.marks.len(),markup::MAX_MARKS)};
                 let width=(600.0*s).min((sr.w-24.0*s).max(1.0));
                 let h=64.0*s;
                 let y=if bright.y-sr.y>=h+12.0*s{bright.y-h-6.0*s}
@@ -371,9 +374,19 @@ impl Drop for Picker {
     }
 }
 
+fn can_export(dragging:bool,rejected:bool)->bool{!dragging&&!rejected}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_or_rejected_marks_block_export(){
+        assert!(!can_export(true,false));
+        assert!(!can_export(false,true));
+        assert!(!can_export(true,true));
+        assert!(can_export(false,false));
+    }
 
     const fn r(left: i32, top: i32, right: i32, bottom: i32) -> RectI {
         RectI { left, top, right, bottom }
