@@ -107,6 +107,8 @@ jobs:
       - name: Test local voice backend and command grammar
         shell: pwsh
         run: |
+          cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib ai::tts::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib ai::glimpse::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --manifest-path PixelPerch/Cargo.toml --features nexus --lib ai::voice::tests

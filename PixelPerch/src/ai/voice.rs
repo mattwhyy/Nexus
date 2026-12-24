@@ -299,6 +299,13 @@ pub fn speak(session:&Session,text:&str,tx:EventSender)->bool{
     let text=text.split('\n').next().unwrap_or("").chars().take(180).filter(|c|*c!='\0').collect::<String>();
     if text.trim().is_empty(){session.speaking.store(false,Ordering::Release);return false}
     let worker=std::thread::Builder::new().name("nexus-voice-reply".into()).spawn(move||{
+        let handled=if super::tts::requested(){
+            match super::tts::speak(&text,&stop){
+                Ok(())=>true,
+                Err(message)=>{crate::log::debug(&format!("Neural speech unavailable: {message}; falling back to Windows voice"));false}
+            }
+        }else{false};
+        if !handled&&!stop.load(Ordering::Acquire){
         use windows::Win32::Media::Speech::{ISpVoice,SpVoice,SPF_ASYNC,SPF_IS_NOT_XML,SPF_PURGEBEFORESPEAK};
         use windows::Win32::System::Com::{CoCreateInstance,CoInitializeEx,CoUninitialize,COINIT_MULTITHREADED,CLSCTX_INPROC_SERVER};
         use windows::Win32::System::Threading::WaitForSingleObject;
@@ -323,6 +330,7 @@ pub fn speak(session:&Session,text:&str,tx:EventSender)->bool{
                 }
                 CoUninitialize();
             }
+        }
         }
         std::thread::sleep(Duration::from_millis(350));
         speaking.store(false,Ordering::Release);

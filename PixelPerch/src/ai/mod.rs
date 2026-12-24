@@ -8,6 +8,7 @@ pub(crate) mod bridge;
 pub(crate) mod native;
 pub(crate) mod usage;
 mod glimpse;
+mod tts;
 pub(crate) mod voice;
 
 use crate::config::{AiApp, AiCfg};
