@@ -135,6 +135,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Groq worker syntax check failed.' }
           node --check assistant/runtime/extend-devkit.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Assistant DevKit extension syntax check failed.' }
+      - name: Test local voice installer in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          & .\assistant\Install-NeuralVoice.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { throw 'Voice installer regression failed.' }
       - name: Build Nexus
         id: build
         shell: pwsh

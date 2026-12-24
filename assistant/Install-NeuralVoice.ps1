@@ -1,7 +1,7 @@
 # User-initiated local Piper setup. No elevation, registry edits, Python,
 # auto-start service or changes to the existing Nexus configuration.
 [CmdletBinding()]
-param([string]$DataDir=(Join-Path (Split-Path $PSScriptRoot -Parent) 'data'))
+param([string]$DataDir=(Join-Path (Split-Path $PSScriptRoot -Parent) 'data'),[switch]$SelfTest)
 $ErrorActionPreference='Stop'
 $root=Join-Path $DataDir 'speech'
 $dest=Join-Path $root 'piper'
@@ -15,6 +15,38 @@ function Download([string]$Uri,[string]$Path,[int64]$Limit) {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) {throw "Download failed: $Uri"}
     $size=(Get-Item -LiteralPath $Path).Length
     if ($size -le 0 -or $size -gt $Limit) {throw 'Downloaded file is outside its size budget.'}
+}
+# Nexus launches Windows PowerShell 5.1, whose ConvertFrom-Json creates
+# case-insensitive PSObject properties. Piper's phoneme map has valid,
+# distinct case-sensitive keys; never rewrite or drop those entries.
+function Assert-VoiceConfig([string]$Json) {
+    Add-Type -AssemblyName System.Web.Extensions
+    $parser=New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $parser.MaxJsonLength=1MB
+    $parser.RecursionLimit=100
+    $cfg=$parser.DeserializeObject($Json)
+    if ($cfg -isnot [System.Collections.IDictionary] -or $cfg['phoneme_type'] -cne 'espeak' -or
+        $cfg['audio'] -isnot [System.Collections.IDictionary] -or $cfg['audio']['sample_rate'] -isnot [int] -or
+        $cfg['audio']['sample_rate'] -ne 22050) {
+        throw 'Unexpected voice configuration.'
+    }
+}
+if ($SelfTest) {
+    # Escapes keep this script ASCII and reproduce the reported key collision.
+    Assert-VoiceConfig '{"phoneme_type":"espeak","audio":{"sample_rate":22050},"phoneme_id_map":{"\u00c9\u0141":[1],"\u00c9\u0142":[2],"A":[3],"a":[4]}}'
+    foreach ($bad in @(
+        '{"phoneme_type":"text","audio":{"sample_rate":22050}}',
+        '{"phoneme_type":"espeak","audio":{"sample_rate":999999}}',
+        '{"phoneme_type":"espeak","audio":{"sample_rate":"22050"}}',
+        '{"phoneme_type":"espeak","audio":null}',
+        '{not json}'
+    )) {
+        $rejected=$false
+        try { Assert-VoiceConfig $bad } catch { $rejected=$true }
+        if (-not $rejected) {throw 'Invalid voice configuration accepted.'}
+    }
+    Write-Host 'Voice configuration regression tests passed (no downloads).'
+    exit 0
 }
 try {
     if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -notin @('AMD64','ARM64')) {throw 'This setup requires 64-bit Windows; x64 emulation may be needed on ARM64.'}
@@ -64,8 +96,7 @@ try {
     if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ine '5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f') {throw 'Voice model checksum mismatch.'}
     Download "$voice/en_US-lessac-medium.onnx.json" "$model.json" 1MB
     Download "$voice/MODEL_CARD" (Join-Path $models 'MODEL_CARD') 64KB
-    $cfg=Get-Content -LiteralPath "$model.json" -Raw | ConvertFrom-Json
-    if ($cfg.phoneme_type -ne 'espeak' -or $cfg.audio.sample_rate -ne 22050) {throw 'Unexpected voice configuration.'}
+    Assert-VoiceConfig ([IO.File]::ReadAllText("$model.json",[Text.UTF8Encoding]::new($false,$true)))
     @{engine_url=$release;archive_sha256=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash;voice_url=$voice;model_sha256=(Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ready 'sources.json') -Encoding UTF8
     # Publish only a complete installation. All downloads were staged.
     [IO.Directory]::Move($ready,$dest)
