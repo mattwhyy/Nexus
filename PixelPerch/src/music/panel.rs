@@ -71,9 +71,9 @@ fn draw_screen_lyrics_toggle(p:&mut Painter,r:RectF,hits:&mut Vec<HitRegion>){
     let on=super::screen_lyrics::enabled();
     let t=p.theme.clone();
     if on{p.round_rect(r,8.0,Rgba(t.accent.0,t.accent.1,t.accent.2,0x24));}
-    p.text(if on{"Lyrics · On"}else{"Lyrics · Off"},r,&TextStyle{
-        size:11.5,weight:600,align:Align::Center,color:if on{t.accent}else{t.subtext},..Default::default()
-    });
+    // Caption icon: compact, distinct from transport and the seek times.
+    let color=if on{t.accent}else{t.subtext};
+    p.icon('\u{E8BA}',r,14.0,color);
     p.light_as(r,8.0);
     hits.push(HitRegion{rect:r,action:Action::MusicLyrics,drag:false});
 }
@@ -457,6 +457,9 @@ impl MusicPanel {
     fn maybe_fetch_lyrics(&mut self, ctx: &Ctx) {
         self.lyrics_on = if cfg!(feature="nexus"){super::screen_lyrics::enabled()}else{ctx.cfg.music.lyrics};
         let Some(s) = &self.snap else { return };
+        // The overlay is the single Nexus fetch owner, including while
+        // expanded. Its events feed this panel too.
+        if cfg!(feature="nexus"){return}
         if !self.lyrics_on || s.title.is_empty() {
             return;
         }
@@ -470,7 +473,7 @@ impl MusicPanel {
 
     /// The current and next lyric lines, when lyrics are on and known.
     fn lyric_pair(&self, s: &MediaSnapshot, pos_ms: u64) -> Option<(Option<super::screen_lyrics::Frame>, String)> {
-        if !self.lyrics_on {
+        if !self.lyrics_on || cfg!(feature="nexus")&&!super::cloudtap::is_cloudtap(&s.app_id) {
             return None;
         }
         let lines = self.lines_for(&(s.title.clone(), s.artist.clone()))?;
@@ -571,7 +574,7 @@ impl Panel for MusicPanel {
         let Some(s) = self.snap.clone() else {
             empty::draw(p, area, self.last.as_ref(), &self.places, &mut self.brands, hits);
             if cfg!(feature="nexus") {
-                draw_screen_lyrics_toggle(p,RectF{x:area.x+area.w-104.0,y:area.y,w:104.0,h:22.0},hits);
+                draw_screen_lyrics_toggle(p,RectF{x:area.x+area.w-26.0,y:area.y,w:26.0,h:24.0},hits);
             }
             return;
         };
@@ -582,7 +585,7 @@ impl Panel for MusicPanel {
         let last = self.shown_pos.as_ref().filter(|(k, _)| *k == key).map(|(_, p)| *p);
         let pos = steady_position(last, estimate_position(&s, now), s.playing);
         let lyric = self.lyric_pair(&s, pos);
-        let note = lyric_note(self.lyrics_on, self.lines_for(&key));
+        let note = if cfg!(feature="nexus")&&self.lyrics_on&&!super::cloudtap::is_cloudtap(&s.app_id){Some("Lyrics are supplied by Cloudtap")}else{lyric_note(self.lyrics_on, self.lines_for(&key))};
         self.shown_pos = Some((key, pos));
         let block = ART + SEEK_GAP + 26.0 + if lyric.is_some() || note.is_some() { LYRIC_H } else { 0.0 };
         let top = (area.y + (area.h - block) / 2.0).max(area.y).round();
@@ -627,7 +630,7 @@ impl Panel for MusicPanel {
         let rem = format!("-{}", fmt_time(left_ms(duration, shown_ms)));
         p.text(&rem, times, &TextStyle { align: Align::Right, ..mono });
         if cfg!(feature="nexus") {
-            draw_screen_lyrics_toggle(p,RectF{x:area.x+(area.w-104.0)/2.0,y:times.y-2.0,w:104.0,h:22.0},hits);
+            draw_screen_lyrics_toggle(p,RectF{x:area.x+(area.w-26.0)/2.0,y:times.y-2.0,w:26.0,h:24.0},hits);
         }
 
         if let Some((cur, next)) = lyric {
@@ -758,7 +761,7 @@ mod tests {
 
     #[test]
     fn no_lyrics_note_shows_only_after_a_lookup_found_none() {
-        let line = LyricLine { at_ms: 0, text: "la".into() };
+        let line = LyricLine { at_ms: 0, text: "la".into(),words:Vec::new() };
         assert_eq!(lyric_note(true, Some(&Vec::new())), Some(NO_LYRICS));
         assert_eq!(lyric_note(true, Some(&vec![line])), None);
         assert_eq!(lyric_note(true, None), None);
@@ -860,7 +863,7 @@ mod tests {
         m.art_accent = Some(Rgba(0xFF, 0xA8, 0x8C, 0xFF));
         m.volume = Some((0.62, false));
         m.lyrics_on = true;
-        let line = |at_ms, text: &str| LyricLine { at_ms, text: text.into() };
+        let line = |at_ms, text: &str| LyricLine { at_ms, text: text.into(),words:Vec::new() };
         m.lyrics.push_back((("Evening over the hills".into(), "The Paper Lanterns".into()), vec![line(80_000, "And the lights come on below"), line(88_000, "One by one by one")]));
         m
     }

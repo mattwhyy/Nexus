@@ -20,12 +20,14 @@ pub struct Overlay{
     snap:Option<MediaSnapshot>,
     cache:VecDeque<(Key,Vec<LyricLine>)>,
     pending:Option<Key>,
+    refreshed:Option<(Key,u64)>,
     frame:Option<Frame>,
     words:WordRenderer,
 }
 impl Overlay{
     pub fn set(&mut self,on:bool){
         ENABLED.store(on,Ordering::Release);
+        self.refreshed=None;
         if !on {self.frame=None;self.words=WordRenderer::default();}
         else if let Some(s)=self.snap.as_ref(){let k=key(s);self.cache.retain(|(old,_)|old!=&k);}
     }
@@ -35,7 +37,7 @@ impl Overlay{
     pub fn media(&mut self,snap:&Option<MediaSnapshot>){
         let before=self.snap.as_ref().map(key);
         self.snap=snap.clone().map(|mut s|{s.art=None;s});
-        if before!=self.snap.as_ref().map(key){self.frame=None;self.words=WordRenderer::default();
+        if before!=self.snap.as_ref().map(key){self.frame=None;self.refreshed=None;self.words=WordRenderer::default();
             if let Some(s)=self.snap.as_ref(){let k=key(s);self.cache.retain(|(old,lines)|old!=&k||!lines.is_empty());}
         }
     }
@@ -49,26 +51,26 @@ impl Overlay{
         if !enabled()||!allowed {
             self.frame=None;return None
         }
-        let Some(s)=self.snap.as_ref().filter(|s|s.playing&&!s.title.is_empty())else{
+        let Some(s)=self.snap.as_ref().filter(|s|!s.title.is_empty()&&super::cloudtap::is_cloudtap(&s.app_id))else{
             self.frame=None;return None
         };
         let k=key(s);
-        let Some((_,lines))=self.cache.iter().find(|(old,_)|old==&k)else{
-            self.frame=None;
-            if self.pending.as_ref()!=Some(&k){
-                self.pending=Some(k.clone());
-                lyrics::fetch(tx.clone(),TrackQuery{key:k,album:s.album.clone(),duration_ms:s.duration_ms,cloudtap:super::cloudtap::is_cloudtap(&s.app_id)});
-            }
-            return None
-        };
-        if lines.is_empty(){self.frame=None;return None}
+        // Re-read the selected version on a bounded cadence while enabled.
+        // This also retries a late result and picks up user lyric corrections.
+        if self.pending.as_ref()!=Some(&k)&&self.refreshed.as_ref().is_none_or(|(old,t)|old!=&k||now.saturating_sub(*t)>=5000){
+            self.refreshed=Some((k.clone(),now));
+            self.pending=Some(k.clone());
+            lyrics::fetch(tx.clone(),TrackQuery{key:k.clone(),album:s.album.clone(),duration_ms:s.duration_ms,cloudtap:true});
+        }
+        let Some((_,lines))=self.cache.iter().find(|(old,_)|old==&k)else{self.frame=None;return Some(1000)};
+        if !s.playing||lines.is_empty(){self.frame=None;return Some(1000)}
         let pos=estimate_position(s,now);
-        if s.duration_ms>0&&pos>=s.duration_ms{self.frame=None;return None}
+        if s.duration_ms>0&&pos>=s.duration_ms{self.frame=None;return Some(1000)}
         let Some(frame)=frame_at(lines,pos)else{
             // Don't retain a caption during an instrumental gap. A future
             // line still needs a clock; after the last line there is no work.
             self.frame=None;
-            let next=lines.iter().find(|l|u64::from(l.at_ms)>pos&&!l.text.trim().is_empty())?;
+            let Some(next)=lines.iter().find(|l|u64::from(l.at_ms)>pos&&!l.text.trim().is_empty())else{return Some(1000)};
             let rate=if s.rate.is_finite()&&s.rate>0.0{s.rate}else{1.0};
             // No frame loop during a long intro or instrumental break.
             return Some(((u64::from(next.at_ms)-pos) as f64/rate).ceil().clamp(20.0,1000.0) as u32)
@@ -95,6 +97,17 @@ pub(super) fn frame_at(lines:&[LyricLine],pos:u64)->Option<Frame>{
     let elapsed=pos.saturating_sub(start);
     let words:Vec<&str>=line.text.split_whitespace().collect();
     if words.is_empty(){return None}
+    // Prefer the exact word cues supplied by the selected Cloudtap
+    // version. Some providers still supply only line timings.
+    if line.words.len()==words.len()&&line.words.iter().zip(&words).all(|((_,_,w),expected)|w.trim()==*expected){
+        let n=line.words.partition_point(|(start,_,_)|u64::from(*start)<=pos);
+        let active=n.checked_sub(1)?;
+        let (start,end,_)=&line.words[active];
+        let duration=end.saturating_sub(*start).clamp(60,240);
+        let phase=((pos.saturating_sub(u64::from(*start))as f64/f64::from(duration)).clamp(0.0,1.0)*60.0).round()as u8;
+        if pos>u64::from(line.words.last()?.1).saturating_add(500){return None}
+        return Some(Frame{line:line.text.clone(),active,phase,rise:(elapsed/16).min(12)as u8})
+    }
     let units=words.iter().map(|w|w.chars().count().max(1) as u64).sum::<u64>().max(1);
     let natural=(units*105+500).clamp(1000,8000);
     let end=lines.get(i+1).map(|l|u64::from(l.at_ms)).unwrap_or(start+natural);
@@ -215,6 +228,13 @@ mod tests{
         assert_eq!(word_color(0,1,text,accent),text);
         assert_eq!(word_color(1,1,text,accent),accent);
         assert_eq!(word_color(2,1,text,accent),Rgba(255,255,255,110));
+    }
+    #[test]fn companion_words_override_estimates(){
+        let mut lines=lyrics::parse_lrc("[00:01]one two\n[00:04]next");
+        lines[0].words=vec![(1000,1200,"one ".into()),(2800,3400,"two".into())];
+        assert_eq!(frame_at(&lines,2500).unwrap().active,0);
+        assert_eq!(frame_at(&lines,2810).unwrap().active,1);
+        assert!(frame_at(&lines,3950).is_none());
     }
     #[test]fn captions_follow_seeks_and_hide_during_gaps(){
         let lines=lyrics::parse_lrc("[00:05]one two\n[00:20]three four\n[00:22]\n");

@@ -22,7 +22,7 @@ fn is_false(v:&bool)->bool{!*v}
 #[derive(Serialize)]
 struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>,#[serde(skip_serializing_if="Option::is_none")] like:Option<LikeRequest>,#[serde(skip_serializing_if="is_false")] lyrics:bool}
 #[derive(Clone,Deserialize)]
-struct LyricsReply {title:String,artist:String,lines:Vec<(u32,String)>}
+struct LyricsReply {title:String,artist:String,lines:Vec<(u32,String)>,#[serde(default)] words:Vec<Vec<(u32,u32,String)>>}
 #[derive(Clone,Deserialize)]
 pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool,#[serde(default)] like_supported:bool,#[serde(default)] current_track:Option<u64>,#[serde(default)] like_receipt:Option<LikeReceipt>,#[serde(default)] lyrics_supported:bool,#[serde(default)] lyrics:Option<LyricsReply>}
 #[derive(Default)]
@@ -99,8 +99,8 @@ pub(super) fn synced_lyrics(title:&str,artist:&str)->Option<Vec<super::lyrics::L
     loop {
         let r=poll_inner(&ep,16,None,None,true)?;
         if let Some(reply)=r.lyrics.and_then(|l|checked_lyrics(l,title,artist)){return Some(reply)}
-        // Older Cloudtap builds cannot supply the selected lyrics; fall back
-        // immediately. A newer build may be fetching its first result.
+        // Older builds cannot supply selected lyrics. Do not query another
+        // provider; wait briefly for the current Cloudtap result.
         if !r.lyrics_supported||start.elapsed()>=Duration::from_secs(5){return None}
         std::thread::sleep(Duration::from_millis(350));
     }
@@ -110,11 +110,22 @@ fn checked_lyrics(reply:LyricsReply,title:&str,artist:&str)->Option<Vec<super::l
         || reply.lines.is_empty()||reply.lines.len()>2000{return None}
     let mut bytes=0usize;
     let mut lines=Vec::new();
+    let mut word_count=0usize;
+    let mut word_bytes=0usize;
+    let mut timed=reply.words.into_iter();
     for (at_ms,text) in reply.lines{
         bytes=bytes.checked_add(text.len())?;
         if bytes>32*1024||text.len()>2048||at_ms>86_400_000{return None}
         if lines.last().is_some_and(|l:&super::lyrics::LyricLine|l.at_ms>at_ms){return None}
-        lines.push(super::lyrics::LyricLine{at_ms,text});
+        let words=timed.next().unwrap_or_default();
+        let mut last=at_ms;
+        for (start,end,word) in &words{
+            word_count+=1;
+            word_bytes=word_bytes.checked_add(word.len())?;
+            if *start<last||*end<*start||*end>86_400_000||word.len()>512||word_count>8000||word_bytes>32*1024{return None}
+            last=*start;
+        }
+        lines.push(super::lyrics::LyricLine{at_ms,text,words});
     }
     lines.iter().any(|l|!l.text.trim().is_empty()).then_some(lines)
 }
@@ -187,7 +198,7 @@ mod tests{
         assert!(reply.like_receipt.is_none());
     }
     #[test]fn lyrics_are_bound_to_matching_track_and_ordered(){
-        let reply=super::LyricsReply{title:"Song".into(),artist:"Artist".into(),lines:vec![(100,"First".into()),(200,"Second".into())]};
+        let reply=super::LyricsReply{title:"Song".into(),artist:"Artist".into(),lines:vec![(100,"First".into()),(200,"Second".into())],words:vec![vec![(100,200,"First".into())],vec![]]};
         assert!(super::checked_lyrics(reply.clone(),"Song","Other").is_none());
         assert_eq!(super::checked_lyrics(reply.clone(),"Song","Artist").unwrap().len(),2);
         let mut bad=reply;bad.lines.reverse();

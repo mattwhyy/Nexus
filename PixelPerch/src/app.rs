@@ -2670,7 +2670,10 @@ impl App {
                         }
                     }
                     crate::window::nexus_shortcuts::CAPTURE => {
-                        self.tx.send(AppEvent::Screenshot { whole: false });
+                        // Freeze pixels before the picker changes activation
+                        // or the island collapses. Tools-tab capture still
+                        // intentionally closes the island.
+                        self.take_shot(false,capture::Purpose::Screenshot);
                     }
                     crate::window::nexus_shortcuts::TASK_MANAGER => {
                         if !crate::controls::rustyfiles::task_manager() {
@@ -2698,7 +2701,7 @@ impl App {
                 }
                 match Job::from_id(wparam.0) {
                     Some(Job::Search) if self.picker.is_none() => self.toggle_search(),
-                    Some(Job::Screenshot) => self.tx.send(AppEvent::Screenshot { whole: false }),
+                    Some(Job::Screenshot) => self.take_shot(false,capture::Purpose::Screenshot),
                     Some(Job::Assistant) if self.picker.is_none() => {
                         if self.size == SizeClass::Expanded && self.panels[self.active].id() == PanelId::Ai { self.collapse(); }
                         else if self.show_tab(PanelId::Ai) { self.panel_action(&Action::Ai(6)); self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS); }

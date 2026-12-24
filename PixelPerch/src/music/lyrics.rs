@@ -4,6 +4,7 @@
 pub struct LyricLine {
     pub at_ms: u32,
     pub text: String,
+    pub words:Vec<(u32,u32,String)>,
 }
 
 use crate::events::{AppEvent, EventSender};
@@ -36,7 +37,7 @@ pub fn parse_lrc(s: &str) -> Vec<LyricLine> {
             rest = &after[end + 1..];
         }
         let text = rest.trim();
-        out.extend(stamps.into_iter().map(|at_ms| LyricLine { at_ms, text: text.to_string() }));
+        out.extend(stamps.into_iter().map(|at_ms| LyricLine { at_ms, text: text.to_string(),words:Vec::new() }));
     }
     out.sort_by_key(|l| l.at_ms);
     // Positive LRC offsets bring the text forward. Sort before clamping at zero.
@@ -109,8 +110,8 @@ pub fn fetch(tx: EventSender, q: TrackQuery) {
             Vec::new()
         });
         if initialized{unsafe{CoUninitialize();}}
-        tx.send(AppEvent::Lyrics { key: q.key.clone(), lines });
         PENDING.lock().unwrap_or_else(|e|e.into_inner()).remove(&q.key);
+        tx.send(AppEvent::Lyrics { key: q.key.clone(), lines });
     });
     if let Err(e)=worker{
         PENDING.lock().unwrap_or_else(|e|e.into_inner()).remove(&failure_key);
@@ -181,8 +182,11 @@ fn search(net: &Net, title: &str, artist: &str, duration_ms: u64) -> windows::co
 
 fn lookup(q: &TrackQuery) -> windows::core::Result<Vec<LyricLine>> {
     if q.cloudtap {
-        if let Some(lines)=super::cloudtap::synced_lyrics(&q.key.0,&q.key.1){return Ok(lines)}
+        return Ok(super::cloudtap::synced_lyrics(&q.key.0,&q.key.1).unwrap_or_default())
     }
+    // Nexus uses only the companion's selected lyrics, never a competing
+    // external lookup. Preserve the upstream non-Nexus shell's behavior.
+    if cfg!(feature="nexus"){return Ok(Vec::new())}
     let net = Net::new()?;
     let (title, artist) = (&q.key.0, &q.key.1);
     let base = "https://lrclib.net/api";
@@ -221,7 +225,7 @@ mod tests {
     }
 
     fn l(at_ms: u32, text: &str) -> LyricLine {
-        LyricLine { at_ms, text: text.into() }
+        LyricLine { at_ms, text: text.into(),words:Vec::new() }
     }
 
     #[test]
