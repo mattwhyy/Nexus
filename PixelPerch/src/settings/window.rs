@@ -923,7 +923,7 @@ impl View {
                 let st=TextStyle{size:12.0,color:faint(0xD8),..Default::default()};
                 let managed=key.starts_with("piper_")&&crate::ai::tts::managed_ready();
                 p.text(if value.is_empty(){if managed{"Default local voice installed"}else{"Not configured"}}else{value},RectF{x:r.x+INSET,y:r.y+58.0,w:r.w-2.0*INSET,h:20.0},&st);
-                if key=="piper_exe"{
+                if *key=="piper_exe"{
                     draw_buttons(p,&self.ptr,r.x+INSET,r.y+82.0,[("Install voice",Hit::InstallNeuralVoice),("Paste path",Hit::SpeechPaste(key)),("Clear",Hit::SpeechClear(key))],hits);
                 }else{draw_buttons(p,&self.ptr,r.x+INSET,r.y+82.0,[("Paste path",Hit::SpeechPaste(key)),("Clear",Hit::SpeechClear(key))],hits);}
                 if let Some(status)=self.speech_said{
