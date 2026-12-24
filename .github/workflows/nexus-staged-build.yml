@@ -2,6 +2,7 @@ name: Nexus staged unified build
 
 # This workflow cannot publish a production release. The initial push only
 # starts one full build; later feature commits do not automatically repeat it.
+# 2026-12-24: consolidated pre-release validation after the focused checks passed.
 on:
   push:
     branches: [nexus-integrations]
@@ -110,7 +111,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $bundle = 'dist/Nexus'
-          foreach ($file in @('Nexus.exe','LICENSE-Fend','LICENSE-HyperTask','Update.ps1','desktop-update-core.ps1','build-revision.txt','assistant/runtime/groq-worker.mjs')) {
+          foreach ($file in @('Nexus.exe','LICENSE-Fend','LICENSE-HyperTask','LICENSE-rqrr-MIT','LICENSE-rqrr-ISC','LICENSE-gif-MIT','assistant/runtime/claude-usage-statusline.mjs','Update.ps1','desktop-update-core.ps1','build-revision.txt','assistant/runtime/groq-worker.mjs')) {
             if (-not (Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) { throw "Missing bundle file: $file" }
           }
           if ((Get-Content -LiteralPath "$bundle/build-revision.txt" -Raw).Trim() -ne $env:GITHUB_SHA) { throw 'Build revision mismatch.' }
@@ -118,15 +119,6 @@ jobs:
           if (-not (Select-String -Path 'rustyfiles/Cargo.lock' -Pattern '^name = "fend-core"$' -Quiet)) { throw 'Fend dependency missing from resolved lockfile.' }
           Get-FileHash -LiteralPath "$bundle/Nexus.exe" -Algorithm SHA256 | Format-List
           git diff --stat -- rustyfiles/Cargo.lock PixelPerch/Cargo.lock
-      - name: Upload non-publishing test bundle and resolved workspace lockfile
-        uses: actions/upload-artifact@v4
-        with:
-          name: nexus-staging-windows-${{ github.sha }}
-          path: |
-            dist/Nexus
-            rustyfiles/Cargo.lock
-          if-no-files-found: error
-          retention-days: 7
       - name: Test native Task Manager history
         shell: pwsh
         run: |
@@ -135,6 +127,26 @@ jobs:
             cargo test --profile fast -p nexus-task --lib history::tests --locked
             if ($LASTEXITCODE -ne 0) { throw 'Task Manager history tests failed.' }
           } finally { Pop-Location }
+      - name: Record resolved dependency license declarations
+        shell: pwsh
+        run: |
+          Push-Location rustyfiles
+          try {
+            $raw = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc --features rf-app/nexus
+            if ($LASTEXITCODE -ne 0) { throw 'Dependency metadata failed.' }
+            $data = $raw | ConvertFrom-Json
+            $data.packages | Select-Object name,version,license,license_file,source | Sort-Object name,version | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath '../dist/Nexus-dependency-licenses.json' -Encoding utf8
+          } finally { Pop-Location }
+      - name: Upload non-publishing test bundle and resolved workspace lockfile
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-staging-windows-${{ github.sha }}
+          path: |
+            dist/Nexus
+            rustyfiles/Cargo.lock
+            dist/Nexus-dependency-licenses.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload compilation timings
         if: always()
         uses: actions/upload-artifact@v4
