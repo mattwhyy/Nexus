@@ -20,11 +20,26 @@ struct LikeRequest{seq:u64,track:u64}
 struct LikeReceipt{seq:u64,success:bool}
 fn is_false(v:&bool)->bool{!*v}
 #[derive(Serialize)]
-struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>,#[serde(skip_serializing_if="Option::is_none")] like:Option<LikeRequest>,#[serde(skip_serializing_if="is_false")] lyrics:bool}
+struct Request<'a>{version:u32,token:&'a str,bands:usize,command:Option<Command>,#[serde(skip_serializing_if="Option::is_none")] like:Option<LikeRequest>,#[serde(skip_serializing_if="is_false")] lyrics:bool,#[serde(skip_serializing_if="is_false")] clock_only:bool}
 #[derive(Clone,Deserialize)]
 struct LyricsReply {title:String,artist:String,lines:Vec<(u32,String)>,#[serde(default)] words:Vec<Vec<(u32,u32,String)>>}
 #[derive(Clone,Deserialize)]
-pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool,#[serde(default)] like_supported:bool,#[serde(default)] current_track:Option<u64>,#[serde(default)] like_receipt:Option<LikeReceipt>,#[serde(default)] lyrics_supported:bool,#[serde(default)] lyrics:Option<LyricsReply>}
+struct Timeline{title:String,artist:String,position_ms:u64,playing:bool,sample_age_ms:u64}
+static CLOCK:std::sync::LazyLock<Mutex<Option<(Timeline,Instant)>>>=std::sync::LazyLock::new(||Mutex::new(None));
+/// Clock anchors are authenticated local Cloudtap responses. Reject old
+/// anchors and mismatched tracks; never extrapolate a stale reply forever.
+pub(super) fn clock_position(s:&super::MediaSnapshot)->Option<(u64,bool)>{
+    if !is_cloudtap(&s.app_id){return None}
+    let slot=CLOCK.try_lock().ok()?;
+    let (t,received)=slot.as_ref()?;
+    if received.elapsed()>Duration::from_millis(900)||!t.title.trim().eq_ignore_ascii_case(s.title.trim())||!t.artist.trim().eq_ignore_ascii_case(s.artist.trim()){
+        return None
+    }
+    let pos=t.position_ms.saturating_add(if t.playing{received.elapsed().as_millis()as u64}else{0});
+    Some((if s.duration_ms>0{pos.min(s.duration_ms)}else{pos},t.playing))
+}
+#[derive(Clone,Deserialize)]
+pub(super) struct Report {version:u32,pub volume:f32,pub muted:bool,playing:bool,ack:u64,pub bands:Vec<f32>,#[serde(default)] saved:bool,#[serde(default)] like_supported:bool,#[serde(default)] current_track:Option<u64>,#[serde(default)] like_receipt:Option<LikeReceipt>,#[serde(default)] lyrics_supported:bool,#[serde(default)] lyrics:Option<LyricsReply>,#[serde(default)] timeline:Option<Timeline>}
 #[derive(Default)]
 struct State {
     pending:Option<(Command,Instant)>,
@@ -34,12 +49,15 @@ struct State {
 struct Shared {
     stop:AtomicBool,
     bands:AtomicUsize,
+    clock_only:bool,
     state:Mutex<State>,
 }
 pub(super) struct Client(Arc<Shared>);
 impl Client {
-    pub fn start()->Option<Self>{
-        let shared=Arc::new(Shared{stop:AtomicBool::new(false),bands:AtomicUsize::new(88),state:Mutex::new(State::default())});
+    pub fn start()->Option<Self>{Self::start_mode(false)}
+    pub fn clock()->Option<Self>{Self::start_mode(true)}
+    fn start_mode(clock_only:bool)->Option<Self>{
+        let shared=Arc::new(Shared{stop:AtomicBool::new(false),bands:AtomicUsize::new(if clock_only{16}else{88}),clock_only,state:Mutex::new(State::default())});
         let worker=shared.clone();
         std::thread::Builder::new().name("nexus-cloudtap".into()).spawn(move||run(worker)).ok()?;
         Some(Self(shared))
@@ -76,20 +94,26 @@ fn poll(e:&Endpoint,n:usize,cmd:Option<Command>)->Option<Report>{
     poll_request(e,n,cmd,None)
 }
 fn poll_request(e:&Endpoint,n:usize,cmd:Option<Command>,like:Option<LikeRequest>)->Option<Report>{
-    poll_inner(e,n,cmd,like,false)
+    poll_inner(e,n,cmd,like,false,false)
 }
-fn poll_inner(e:&Endpoint,n:usize,cmd:Option<Command>,like:Option<LikeRequest>,lyrics:bool)->Option<Report>{
+fn poll_inner(e:&Endpoint,n:usize,cmd:Option<Command>,like:Option<LikeRequest>,lyrics:bool,clock_only:bool)->Option<Report>{
     let addr=SocketAddr::from((Ipv4Addr::LOCALHOST,e.port));
     let mut socket=TcpStream::connect_timeout(&addr,Duration::from_millis(100)).ok()?;
     socket.set_read_timeout(Some(Duration::from_millis(180))).ok()?;
     socket.set_write_timeout(Some(Duration::from_millis(100))).ok()?;
-    let mut request=serde_json::to_vec(&Request{version:1,token:&e.token,bands:n,command:cmd,like,lyrics}).ok()?;
+    let mut request=serde_json::to_vec(&Request{version:1,token:&e.token,bands:n,command:cmd,like,lyrics,clock_only}).ok()?;
     request.push(b'\n');socket.write_all(&request).ok()?;
     let mut line=Vec::new();
     BufReader::new(&socket).take(if lyrics {262_144} else {8192}).read_until(b'\n',&mut line).ok()?;
     if line.last()!=Some(&b'\n'){return None}
     let r:Report=serde_json::from_slice(&line).ok()?;
-    (r.version==1&&(0.0..=1.0).contains(&r.volume)&&r.bands.len()==n&&r.bands.iter().all(|v|(0.0..=1.0).contains(v))).then_some(r)
+    if !(r.version==1&&(0.0..=1.0).contains(&r.volume)&&r.bands.len()==n&&r.bands.iter().all(|v|(0.0..=1.0).contains(v))){return None}
+    if super::screen_lyrics::enabled(){
+        if let Some(t)=r.timeline.as_ref().filter(|t|t.sample_age_ms<=900&&t.position_ms<=86_400_000&&t.title.len()<=2048&&t.artist.len()<=2048){
+            if let Ok(mut slot)=CLOCK.lock(){*slot=Some((t.clone(),Instant::now()));}
+        }
+    }
+    Some(r)
 }
 /// Query lyrics only when the user enabled them. Never attach full lyrics
 /// to the high-frequency volume and spectrum polling stream.
@@ -97,7 +121,7 @@ pub(super) fn synced_lyrics(title:&str,artist:&str)->Option<Vec<super::lyrics::L
     let ep=endpoint()?;
     let start=Instant::now();
     loop {
-        let r=poll_inner(&ep,16,None,None,true)?;
+        let r=poll_inner(&ep,16,None,None,true,true)?;
         if let Some(reply)=r.lyrics.and_then(|l|checked_lyrics(l,title,artist)){return Some(reply)}
         // Older builds cannot supply selected lyrics. Do not query another
         // provider; wait briefly for the current Cloudtap result.
@@ -165,8 +189,8 @@ fn run(shared:Arc<Shared>){
             if s.pending.is_some_and(|(_,at)|at.elapsed()>Duration::from_secs(2)){s.pending=None;}
             s.pending.map(|p|p.0)
         };
-        let report=ep.as_ref().and_then(|e|poll(e,n,cmd));
-        let delay=if cmd.is_some()||report.as_ref().is_some_and(|r|r.playing){33}else if report.is_some(){150}else{500};
+        let report=ep.as_ref().and_then(|e|poll_inner(e,n,cmd,None,false,shared.clock_only));
+        let delay=if shared.clock_only{if report.is_some(){250}else{1000}}else if cmd.is_some()||report.as_ref().is_some_and(|r|r.playing){33}else if report.is_some(){150}else{500};
         if let Ok(mut s)=shared.state.lock(){
             match report{
                 Some(mut r)=>{

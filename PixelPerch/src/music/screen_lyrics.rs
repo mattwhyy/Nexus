@@ -21,6 +21,7 @@ pub struct Overlay{
     cache:VecDeque<(Key,Vec<LyricLine>)>,
     pending:Option<Key>,
     refreshed:Option<(Key,u64)>,
+    clock:Option<super::cloudtap::Client>,
     frame:Option<Frame>,
     words:WordRenderer,
 }
@@ -28,7 +29,7 @@ impl Overlay{
     pub fn set(&mut self,on:bool){
         ENABLED.store(on,Ordering::Release);
         self.refreshed=None;
-        if !on {self.frame=None;self.words=WordRenderer::default();}
+        if !on {self.frame=None;self.words=WordRenderer::default();self.clock=None;}
         else if let Some(s)=self.snap.as_ref(){let k=key(s);self.cache.retain(|(old,_)|old!=&k);}
     }
     pub fn invalidate_geometry(&mut self){
@@ -49,11 +50,12 @@ impl Overlay{
     }
     pub fn refresh(&mut self,allowed:bool,tx:&EventSender,now:u64)->Option<u32>{
         if !enabled()||!allowed {
-            self.frame=None;return None
+            self.clock=None;self.frame=None;return None
         }
         let Some(s)=self.snap.as_ref().filter(|s|!s.title.is_empty()&&super::cloudtap::is_cloudtap(&s.app_id))else{
-            self.frame=None;return None
+            self.clock=None;self.frame=None;return None
         };
+        if self.clock.is_none(){self.clock=super::cloudtap::Client::clock();}
         let k=key(s);
         // Re-read the selected version on a bounded cadence while enabled.
         // This also retries a late result and picks up user lyric corrections.
@@ -63,8 +65,8 @@ impl Overlay{
             lyrics::fetch(tx.clone(),TrackQuery{key:k.clone(),album:s.album.clone(),duration_ms:s.duration_ms,cloudtap:true});
         }
         let Some((_,lines))=self.cache.iter().find(|(old,_)|old==&k)else{self.frame=None;return Some(1000)};
-        if !s.playing||lines.is_empty(){self.frame=None;return Some(1000)}
-        let pos=estimate_position(s,now);
+        let (pos,playing)=super::cloudtap::clock_position(s).unwrap_or_else(||(estimate_position(s,now),s.playing));
+        if !playing||lines.is_empty(){self.frame=None;return Some(250)}
         if s.duration_ms>0&&pos>=s.duration_ms{self.frame=None;return Some(1000)}
         let Some(frame)=frame_at(lines,pos)else{
             // Don't retain a caption during an instrumental gap. A future

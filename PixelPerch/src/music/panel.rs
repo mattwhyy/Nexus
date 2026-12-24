@@ -583,7 +583,7 @@ impl Panel for MusicPanel {
         let now = now_ms();
         let key = (s.title.clone(), s.artist.clone());
         let last = self.shown_pos.as_ref().filter(|(k, _)| *k == key).map(|(_, p)| *p);
-        let pos = steady_position(last, estimate_position(&s, now), s.playing);
+        let pos = super::cloudtap::clock_position(&s).map(|(pos,_)|pos).unwrap_or_else(||steady_position(last, estimate_position(&s, now), s.playing));
         let lyric = self.lyric_pair(&s, pos);
         let note = if cfg!(feature="nexus")&&self.lyrics_on&&!super::cloudtap::is_cloudtap(&s.app_id){Some("Lyrics are supplied by Cloudtap")}else{lyric_note(self.lyrics_on, self.lines_for(&key))};
         self.shown_pos = Some((key, pos));
