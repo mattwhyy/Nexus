@@ -290,7 +290,18 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                 let r = std::process::Command::new("explorer.exe").arg("https://console.groq.com/keys").spawn().map(|_| ()).map_err(|e| e.to_string());
                 report(r, cx);
             })));
-        return out;
+        let installed = native::neural_voice_installed();
+        let status = if installed {
+            "Local neural voice installed. Choose Auto or Piper below. Windows is the fallback if synthesis fails."
+        } else {
+            "Install the local Lessac neural voice (about 86 MB). Confirm the setup in the console. Once installed, replies work offline; no API usage."
+        };
+        out.push(card(p, L::Volume2, "Natural voice", Some(status),
+            button("nexus-install-voice", p, if installed {"Check voice setup"} else {"Install voice"}, |_, cx| {
+                report(native::install_neural_voice(), cx);
+            })));
+        // Do not return here: the shared model contains the speech backend and
+        // dictation choices. The old early return hid all of them in GPUI.
     }
     if index == 10 {
         out.push(card(p, L::Activity, "Notification status",
@@ -397,6 +408,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
                     Choice::new(l, current == v, move |_, cx| write("general", "language", &native::toml_string(v), cx))
                 }).collect())
             }
+            Control::SpeechPath(_) => { advanced = true; continue; }
             Control::NexusModules | Control::Updates => continue,
             // These controls involve calendars, player enumeration, app lists or
             // data actions. Keep the existing working native editors reachable.
@@ -414,7 +426,7 @@ pub(super) fn shell_page(index: u8, p: &Palette) -> Vec<AnyElement> {
 
 fn advanced_card(p: &Palette) -> AnyElement {
     card(p, L::Wrench, "Advanced shell controls",
-        Some("Calendar feeds, media players and other specialized editors remain available in the original shell window."),
+        Some("Calendar feeds, media players, custom speech model paths and other specialized editors remain available in the native Nexus settings window."),
         button("nexus-advanced-shell", p, "Open", |_, cx| launch(&["--shell-settings"], cx)))
 }
 
@@ -462,7 +474,7 @@ pub(super) fn about_page(p: &Palette) -> Vec<AnyElement> {
         card(p, L::Folder, "Open source credits", Some("Third-party source and font license notices are included in the Nexus installation folder."),
             button("nexus-licenses", p, "Open folder", move |_, cx| {
                 let r = dir.as_ref().ok_or_else(|| "Installation folder unavailable".to_string())
-                    .and_then(|d| std::process::Command::new("explorer.exe").arg(d).spawn().map(|_| ()).map_err(|e| e.to_string()));
+                    .and_then(|d| std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(d).spawn()).map(|_| ()).map_err(|e| e.to_string()));
                 report(r, cx);
             })),
     ];

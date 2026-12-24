@@ -33,6 +33,9 @@ pub mod nexus_settings {
     pub fn open_windows_search() {
         crate::controls::system::send_keys(&[crate::controls::system::VK_LWIN, b'S' as u16]);
     }
+    /// Shared GPUI controls use the same managed offline voice as the island.
+    pub fn neural_voice_installed()->bool{crate::ai::tts::managed_ready()}
+    pub fn install_neural_voice()->std::result::Result<(),String>{crate::ai::tts::install_voice()}
     pub fn performance_summary()->String{crate::diagnostics::summary()}
     pub fn open_performance_log()->std::result::Result<(),String>{
         let path=crate::diagnostics::path();

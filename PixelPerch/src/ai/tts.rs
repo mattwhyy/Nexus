@@ -37,7 +37,9 @@ pub(crate) fn install_voice()->Result<(),String>{
     if !script.is_file(){return Err("Voice setup script is missing. Update Nexus first.".into())}
     let ps=crate::controls::system::system32(r"WindowsPowerShell\v1.0\powershell.exe").ok_or("PowerShell unavailable.")?;
     Command::new(ps).args(["-NoProfile","-ExecutionPolicy","Bypass","-File"]).arg(script)
-        .arg("-DataDir").arg(crate::config::data_dir()).spawn().map_err(|_|"Could not open voice setup.".to_string())?;
+        .arg("-DataDir").arg(crate::config::data_dir())
+        .creation_flags(0x00000010) // CREATE_NEW_CONSOLE: show confirmation and progress.
+        .spawn().map_err(|_|"Could not open voice setup.".to_string())?;
     Ok(())
 }
 fn local(path:&Path)->bool{
