@@ -21,21 +21,21 @@ pub struct Overlay{
     cache:VecDeque<(Key,Vec<LyricLine>)>,
     pending:Option<Key>,
     frame:Option<Frame>,
-    words:Option<WordLayout>,
+    words:WordRenderer,
 }
 impl Overlay{
     pub fn set(&mut self,on:bool){
         ENABLED.store(on,Ordering::Release);
-        if !on {self.frame=None;self.words=None;}
+        if !on {self.frame=None;self.words=WordRenderer::default();}
         else if let Some(s)=self.snap.as_ref(){let k=key(s);self.cache.retain(|(old,_)|old!=&k);}
     }
     pub fn invalidate_geometry(&mut self){
-        self.words=None;
+        self.words=WordRenderer::default();
     }
     pub fn media(&mut self,snap:&Option<MediaSnapshot>){
         let before=self.snap.as_ref().map(key);
         self.snap=snap.clone().map(|mut s|{s.art=None;s});
-        if before!=self.snap.as_ref().map(key){self.frame=None;self.words=None;
+        if before!=self.snap.as_ref().map(key){self.frame=None;self.words=WordRenderer::default();
             if let Some(s)=self.snap.as_ref(){let k=key(s);self.cache.retain(|(old,lines)|old!=&k||!lines.is_empty());}
         }
     }
@@ -77,25 +77,18 @@ impl Overlay{
         Some(INTERVAL_MS)
     }
     pub fn showing(&self)->bool{self.frame.is_some()}
-    pub fn draw(&mut self,p:&mut Painter,r:RectF){
-        let Some(mut frame)=self.frame.clone()else{return};
-        if !crate::ui::hover::animations_on(){frame.phase=30;frame.rise=12;}
-        let theme=p.theme.clone();
-        if self.words.as_ref().is_none_or(|layout|layout.line!=frame.line||layout.width!=r.w){
-            self.words=Some(WordLayout::measure(p,r.w,&frame.line));
-        }
-        p.push_clip(r);
-        draw_words(p,r,&frame,&theme,self.words.as_ref().expect("layout measured"));
-        p.pop_clip();
+    pub fn draw(&mut self,p:&mut Painter,r:RectF,accent:Rgba){
+        let Some(frame)=self.frame.as_ref()else{return};
+        self.words.draw(p,r,frame,accent,16.0);
     }
 }
 fn key(s:&MediaSnapshot)->Key{(s.title.clone(),s.artist.clone())}
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-struct Frame{line:String,active:usize,phase:u8,rise:u8}
+pub(super) struct Frame{pub line:String,active:usize,phase:u8,rise:u8}
 /// LRCLIB normally supplies line timings. Estimate the individual word
 /// positions from character counts, never claim they are provider word times.
-fn frame_at(lines:&[LyricLine],pos:u64)->Option<Frame>{
+pub(super) fn frame_at(lines:&[LyricLine],pos:u64)->Option<Frame>{
     let i=lyrics::current_line(lines,pos)?;
     let line=&lines[i];
     let start=u64::from(line.at_ms);
@@ -115,7 +108,11 @@ fn frame_at(lines:&[LyricLine],pos:u64)->Option<Frame>{
         let n=word.chars().count().max(1) as u64;
         if cursor<(left+n) as f64||idx+1==words.len(){
             active=idx;
-            phase=(((cursor-left as f64)/n as f64).clamp(0.0,1.0)*60.0) as u8;
+            let word_duration=length as f64*n as f64/units as f64;
+            let word_elapsed=(cursor-left as f64).max(0.0)/n as f64*word_duration;
+            // Same short, clock-driven lift/settle as Cloudtap iOS.
+            let pop_duration=word_duration.clamp(60.0,240.0);
+            phase=((word_elapsed/pop_duration).clamp(0.0,1.0)*60.0).round()as u8;
             break
         }
         left+=n;
@@ -123,17 +120,19 @@ fn frame_at(lines:&[LyricLine],pos:u64)->Option<Frame>{
     Some(Frame{line:line.text.clone(),active,phase,rise:(elapsed/16).min(12) as u8})
 }
 // Word measurements are expensive DirectWrite layouts. Do them once
-// per sung line or display geometry change, not at every shimmer frame.
+// per sung line or display geometry change, not at every animation frame.
 struct WordLayout {
     line:String,
     width:f32,
+    size:f32,
+    max_rows:usize,
     space:f32,
     rows:Vec<Vec<(usize,String,f32)>>,
     fallback:bool,
 }
 impl WordLayout {
-    fn measure(p:&crate::ui::painter::Painter,w:f32,line:&str)->Self{
-        let st=TextStyle{size:16.0,weight:700,align:Align::Left,..Default::default()};
+    fn measure(p:&Painter,w:f32,line:&str,size:f32,max_rows:usize)->Self{
+        let st=TextStyle{size,weight:800,align:Align::Center,..Default::default()};
         let space=p.text_width(" ",&st).max(5.0);
         let room=(w-32.0).max(1.0);
         let mut rows:Vec<Vec<(usize,String,f32)>>=vec![Vec::new()];
@@ -143,39 +142,59 @@ impl WordLayout {
         let mut fallback=line.chars().any(|c|matches!(c,'\u{0590}'..='\u{08ff}'|'\u{fb1d}'..='\u{feff}'));
         if !fallback {
             for (idx,word) in line.split_whitespace().enumerate(){
-                let width=p.text_width(word,&st).ceil()+2.0;
+                let width=(p.text_width(word,&st)*1.085).ceil()+3.0;
                 if width>room {fallback=true;break}
                 if used>0.0&&used+space+width>room {rows.push(Vec::new());used=0.0;}
                 if used>0.0{used+=space;}
                 rows.last_mut().unwrap().push((idx,word.to_owned(),width));used+=width;
             }
         }
-        fallback|=rows.len()>3;
-        Self{line:line.to_owned(),width:w,space,rows,fallback}
+        fallback|=rows.len()>max_rows;
+        Self{line:line.to_owned(),width:w,size,max_rows,space,rows,fallback}
     }
 }
-fn draw_words(p:&mut crate::ui::painter::Painter,r:RectF,frame:&Frame,t:&Theme,layout:&WordLayout){
-    let (w,h)=(r.w,r.h);
-    let st=TextStyle{size:16.0,weight:700,color:t.text,align:Align::Left,..Default::default()};
+#[derive(Default)]
+pub(super) struct WordRenderer{layout:Option<WordLayout>}
+impl WordRenderer{
+    pub fn draw(&mut self,p:&mut Painter,r:RectF,frame:&Frame,accent:Rgba,size:f32){
+        let theme=p.theme.clone();
+        let max_rows=(r.h/(size+7.0)).floor().clamp(1.0,3.0)as usize;
+        if self.layout.as_ref().is_none_or(|l|l.line!=frame.line||l.width!=r.w||l.size!=size||l.max_rows!=max_rows){
+            self.layout=Some(WordLayout::measure(p,r.w,&frame.line,size,max_rows));
+        }
+        let motion=crate::ui::hover::animations_on();
+        p.push_clip(r);
+        draw_words(p,r,frame,&theme,accent,self.layout.as_ref().unwrap(),motion);
+        p.pop_clip();
+    }
+}
+fn pulse(phase:u8,motion:bool)->f32{
+    if !motion||phase>=60{return 0.0}
+    (std::f32::consts::PI*(f32::from(phase)/60.0).powf(0.65)).sin().max(0.0)
+}
+fn word_color(idx:usize,active:usize,text:Rgba,accent:Rgba)->Rgba{
+    if idx==active{Rgba(accent.0,accent.1,accent.2,255)}
+    else if idx<active{text}
+    else{Rgba(text.0,text.1,text.2,110)}
+}
+fn draw_words(p:&mut Painter,r:RectF,frame:&Frame,t:&Theme,accent:Rgba,layout:&WordLayout,motion:bool){
+    let(w,h)=(r.w,r.h);
+    let st=TextStyle{size:layout.size,weight:800,color:t.text,align:Align::Center,..Default::default()};
     if layout.fallback{
-        p.text(&frame.line,RectF{x:r.x+16.0,y:r.y+4.0,w:(w-32.0).max(1.0),h:(h-8.0).max(1.0)},&TextStyle{size:16.0,align:Align::Center,ellipsis:false,..st});
+        p.text(&frame.line,RectF{x:r.x+8.0,y:r.y+2.0,w:(w-16.0).max(1.0),h:(h-4.0).max(1.0)},&TextStyle{ellipsis:false,..st});
         return
     }
-    let rows=&layout.rows;
-    let space=layout.space;
-    // A restrained accent-to-text shimmer, never a blurred glyph or saturated
-    // dark purple. Keep the text weight and position steady within the word.
-    let mix=0.28+0.12*(1.0-(frame.phase as f32/30.0-1.0).abs());
-    let channel=|base:u8,accent:u8| (base as f32*(1.0-mix)+accent as f32*mix).round() as u8;
-    let lit=Rgba(channel(t.text.0,t.accent.0),channel(t.text.1,t.accent.1),channel(t.text.2,t.accent.2),255);
-    let line_h=22.0;
-    let y=r.y+(h-rows.len() as f32*line_h)/2.0+((12-frame.rise) as f32/12.0).powi(3)*6.0;
-    for (row_index,row) in rows.iter().enumerate(){
-        let total=row.iter().map(|(_,_,w)|*w).sum::<f32>()+space*row.len().saturating_sub(1) as f32;
+    let line_h=layout.size+7.0;
+    let rise=if motion{((12-frame.rise)as f32/12.0).powi(3)*4.0}else{0.0};
+    let y=r.y+(h-layout.rows.len()as f32*line_h)/2.0+rise;
+    for(row_index,row)in layout.rows.iter().enumerate(){
+        let total=row.iter().map(|(_,_,w)|*w).sum::<f32>()+layout.space*row.len().saturating_sub(1)as f32;
         let mut x=r.x+(w-total)/2.0;
-        for (idx,word,width) in row{
-            p.text(word,RectF{x,y:y+row_index as f32*line_h,w:*width,h:line_h},&TextStyle{color:if *idx==frame.active{lit}else{t.text},..st});
-            x+=*width+space;
+        for(idx,word,width)in row{
+            let pop=if *idx==frame.active{pulse(frame.phase,motion)}else{0.0};
+            p.text(word,RectF{x,y:y+row_index as f32*line_h-2.5*pop,w:*width,h:line_h},
+                &TextStyle{size:layout.size*(1.0+0.085*pop),color:word_color(*idx,frame.active,t.text,accent),..st});
+            x+=*width+layout.space;
         }
     }
 }
@@ -183,6 +202,20 @@ fn draw_words(p:&mut crate::ui::painter::Painter,r:RectF,frame:&Frame,t:&Theme,l
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn pop_is_brief_and_colors_follow_the_transport(){
+        let lines=lyrics::parse_lrc("[00:01]one two\n[00:04]next");
+        let start=frame_at(&lines,1000).unwrap();
+        let lift=frame_at(&lines,1070).unwrap();
+        let settle=frame_at(&lines,1400).unwrap();
+        assert_eq!(pulse(start.phase,true),0.0);
+        assert!(pulse(lift.phase,true)>0.0);
+        assert_eq!(pulse(settle.phase,true),0.0);
+        assert_eq!(pulse(lift.phase,false),0.0);
+        let text=Rgba(255,255,255,255);let accent=Rgba(30,220,70,255);
+        assert_eq!(word_color(0,1,text,accent),text);
+        assert_eq!(word_color(1,1,text,accent),accent);
+        assert_eq!(word_color(2,1,text,accent),Rgba(255,255,255,110));
+    }
     #[test]fn captions_follow_seeks_and_hide_during_gaps(){
         let lines=lyrics::parse_lrc("[00:05]one two\n[00:20]three four\n[00:22]\n");
         assert!(frame_at(&lines,4999).is_none());

@@ -1261,7 +1261,10 @@ impl App {
                             let clock=RectF{x:row.x+extra,w:(row.w-extra).max(0.0),..row};
                             let dot=panels.iter().find_map(|p|p.strip_indicator());
                             draw_idle(p,clock,&theme,dot,panels.iter().find_map(|p|p.countdown()));
-                            if lyrics_row{screen_lyrics.draw(p,RectF{x:full.x,y:row.h,w:full.w,h:full.h-row.h});}
+                            if lyrics_row{
+                                let accent=panels.iter().find_map(|p|p.music_accent()).unwrap_or(theme.accent);
+                                screen_lyrics.draw(p,RectF{x:full.x,y:row.h,w:full.w,h:full.h-row.h},accent);
+                            }
                         } else {
                             match live_middle(size, clock_on) {
                                 LiveMiddle::Title => draw_live_title(p, live_title_area(full), l, &theme),

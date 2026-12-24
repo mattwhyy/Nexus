@@ -223,6 +223,8 @@ pub trait Panel {
         None
     }
     /// Something live to show on the closed island (music playing).
+    /// Same cover-derived color as the music transport (no extra image decode).
+    fn music_accent(&self)->Option<Rgba>{None}
     fn live(&self) -> Option<Live> {
         None
     }

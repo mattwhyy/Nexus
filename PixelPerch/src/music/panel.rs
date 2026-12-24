@@ -60,7 +60,7 @@ const EQ_REST: f32 = 0.55;
 const GLOW_ALPHA: u8 = 0x48;
 /// How much the art darkens while paused.
 const PAUSED_SHADE: u8 = 0x5C;
-const LYRIC_H: f32 = 44.0;
+const LYRIC_H: f32 = 64.0;
 /// The play buttons' centre, from the top of the controls column; the
 /// volume row sits under them.
 const CONTROLS_CY: f32 = 34.0;
@@ -309,6 +309,7 @@ pub struct MusicPanel {
     /// Recent tracks' lyrics (empty = looked up, none found).
     lyrics: VecDeque<(TrackKey, Vec<LyricLine>)>,
     lyrics_pending: Option<TrackKey>,
+    lyric_words: super::screen_lyrics::WordRenderer,
     /// The last button pressed and when, for its fading glow.
     pressed: Option<(MusicAction, u64)>,
     /// The position last shown, for the track it belongs to.
@@ -344,6 +345,7 @@ impl MusicPanel {
             lyrics_on: false,
             lyrics: VecDeque::new(),
             lyrics_pending: None,
+            lyric_words: Default::default(),
             pressed: None,
             shown_pos: None,
             mixer: None,
@@ -467,14 +469,14 @@ impl MusicPanel {
     }
 
     /// The current and next lyric lines, when lyrics are on and known.
-    fn lyric_pair(&self, s: &MediaSnapshot, pos_ms: u64) -> Option<(String, String)> {
+    fn lyric_pair(&self, s: &MediaSnapshot, pos_ms: u64) -> Option<(Option<super::screen_lyrics::Frame>, String)> {
         if !self.lyrics_on {
             return None;
         }
         let lines = self.lines_for(&(s.title.clone(), s.artist.clone()))?;
         let i = current_line(lines, pos_ms)?;
         let next = lines.get(i + 1).map(|l| l.text.clone()).unwrap_or_default();
-        Some((lines[i].text.clone(), next))
+        Some((super::screen_lyrics::frame_at(lines,pos_ms), next))
     }
 
     fn accent(&self, theme_accent: Rgba) -> Rgba {
@@ -630,10 +632,11 @@ impl Panel for MusicPanel {
 
         if let Some((cur, next)) = lyric {
             let y = times.y + 24.0;
-            let st = TextStyle { size: 14.0, weight: 700, color: theme.text, align: Align::Center, ..TextStyle::default() };
-            p.text(&cur, RectF { x: area.x, y, w: area.w, h: 20.0 }, &st);
-            let nx = TextStyle { size: 12.0, weight: 400, color: theme.subtext, ..st };
-            p.text(&next, RectF { x: area.x, y: y + 20.0, w: area.w, h: 18.0 }, &nx);
+            if let Some(frame)=cur.as_ref(){
+                self.lyric_words.draw(p,RectF{x:area.x,y,w:area.w,h:42.0},frame,accent,16.0);
+            }
+            let nx = TextStyle { size: 12.0, weight: 400, color: theme.subtext, align:Align::Center,..Default::default() };
+            p.text(&next, RectF { x: area.x, y: y + 42.0, w: area.w, h: 18.0 }, &nx);
         } else if let Some(n) = note {
             let st = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
             p.text(tr(n), RectF { x: area.x, y: times.y + 32.0, w: area.w, h: 18.0 }, &st);
@@ -730,6 +733,8 @@ impl Panel for MusicPanel {
         let age = self.pressed.map(|(_, at)| now_ms().saturating_sub(at));
         frame_interval(moving, age).or_else(|| (self.open && self.snap.is_some()).then_some(300))
     }
+
+    fn music_accent(&self)->Option<Rgba>{self.art_accent}
 
     fn live(&self) -> Option<Live> {
         let s = self.snap.as_ref()?;
