@@ -778,13 +778,16 @@ impl App {
                         Err(message) => tx.send(AppEvent::AssistantCaptureError(message)),
                     }
                 });
-            } else if purpose == capture::Purpose::Gif {
-                match tools::gif_capture::Session::start(shot,self.hwnd(),self.tx.clone()){
+            } else if matches!(purpose,capture::Purpose::Gif|capture::Purpose::Mp4) {
+                let (format,title)=if purpose==capture::Purpose::Gif{
+                    (tools::gif_capture::Format::Gif,"Recording GIF · up to 8 seconds")
+                }else{(tools::gif_capture::Format::Mp4,"Recording MP4 · up to 15 seconds")};
+                match tools::gif_capture::Session::start(shot,self.hwnd(),self.tx.clone(),format){
                     Ok(session)=>{
                         self.gif_capture=Some(session);
-                        self.note(tools::panel::GLYPH_SHOT,"Recording GIF · up to 8 seconds","Ctrl+Alt+F10 saves early · Ctrl+Alt+F11 discards. Switching windows discards.");
+                        self.note(tools::panel::GLYPH_SHOT,title,"Ctrl+Alt+F10 saves early · Ctrl+Alt+F11 discards. Switching windows discards.");
                     }
-                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't record GIF",&message),
+                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't record region",&message),
                 }
             } else if purpose == capture::Purpose::Scroll {
                 match tools::scroll_capture::Session::start(shot,self.hwnd()){
@@ -1765,10 +1768,10 @@ impl App {
                     SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
                 }
             }
-            AppEvent::CaptureGif => {
+            AppEvent::CaptureGif | AppEvent::CaptureMp4 => {
                 self.collapse();
                 self.shot_whole=false;
-                self.shot_purpose=capture::Purpose::Gif;
+                self.shot_purpose=if matches!(e,AppEvent::CaptureMp4){capture::Purpose::Mp4}else{capture::Purpose::Gif};
                 unsafe{SetTimer(Some(self.hwnd()),TIMER_SHOT,SHOT_WAIT_MS,None);}
             }
             AppEvent::CaptureGifResult{id,result}=>{
@@ -1779,15 +1782,15 @@ impl App {
                             let tx=self.tx.clone();
                             crate::net::spawn("save-gif",move||tx.send(AppEvent::CaptureGifSaved(clip.save())));
                         }
-                        Ok(None)=>self.note(tools::panel::GLYPH_SHOT,"No GIF saved","The recording was too short."),
+                        Ok(None)=>self.note(tools::panel::GLYPH_SHOT,"No recording saved","The recording was too short."),
                         Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Recording discarded",&message),
                     }
                 }
             }
             AppEvent::CaptureGifSaved(result)=>{
                 match result{
-                    Ok(path)=>self.note(tools::panel::GLYPH_SHOT,"GIF saved",&path.to_string_lossy()),
-                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't save GIF",&message),
+                    Ok(path)=>self.note(tools::panel::GLYPH_SHOT,"Recording saved",&path.to_string_lossy()),
+                    Err(message)=>self.note(tools::panel::GLYPH_TROUBLE,"Couldn't save recording",&message),
                 }
             }
             AppEvent::CaptureScroll => {
@@ -2679,7 +2682,7 @@ impl App {
                 }
                 if wparam.0==tools::gif_capture::CANCEL{
                     if self.gif_capture.take().is_some(){
-                        self.note(tools::panel::GLYPH_SHOT,"Recording cancelled","No GIF saved.");
+                        self.note(tools::panel::GLYPH_SHOT,"Recording cancelled","No recording saved.");
                     }
                     return Some(LRESULT(0));
                 }

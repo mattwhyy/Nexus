@@ -120,6 +120,7 @@ pub enum AppEvent {
     CaptureQr,
     CaptureScroll,
     CaptureGif,
+    CaptureMp4,
     CaptureGifResult { id:u64,result:Result<Option<crate::tools::gif_capture::Clip>,String> },
     CaptureGifSaved(Result<std::path::PathBuf,String>),
     CaptureQrResult { sequence:u32,result:Result<String,String> },
