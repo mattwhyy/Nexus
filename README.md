@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/nexus.svg" alt="Nexus logo" width="92">
+  <img src="assets/nexus.png" alt="Nexus logo" width="92">
   <h1>Nexus</h1>
   <p>A personal, vibe-coded Windows desktop UI.</p>
   <p><a href="https://github.com/mattwhyy/Nexus/releases">Builds & releases</a> · <a href="https://github.com/mattwhyy/Nexus/tree/nexus">Source</a></p>
